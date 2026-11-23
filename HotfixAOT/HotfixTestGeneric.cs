@@ -98,6 +98,14 @@ namespace HotfixAOT
             return val;
 #endif
         }
+
+        public void Replace<T>(ref T value, out T previous, T replacement)
+        {
+            previous = value;
+#if PATCHED
+            value = replacement;
+#endif
+        }
     }
 
     // The injected base call must use the derived type's T in its declaring
@@ -206,6 +214,24 @@ namespace HotfixAOT
             return obj.Count == 2 && obj[0] == "a" && obj[1] == "b";
         }
 
+        static bool TestGenericRefOut(bool patched)
+        {
+            var obj = new HotfixTestGenericMethods();
+            var bounds = new TestVector3 { X = 1, Y = 2, Z = 3 };
+            obj.Replace(ref bounds, out var previousBounds, new TestVector3 { X = 4, Y = 5, Z = 6 });
+
+            double number = 1.5;
+            obj.Replace(ref number, out var previousNumber, 3.5);
+
+            string text = "original";
+            obj.Replace(ref text, out var previousText, "replacement");
+
+            return previousBounds.X == 1 && previousBounds.Y == 2 && previousBounds.Z == 3
+                && bounds.X == (patched ? 4 : 1) && bounds.Y == (patched ? 5 : 2) && bounds.Z == (patched ? 6 : 3)
+                && previousNumber == 1.5 && number == (patched ? 3.5 : 1.5)
+                && previousText == "original" && text == (patched ? "replacement" : "original");
+        }
+
         public static IEnumerable<ITestCase> GetTestCases()
         {
             yield return new DelegateTestCase($"{nameof(HotfixTestGenericTestCases)}.{nameof(Test01)}", Test01);
@@ -214,6 +240,7 @@ namespace HotfixAOT
             yield return new DelegateTestCase($"{nameof(HotfixTestGenericTestCases)}.{nameof(Test04)}", Test04);
             yield return new DelegateTestCase($"{nameof(HotfixTestGenericTestCases)}.{nameof(Test05)}", Test05);
             yield return new DelegateTestCase($"{nameof(HotfixTestGenericTestCases)}.{nameof(Test06)}", Test06);
+            yield return new DelegateTestCase($"{nameof(HotfixTestGenericTestCases)}.{nameof(TestGenericRefOut)}", TestGenericRefOut);
         }
     }
 }

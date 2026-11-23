@@ -644,7 +644,7 @@ namespace ILRuntime.Hybrid
                     AppendInstruction(processor, first, processor.Create(OpCodes.Call, reflection.GetReadResultByIndexMethod(pt)));
                 else
                     AppendInstruction(processor, first, processor.Create(OpCodes.Call, reflection.GetReadObjectByIndexMethod(pt)));
-                if (pt.IsValueType)
+                if (pt.IsGenericParameter || pt.IsValueType)
                     AppendInstruction(processor, first, processor.Create(OpCodes.Stobj, pt));
                 else
                     AppendInstruction(processor, first, processor.Create(OpCodes.Stind_Ref));
@@ -839,7 +839,7 @@ namespace ILRuntime.Hybrid
                 AppendLoadArgument(processor, paramIdx, first);
                 if (isByref)
                 {
-                    if (pt.IsValueType)
+                    if (pt.IsGenericParameter || pt.IsValueType)
                         AppendInstruction(processor, first, processor.Create(OpCodes.Ldobj, pt));
                     else
                         AppendInstruction(processor, first, processor.Create(OpCodes.Ldind_Ref));
