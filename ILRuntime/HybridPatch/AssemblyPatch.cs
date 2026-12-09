@@ -122,7 +122,10 @@ namespace ILRuntime.Hybrid
                     if (it is ILType iltype)
                         res = iltype.TypeDefinition;
                     else if (it is CLRType externalType)
+                    {
                         res = module.ImportReference(externalType.TypeForCLR);
+                        domain.CacheType(externalType, res);
+                    }
                     else if (internalTypes.TryGetValue(info.Name, out internalType))
                         res = internalType;
                     else
@@ -249,90 +252,146 @@ namespace ILRuntime.Hybrid
             }
         }
 
-        MethodReference ResolveMethod(MethodReferencePatchInfo method, Runtime.Enviorment.AppDomain domain, TypeReference ctxType, bool preferInternal=false)
+        IEnumerable<MethodReference> GetCLRMethodReferences(Type type, string name)
+        {
+            const BindingFlags flags = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic |
+                                       BindingFlags.Instance | BindingFlags.Static;
+            if (type.IsGenericType && !type.IsGenericTypeDefinition)
+                type = type.GetGenericTypeDefinition();
+
+            // Import open declarations so Cecil never needs to resolve reflection metadata tokens.
+            foreach (MethodBase member in type.GetMember(name, MemberTypes.Method | MemberTypes.Constructor, flags))
+                yield return module.ImportReference(member);
+        }
+
+        static TypeReference BindDeclaringTypeArguments(TypeReference signature, GenericInstanceType declaringType)
+        {
+            if (declaringType == null || !signature.ContainsGenericParameter)
+                return signature;
+            if (signature is GenericParameter parameter && parameter.Type == GenericParameterType.Type)
+                return declaringType.GenericArguments[parameter.Position];
+            if (signature is GenericInstanceType generic)
+            {
+                var result = new GenericInstanceType(generic.ElementType);
+                foreach (var argument in generic.GenericArguments)
+                    result.GenericArguments.Add(BindDeclaringTypeArguments(argument, declaringType));
+                return result;
+            }
+            if (signature is ArrayType array)
+                return new ArrayType(BindDeclaringTypeArguments(array.ElementType, declaringType), array.Rank);
+            if (signature is ByReferenceType byReference)
+                return new ByReferenceType(BindDeclaringTypeArguments(byReference.ElementType, declaringType));
+            if (signature is PointerType pointer)
+                return new PointerType(BindDeclaringTypeArguments(pointer.ElementType, declaringType));
+            return signature;
+        }
+
+        MethodReference ResolveMethod(MethodReferencePatchInfo method, Runtime.Enviorment.AppDomain domain,
+                                      TypeReference ctxType, bool preferInternal = false,
+                                      KeyValuePair<string, TypeReferencePatchInfo>[] genericArguments = null)
         {
             if (method.IsGenericInstance)
             {
-                var mDef = ResolveMethod(method.GenericDefinition, domain, ctxType);
-                GenericInstanceMethod gim = new GenericInstanceMethod(mDef);
-                for (int i = 0; i < mDef.GenericParameters.Count; i++)
-                {
-                    var args = method.GenericArguments[i];
-                    if (mDef.GenericParameters[i].Name == args.Key)
-                    {
-                        gim.GenericArguments.Add(ResolveType(args.Value, domain, ctxType));
-                    }
-                    else
-                        throw new Exception();
-                }
-                return gim;
+                var definition = ResolveMethod(method.GenericDefinition, domain, ctxType, preferInternal, method.GenericArguments);
+                var instance = new GenericInstanceMethod(definition);
+                foreach (var argument in method.GenericArguments)
+                    instance.GenericArguments.Add(ResolveType(argument.Value, domain, ctxType));
+                return instance;
             }
-            else
-            {
-                var dtr = ResolveType(method.DeclaringType, domain, ctxType, preferInternal);
-                TypeDefinition dt;
-                if (dtr is GenericInstanceType && dtr.Module == null)
-                    dt = dtr.GetElementType().Resolve();
-                else
-                    dt = dtr.Resolve();
-                foreach (var i in dt.Methods)
-                {
-                    bool isExtendedMethod = (i.IsStatic != method.IsStatic && method.Parameters.Length == i.Parameters.Count - 1);
-                    if (i.Name == method.Name && (i.Parameters.Count == method.Parameters.Length || isExtendedMethod))
-                    {
-                        bool isMatch = true;
-                        for (int j = 0; j < i.Parameters.Count; j++)
-                        {
-                            if (j == 0 && isExtendedMethod)
-                            {
-                                var pt = ResolveType(method.DeclaringType, domain, dtr);
-                                var pt2 = ResolveType(TypeReferencePatchInfo.Create(i.Parameters[0].ParameterType, null), domain, dtr);
-                                if (!pt.CheckTypeReferenceEqual(pt2))
-                                {
-                                    isMatch = false;
-                                    break;
-                                }
-                            }
-                            else
-                            {
-                                int offset = isExtendedMethod ? -1 : 0;
-                                var pt = ResolveType(method.Parameters[j + offset], domain, dtr);
-                                var pt2 = ResolveType(TypeReferencePatchInfo.Create(i.Parameters[j].ParameterType, null), domain, dtr);
-                                if (!pt.CheckTypeReferenceEqual(pt2))
-                                {
-                                    isMatch = false;
-                                    break;
-                                }
-                            }
-                        }
-                        if (isMatch)
-                        {
-                            if(dtr is GenericInstanceType)
-                            {
-                                MethodReference res = new MethodReference(i.Name, i.ReturnType, dtr);
-                                foreach (var p in i.Parameters)
-                                {
-                                    var pt = ResolveType(TypeReferencePatchInfo.Create(p.ParameterType, null), domain, dtr);
-                                    res.Parameters.Add(new ParameterDefinition(pt));
-                                }
-                                return res;
-                            }
-                            if (dtr is TypeDefinition)
-                                return i;
 
-                            var reference = module.ImportReference(i);
-                            reference.DeclaringType = dtr;
-                            return reference;
+            var declaringType = ResolveType(method.DeclaringType, domain, ctxType, preferInternal);
+            var elementType = declaringType.GetElementType();
+            var genericType = declaringType as GenericInstanceType;
+            var clrType = elementType is TypeDefinition ? null : domain.GetType(elementType.GetHashCode()) as CLRType;
+            IEnumerable<MethodReference> candidates = clrType != null
+                ? GetCLRMethodReferences(clrType.TypeForCLR, method.Name)
+                : (genericType != null && declaringType.Module == null ? elementType : declaringType).Resolve().Methods;
+
+            foreach (var candidate in candidates)
+            {
+                bool isStatic = candidate is MethodDefinition definition ? definition.IsStatic : !candidate.HasThis;
+                bool hasExtraReceiver = isStatic != method.IsStatic && candidate.Parameters.Count == method.Parameters.Length + 1;
+                if (candidate.Name != method.Name || (candidate.Parameters.Count != method.Parameters.Length && !hasExtraReceiver))
+                    continue;
+
+                if (genericArguments != null)
+                {
+                    if (candidate.GenericParameters.Count != genericArguments.Length)
+                        continue;
+                    bool matchesGenericParameters = true;
+                    for (int i = 0; i < genericArguments.Length; i++)
+                    {
+                        if (candidate.GenericParameters[i].Name != genericArguments[i].Key)
+                        {
+                            matchesGenericParameters = false;
+                            break;
                         }
                     }
+                    if (!matchesGenericParameters)
+                        continue;
                 }
-                if (!preferInternal)
-                    return ResolveMethod(method, domain, ctxType, true);
+
+                bool matches = true;
+                for (int i = 0; i < candidate.Parameters.Count; i++)
+                {
+                    int parameterIndex = hasExtraReceiver ? i - 1 : i;
+                    var expected = ResolveType(parameterIndex < 0 ? method.DeclaringType : method.Parameters[parameterIndex],
+                                               domain, declaringType);
+                    var actual = candidate.Parameters[i].ParameterType;
+                    if (clrType == null)
+                        actual = ResolveType(TypeReferencePatchInfo.CreateRuntimeSignature(actual), domain, declaringType);
+                    else
+                    {
+                        actual = BindDeclaringTypeArguments(actual, genericType);
+                        candidate.Parameters[i].ParameterType = actual;
+                    }
+
+                    // Patch signatures record array elements but omit array rank and bounds.
+                    if (!expected.CheckTypeReferenceEqual(actual, ignoreArrayShape: clrType != null))
+                    {
+                        matches = false;
+                        break;
+                    }
+                }
+                if (!matches)
+                    continue;
+
+                if (clrType != null)
+                {
+                    candidate.DeclaringType = declaringType;
+                    candidate.ReturnType = BindDeclaringTypeArguments(candidate.ReturnType, genericType);
+                    return candidate;
+                }
+                if (genericType != null)
+                {
+                    var reference = new MethodReference(candidate.Name, candidate.ReturnType, declaringType)
+                    {
+                        HasThis = candidate.HasThis,
+                        ExplicitThis = candidate.ExplicitThis,
+                        CallingConvention = candidate.CallingConvention
+                    };
+                    foreach (var parameter in candidate.GenericParameters)
+                        reference.GenericParameters.Add(new GenericParameter(parameter.Name, reference));
+                    foreach (var parameter in candidate.Parameters)
+                    {
+                        var parameterType = ResolveType(TypeReferencePatchInfo.CreateRuntimeSignature(parameter.ParameterType), domain, declaringType);
+                        reference.Parameters.Add(new ParameterDefinition(parameterType));
+                    }
+                    return reference;
+                }
+                if (declaringType is TypeDefinition)
+                    return candidate;
+
+                var imported = module.ImportReference(candidate);
+                imported.DeclaringType = declaringType;
+                return imported;
             }
-            return null;
+
+            if (!preferInternal)
+                return ResolveMethod(method, domain, ctxType, true, genericArguments);
+            throw new MissingMethodException(declaringType.FullName, method.Name);
         }
 
-        
         internal void InitializeMethodBody(TypeReference declaringType, MethodPatchInfo info, ILMethod method, Runtime.Enviorment.AppDomain domain)
         {
             var body = info.CodeBody;
@@ -493,7 +552,21 @@ namespace ILRuntime.Hybrid
             {
                 domain.GetType(i);
             }
-            ((DefaultAssemblyResolver)module.AssemblyResolver).AddSearchDirectory(Path.GetDirectoryName(assembly.Location));
+            string location = null;
+            try
+            {
+                location = assembly.Location;
+            }
+            catch (NotSupportedException)
+            {
+                // A reflection assembly can have no corresponding managed file.
+            }
+            if (!string.IsNullOrEmpty(location))
+            {
+                var directory = Path.GetDirectoryName(location);
+                if (!string.IsNullOrEmpty(directory) && Directory.Exists(directory))
+                    ((DefaultAssemblyResolver)module.AssemblyResolver).AddSearchDirectory(directory);
+            }
             InitializeTypes(domain);
 
             MethodInfo applyMI = type.GetMethod(AssemblyInjector.PatchApplyPatchMethodName);

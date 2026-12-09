@@ -173,7 +173,14 @@ namespace ILRuntime.Mono.Cecil {
 
 		static TargetRuntime GetCurrentRuntime ()
 		{
-			return typeof (object).Assembly.ImageRuntimeVersion.ParseRuntime ();
+			try
+			{
+				return typeof(object).Assembly.ImageRuntimeVersion.ParseRuntime();
+			}
+			catch
+			{
+				return TargetRuntime.Net_4_0;
+            }
 		}
 	}
 

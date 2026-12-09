@@ -615,16 +615,26 @@ namespace ILRuntime.Hybrid
 
         public static TypeReferencePatchInfo Create(TypeReference def, HashSet<MemberReference> internalRefs)
         {
+            return Create(def, internalRefs, resolveNames: true);
+        }
+
+        internal static TypeReferencePatchInfo CreateRuntimeSignature(TypeReference def)
+        {
+            return Create(def, null, resolveNames: false);
+        }
+
+        static TypeReferencePatchInfo Create(TypeReference def, HashSet<MemberReference> internalRefs, bool resolveNames)
+        {
             TypeReferencePatchInfo result = new TypeReferencePatchInfo();
             if (def.IsByReference)
             {
                 result.IsByReference = true;
-                result.ElementType = Create(def.GetElementType(), internalRefs);
+                result.ElementType = Create(def.GetElementType(), internalRefs, resolveNames);
             }
             else if (def.IsArray)
             {
                 result.IsArray = true;
-                result.ElementType = Create(def.GetElementType(), internalRefs);
+                result.ElementType = Create(def.GetElementType(), internalRefs, resolveNames);
             }
             else if (def.IsGenericParameter)
             {
@@ -635,11 +645,11 @@ namespace ILRuntime.Hybrid
             {
                 GenericInstanceType git = def as GenericInstanceType;
                 result.IsGenericInstance = true;
-                result.ElementType = Create(git.ElementType, internalRefs);
+                result.ElementType = Create(git.ElementType, internalRefs, resolveNames);
                 result.GenericArguments = new KeyValuePair<string, TypeReferencePatchInfo>[git.GenericArguments.Count];
                 for (int i = 0; i < git.GenericArguments.Count; i++)
                 {
-                    result.GenericArguments[i] = new KeyValuePair<string, TypeReferencePatchInfo>(git.ElementType.GenericParameters[i].Name, Create(git.GenericArguments[i], internalRefs));
+                    result.GenericArguments[i] = new KeyValuePair<string, TypeReferencePatchInfo>(git.ElementType.GenericParameters[i].Name, Create(git.GenericArguments[i], internalRefs, resolveNames));
                 }
             }
             else
@@ -651,7 +661,7 @@ namespace ILRuntime.Hybrid
                 }
                 else
                 {
-                    result.Name = def.GetSafeFullNames();
+                    result.Name = resolveNames ? def.GetSafeFullNames() : def.FullName.Replace('/', '+');
                     result.IsInternal = internalRefs != null && (internalRefs.Contains(def) || internalRefs.Contains(def.Resolve()));
                 }
             }

@@ -12,7 +12,7 @@ namespace ILRuntime.Hybrid
 {
     internal static class CecilExtensions
     {
-        public static bool CheckTypeReferenceEqual(this TypeReference a, TypeReference b)
+        public static bool CheckTypeReferenceEqual(this TypeReference a, TypeReference b, bool ignoreArrayShape = false)
         {
             if(a == b) return true;
             if (a is GenericParameter ga && b is GenericParameter gb && ga.Position >= 0 && gb.Position >= 0)
@@ -23,25 +23,25 @@ namespace ILRuntime.Hybrid
                 {
                     if (a is ByReferenceType)
                     {
-                        return b is ByReferenceType && CheckTypeReferenceEqual(specA.ElementType, specB.ElementType);
+                        return b is ByReferenceType && CheckTypeReferenceEqual(specA.ElementType, specB.ElementType, ignoreArrayShape);
                     }
                     else if (a is ArrayType arrayA)
                     {
-                        return b is ArrayType arrayB && arrayA.Rank == arrayB.Rank && arrayA.IsVector == arrayB.IsVector &&
-                            CheckTypeReferenceEqual(specA.ElementType, specB.ElementType);
+                        return b is ArrayType arrayB && (ignoreArrayShape || (arrayA.Rank == arrayB.Rank && arrayA.IsVector == arrayB.IsVector)) &&
+                            CheckTypeReferenceEqual(specA.ElementType, specB.ElementType, ignoreArrayShape);
                     }
                     else if (a is GenericInstanceType gitA)
                     {
                         if (b is GenericInstanceType gitB)
                         {
-                            if (!CheckTypeReferenceEqual(gitA.ElementType, gitB.ElementType))
+                            if (!CheckTypeReferenceEqual(gitA.ElementType, gitB.ElementType, ignoreArrayShape))
                                 return false;
                             if ((gitA.GenericArguments.Count != gitB.GenericArguments.Count))
                                 return false;
                             bool isMatch = true;
                             for (int i = 0; i < gitA.GenericArguments.Count; i++)
                             {
-                                if (!CheckTypeReferenceEqual(gitA.GenericArguments[i], gitB.GenericArguments[i]))
+                                if (!CheckTypeReferenceEqual(gitA.GenericArguments[i], gitB.GenericArguments[i], ignoreArrayShape))
                                 {
                                     isMatch = false;
                                     break;
@@ -53,13 +53,13 @@ namespace ILRuntime.Hybrid
                             return false;
                     }
                     else if (a is PointerType)
-                        return b is PointerType && CheckTypeReferenceEqual(specA.ElementType, specB.ElementType);
+                        return b is PointerType && CheckTypeReferenceEqual(specA.ElementType, specB.ElementType, ignoreArrayShape);
                     else if (a is OptionalModifierType optionalA)
-                        return b is OptionalModifierType optionalB && CheckTypeReferenceEqual(optionalA.ModifierType, optionalB.ModifierType) &&
-                            CheckTypeReferenceEqual(specA.ElementType, specB.ElementType);
+                        return b is OptionalModifierType optionalB && CheckTypeReferenceEqual(optionalA.ModifierType, optionalB.ModifierType, ignoreArrayShape) &&
+                            CheckTypeReferenceEqual(specA.ElementType, specB.ElementType, ignoreArrayShape);
                     else if (a is RequiredModifierType requiredA)
-                        return b is RequiredModifierType requiredB && CheckTypeReferenceEqual(requiredA.ModifierType, requiredB.ModifierType) &&
-                            CheckTypeReferenceEqual(specA.ElementType, specB.ElementType);
+                        return b is RequiredModifierType requiredB && CheckTypeReferenceEqual(requiredA.ModifierType, requiredB.ModifierType, ignoreArrayShape) &&
+                            CheckTypeReferenceEqual(specA.ElementType, specB.ElementType, ignoreArrayShape);
                     else
                         return a.FullName == b.FullName;
                 }
