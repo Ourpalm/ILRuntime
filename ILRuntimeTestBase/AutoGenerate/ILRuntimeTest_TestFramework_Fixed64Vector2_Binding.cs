@@ -146,19 +146,17 @@ namespace ILRuntime.Runtime.Generated
         static void Ctor_0_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
-            int __curPrim = 0;
-            if (isNewObj)
+            if (!isNewObj)
             {
-                __curPrim += 4; // Skip retRefBase
+                __method.Invoke(__intp, __frameBase, __mStack);
+                return;
             }
-            else
-            {
-                // TODO: Constructor binding for non-newObj (e.g. value type init) in Neo
-            }
-            System.Int32 @x = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
-            System.Int32 @y = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
+            int __curPrim = 4;
+            int __curRef = 0;
+            System.Int32 @x = __intp.ReadNeoConstructorArgument<System.Int32>(__method, 0, __frameBase, __mStack, __retRefBase, ref __curPrim, ref __curRef);
+            System.Int32 @y = __intp.ReadNeoConstructorArgument<System.Int32>(__method, 1, __frameBase, __mStack, __retRefBase, ref __curPrim, ref __curRef);
             ILRuntimeTest.TestFramework.Fixed64Vector2 result_of_this_method = new ILRuntimeTest.TestFramework.Fixed64Vector2(@x, @y);
-            // TODO: CLR value type return in reflection fallback: Step 13
+            __intp.WriteNeoConstructorResult(__method, __retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* Ctor_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)

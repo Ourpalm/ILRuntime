@@ -654,10 +654,14 @@ namespace TestCases
             }
         }
 
-        public static object Unsupported(int unused)
+        internal static Action Unsupported()
         {
-            // CLR reference constructors are supported since Step14.5.
-            return new DateTime(2020, 1, 1);
+            // A static method-group conversion emits ldftn, which Neo still rejects.
+            return new Action(UnsupportedTarget);
+        }
+
+        private static void UnsupportedTarget()
+        {
         }
     }
 

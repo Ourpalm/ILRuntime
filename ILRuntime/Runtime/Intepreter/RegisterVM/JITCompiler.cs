@@ -47,6 +47,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         public ushort[] PrimitiveSize;
         public ushort[] RefSrc;
         public ushort[] RefDst;
+        public StackSlotInfo NewobjScratch;
+        public int NewobjArgumentRefCount;
     }
 #endif
     struct StackSlotInfo
@@ -1077,6 +1079,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         }
                         baseRegIdx -= (short)pCnt;
                         op.Register1 = baseRegIdx++;
+#if !ENABLE_NEO_MODE
                         if (m is CLRMethod cm && cm.Redirection != null)
                         {
                             if (!cm.DeclearingType.IsDelegate)
@@ -1089,6 +1092,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 op.Operand4 |= (short)rCnt << 16;
                             }
                         }
+#endif
                     }
                     break;
                 case Code.Call:
@@ -1175,6 +1179,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             else
                                 op.Register1 = -1;
                             if (m is CLRMethod cm && cm.Redirection != null &&
+#if ENABLE_NEO_MODE
+                                !cm.IsConstructor &&
+#endif
                                 op.Code != OpCodeREnum.Callvirt &&
                                 op.Code != OpCodeREnum.Callvirt_IL &&
                                 op.Code != OpCodeREnum.Callvirt_CLR)

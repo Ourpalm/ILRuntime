@@ -57,21 +57,30 @@ namespace ILRuntime.Runtime.CLRBinding
             sb.AppendLine(string.Format("        static void Ctor_{0}_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)", idx));
             sb.AppendLine("        {");
             sb.AppendLine("            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;");
-            sb.AppendLine("            int __curPrim = 0;");
-            
-            sb.AppendLine("            if (isNewObj)");
-            sb.AppendLine("            {");
-            sb.AppendLine("                __curPrim += 4; // Skip retRefBase");
-            sb.AppendLine("            }");
-            sb.AppendLine("            else");
-            sb.AppendLine("            {");
-            sb.AppendLine("                // TODO: Constructor binding for non-newObj (e.g. value type init) in Neo");
-            sb.AppendLine("            }");
+            if (type.IsValueType)
+            {
+                sb.AppendLine("            if (!isNewObj)");
+                sb.AppendLine("            {");
+                sb.AppendLine("                __method.Invoke(__intp, __frameBase, __mStack);");
+                sb.AppendLine("                return;");
+                sb.AppendLine("            }");
+                sb.AppendLine("            int __curPrim = 4;");
+                if (Array.Exists(param, p => !p.ParameterType.IsByRef))
+                    sb.AppendLine("            int __curRef = 0;");
+            }
+            else
+                sb.AppendLine("            int __curPrim = isNewObj ? 4 : 0;");
 
             for (int j = 0; j < param.Length; j++)
             {
                 var p = param[j];
-                p.ParameterType.AppendArgumentCodeNeo(sb, j + 1, p.Name, valueTypeBinders, isMultiArr, p.IsOut);
+                if (type.IsValueType && !p.ParameterType.IsByRef)
+                {
+                    p.ParameterType.GetClassName(out _, out string argumentType, out _);
+                    sb.AppendLine($"            {argumentType} @{p.Name} = __intp.ReadNeoConstructorArgument<{argumentType}>(__method, {j}, __frameBase, __mStack, __retRefBase, ref __curPrim, ref __curRef);");
+                }
+                else
+                    p.ParameterType.AppendArgumentCodeNeo(sb, j + 1, p.Name, valueTypeBinders, isMultiArr, p.IsOut);
             }
 
             bool writeBack = Array.Exists(param, p => p.ParameterType.IsByRef);
@@ -107,7 +116,10 @@ namespace ILRuntime.Runtime.CLRBinding
                 sb.AppendLine(");");
             }
 
-            type.GetReturnValueCodeNeo(sb);
+            if (type.IsValueType)
+                sb.AppendLine("            __intp.WriteNeoConstructorResult(__method, __retDst, __mStack, __retRefBase, result_of_this_method);");
+            else
+                type.GetReturnValueCodeNeo(sb);
 
             if (writeBack)
             {

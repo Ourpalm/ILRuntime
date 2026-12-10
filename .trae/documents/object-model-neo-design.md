@@ -1229,6 +1229,7 @@ unsafe static void Enumerator_MoveNext_Neo(ILIntepreter intp, byte* frameBase, A
 - **CLR 引用类型 newobj（Step 14.5）**：不需要 struct-this Ref Slot。有 Neo constructor redirection 时传入 caller 的 `retDst/retRefBase`；否则由 `CLRMethod.Invoke(..., isNewObj: true)` 创建对象，再由公共提交路径写入预分配 ref slot。参数准备或构造失败必须恢复 caller 原目标槽
 - **IL 值类型 newobj**：目标 slot 已在帧上（编译期分配），zero-init 后 `this` 以 Ref Slot（第 15 节）传递给构造函数，构造函数直接操作帧内数据
 - **CLR 值类型 newobj（Step 18）**：有 ValueTypeBinder/Neo Redirection 时走专用路径，无 Binder 时按 boxed fallback 处理；存储方式遵循第 18 节的 `StructStorage` 规则
+- **Nullable 值类型构造（Step 18.1）**采用 Neo 内部布局。`newobj` 和 `call .ctor` 都通过内建 Neo CLR Redirection 写入 `HasValue` 与底层值，分别使用结果槽和 `this` Ref Slot。装箱、拆箱及 CLR 边界转换见 [Step 18.1 详细设计](../specs/implement-neo-step18.1/spec.md)。
 - **Delegate newobj（Step 19）**：CLR 特殊 fastcall，不进入普通 CLR 引用类型反射构造路径；结合 `ldftn/ldvirtftn` 由 DelegateManager 创建
 - **String newobj（Step 14.5）**：CLR 内部特殊构造，必须走专用 Neo redirection，不按普通反射构造处理
 

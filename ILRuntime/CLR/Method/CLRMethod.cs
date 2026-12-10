@@ -331,6 +331,11 @@ namespace ILRuntime.CLR.Method
 #if ENABLE_NEO_MODE
         public unsafe object Invoke(ILIntepreter interpreter, byte* targetBase, AutoList mStack, bool isNewObj = false)
         {
+            return Invoke(interpreter, targetBase, mStack, isNewObj, -1);
+        }
+
+        internal unsafe object Invoke(ILIntepreter interpreter, byte* targetBase, AutoList mStack, bool isNewObj, int argumentRefBase)
+        {
             if (parameters == null) InitParameters();
             if (ReturnType.IsByRef)
                 throw new NotSupportedException("Neo CLR ref returns require a managed-pointer redirection; reflection cannot preserve their identity.");
@@ -363,7 +368,7 @@ namespace ILRuntime.CLR.Method
                     byte* source = targetBase + slot.Offset;
                     param[i] = pt.IsByRef
                         ? interpreter.ReadAddress(*(int*)source, *(int*)(source + 4), pt.ElementType, mStack)
-                        : interpreter.ReadValue(source, pt, mStack, 0);
+                        : interpreter.ReadValue(source, pt, mStack, argumentRefBase < 0 ? 0 : argumentRefBase + slot.RefOffset);
                 }
                 try
                 {

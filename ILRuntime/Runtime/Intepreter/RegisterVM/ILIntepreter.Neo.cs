@@ -381,6 +381,129 @@ namespace ILRuntime.Runtime.Intepreter
             }
         }
 
+        bool InvokeNeoValueConstructor(IMethod constructor, ref NeoCallParamMap map,
+            byte* frameBase, byte* targetBase, int frameRefBase, byte* destination, int destinationRefBase,
+            AutoList refs, out bool unhandledException)
+        {
+            unhandledException = false;
+            var slot = map.NewobjScratch;
+            byte* value = frameBase + slot.Offset;
+            int valueRefBase = frameRefBase + slot.RefOffset;
+            int argumentRefBase = valueRefBase + slot.RefCount;
+            IType type = constructor.DeclearingType;
+            Unsafe.InitBlockUnaligned(value, 0, (uint)slot.Size);
+            for (int i = valueRefBase; i < argumentRefBase; i++)
+                refs[i] = null;
+            try
+            {
+                CopyNeoCallArguments(ref map, frameBase, targetBase);
+                if (constructor is ILMethod il)
+                {
+                    *(int*)targetBase = -1;
+                    *(int*)(targetBase + 4) = (int)(value - (byte*)stack.StackBase);
+                    int calleeRefBase = refs.Count;
+                    refs.ExpandBySize(il.CompiledFrame.TotalRefSize);
+                    CopyNeoCallRefs(ref map, refs, frameRefBase, calleeRefBase);
+                    ExecuteNeo(il, targetBase, null, -1, out unhandledException, calleeRefBase);
+                    if (unhandledException)
+                        return false;
+                }
+                else if (constructor is CLRMethod clr)
+                {
+                    *(int*)targetBase = valueRefBase;
+                    CopyNeoCallRefs(ref map, refs, frameRefBase, argumentRefBase);
+                    var redirect = clr.RedirectionNeo;
+                    if (redirect != null)
+                        redirect(this, targetBase, refs, clr, true, value, valueRefBase);
+                    else
+                        WriteNeoConstructorResult(clr, value, refs, valueRefBase,
+                            clr.Invoke(this, targetBase, refs, true, argumentRefBase));
+                }
+                else
+                    throw new NotSupportedException("Neo Newobj has an unsupported value-type constructor.");
+
+                if (slot.RefCount > 0)
+                {
+                    RebaseNeoValueReferences(type, value, refs, valueRefBase, destinationRefBase);
+                    refs.CopyTo(valueRefBase, refs, destinationRefBase, slot.RefCount);
+                }
+                Unsafe.CopyBlockUnaligned(destination, value, (uint)slot.Size);
+                return true;
+            }
+            finally
+            {
+                int refEnd = argumentRefBase + map.NewobjArgumentRefCount;
+                for (int i = valueRefBase; i < refEnd; i++)
+                    refs[i] = null;
+            }
+        }
+
+        static void RebaseNeoValueReferences(IType type, byte* value, AutoList refs, int sourceRefBase, int destinationRefBase)
+        {
+            if (type.IsPrimitive || type.IsEnum)
+                return;
+            if (type.IsValueType && type is ILType il)
+            {
+                if (il.TotalReferenceCount == 0)
+                    return;
+                var fields = il.FieldTypes;
+                for (int i = 0; i < fields.Length; i++)
+                {
+                    var field = il.GetFieldOffset(il.FieldStartIndex + i);
+                    RebaseNeoValueReferences(fields[i], value + field.PrimitiveOffset, refs,
+                        sourceRefBase + field.ReferenceOffset, destinationRefBase + field.ReferenceOffset);
+                }
+            }
+            // Inline CLR values resolve references through their positional reference region.
+            else if (!type.IsValueType || (type is CLRType clr && clr.StructStorage == StructStorage.Boxed))
+                Unsafe.WriteUnaligned(value, refs[sourceRefBase] == null ? -1 : destinationRefBase);
+        }
+
+        static int NeoConstructorRefCount(CLRType type)
+        {
+            if (type.IsPrimitive || type.IsEnum)
+                return 0;
+            return type.StructStorage == StructStorage.Inline ? type.TotalReferenceCount : 1;
+        }
+
+        public T ReadNeoConstructorArgument<T>(CLRMethod constructor, int parameterIndex, byte* frameBase,
+            AutoList refs, int resultRefBase, ref int primitiveOffset, ref int referenceOffset)
+        {
+            var type = constructor.Parameters[parameterIndex];
+            var slot = Optimizer.AllocateNeoCallParamSlot(type, ref primitiveOffset, ref referenceOffset, AppDomain);
+            byte* source = frameBase + slot.Offset;
+            if (type.IsPrimitive || type.IsEnum)
+                return Unsafe.ReadUnaligned<T>(source);
+            if (type is CLRType clr && clr.IsValueType && clr.StructStorage == StructStorage.Inline && slot.RefCount == 0)
+            {
+                T value = default;
+                Unsafe.CopyBlockUnaligned(ref Unsafe.As<T, byte>(ref value), ref *source, (uint)slot.Size);
+                return value;
+            }
+            int argumentRefBase = resultRefBase + NeoConstructorRefCount((CLRType)constructor.DeclearingType);
+            return (T)ReadValue(source, type, refs, argumentRefBase + slot.RefOffset);
+        }
+
+        void WriteNeoConstructorResult(CLRMethod constructor, byte* destination, AutoList refs, int refBase, object value)
+        {
+            var type = (CLRType)constructor.DeclearingType;
+            if (type.IsPrimitive || type.IsEnum || type.StructStorage == StructStorage.Inline)
+                WriteValue(destination, type, value, refs, refBase);
+            else
+                CommitNeoReferenceResult(destination, refs, refBase, value);
+        }
+
+        public void WriteNeoConstructorResult<T>(CLRMethod constructor, byte* destination, AutoList refs, int refBase, T value)
+        {
+            var type = (CLRType)constructor.DeclearingType;
+            if (!type.IsPrimitive && !type.IsEnum && type.StructStorage == StructStorage.Inline && type.TotalReferenceCount == 0)
+            {
+                Unsafe.CopyBlockUnaligned(ref *destination, ref Unsafe.As<T, byte>(ref value), (uint)type.TotalPrimitiveSize);
+                return;
+            }
+            WriteNeoConstructorResult(constructor, destination, refs, refBase, (object)value);
+        }
+
         void InvokeNeoClrMethod(CLRMethod clrMethod, bool isNewobj, byte* targetBase, AutoList mStack, byte* retDstPtr, int targetRetRefBase)
         {
             var redirectNeo = clrMethod.RedirectionNeo;
@@ -2754,7 +2877,14 @@ namespace ILRuntime.Runtime.Intepreter
                                     if (targetMethod.DeclearingType.IsDelegate)
                                         throw new NotImplementedException("Neo delegate Newobj: Step 19");
                                     if (targetMethod.DeclearingType.IsValueType)
-                                        throw new NotImplementedException("Neo value-type Newobj Ref Slot this: Step 18");
+                                    {
+                                        ref var valueMap = ref nf.NeoCallParams[ip->Operand];
+                                        if (!InvokeNeoValueConstructor(targetMethod, ref valueMap, frameBase, newEsp, frameRefBase,
+                                            frameBase + ip->DstOffset, frameRefBase + ip->Operand3, mStack, out unhandledException))
+                                            return null;
+                                        ip++;
+                                        continue;
+                                    }
                                     if (targetMethod is CLRMethod clrConstructor)
                                     {
                                         ref var clrMap = ref nf.NeoCallParams[ip->Operand];
@@ -2923,11 +3053,9 @@ namespace ILRuntime.Runtime.Intepreter
                                     if (returnRefCount > 0)
                                     {
                                         IType returnType = method.ReturnType;
-                                        bool isSingleReferenceReturn = returnType != null &&
-                                            !returnType.IsPrimitive &&
-                                            !returnType.IsValueType &&
-                                            returnPrimitiveSize == 4 &&
-                                            returnRefCount == 1;
+                                        bool isSingleReferenceReturn = returnType != null && returnPrimitiveSize == 4 && returnRefCount == 1 &&
+                                            (!returnType.IsValueType ||
+                                             returnType is CLRType clrReturn && clrReturn.StructStorage == StructStorage.Boxed);
                                         if (isSingleReferenceReturn)
                                         {
                                             int retSrcIdx = *(int*)(frameBase + ip->DstOffset);
@@ -2960,7 +3088,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 {
                                     obj = t is ILType initIL && initIL.IsValueType
                                         ? initIL.IsEnum ? (object)0 : initIL.Instantiate(true)
-                                        : t.IsValueType ? Activator.CreateInstance(t.TypeForCLR) : null;
+                                        : t.IsValueType ? ((CLRType)t).CreateZeroInitializedValue() : null;
                                     WriteAddress(*(int*)(frameBase + ip->DstOffset),
                                         *(int*)(frameBase + ip->DstOffset + 4), t, obj, mStack);
                                 }
@@ -2980,7 +3108,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 else
                                     WriteValue(frameBase + ip->DstOffset, t,
-                                        t.IsValueType ? Activator.CreateInstance(t.TypeForCLR) : null, mStack, frameRefBase + ip->Operand3);
+                                        t.IsValueType ? ((CLRType)t).CreateZeroInitializedValue() : null, mStack, frameRefBase + ip->Operand3);
                                 break;
                             case OpCodeREnum.Box:
                                 dstRefOffset = ip->Operand3;

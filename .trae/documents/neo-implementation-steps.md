@@ -91,6 +91,7 @@ Step 1 (宏体系)
   │     └─→ Step 17 (Ref/Out + ldloca/ldflda)
   │           │
   │           └─→ Step 18 (IL/CLR 值类型 newobj) ← 需要 Ref Slot 传 this/存储结果
+  │                 └─→ Step 18.1 (Neo Nullable<T>) ← 同时依赖 Step 9、13、15、17
   │
   └─→ Step 20 (Async/Await) ← 依赖 Step 13, 17, 19
 ```
@@ -876,6 +877,16 @@ Step 9 落地后，CLR 方法（包括 `Console.WriteLine`、`Assert.AreEqual` �
 
 ---
 
+## Step 18.1: Neo Nullable<T>
+
+Neo 用内部类型和帧内布局执行 `Nullable<T>`。构造、属性、转换和其他 Nullable 方法复用 Neo CLR Redirection，由内部实现读写帧数据。`initobj`、装箱、拆箱和类型检查等 IL 指令调用同一套 Nullable 操作。真实 CLR `Nullable<T>` 只在 CLR 互操作确实要求对应类型或值时使用。
+
+本步覆盖 Neo 局部变量、IL 方法传参与返回、帧内 `ref`/`out`、Nullable 自身的 API，以及可映射到 CLR 的 `T?` 直接按值互操作。Nullable 字段和数组元素、复合 CLR 泛型签名及 CLR 可空 byref 互操作继续分项验收。Legacy 仍使用现有路径。
+
+验收包括 `call .ctor` 和 `newobj`、空值和有值 `0`、装箱再拆箱、跨帧写回，以及带托管引用字段的 IL struct `T?`。纯 Neo 测试必须在无需构造任何闭合 CLR `Nullable<T>` 的情况下通过。详见 [Step 18.1 详细设计](../specs/implement-neo-step18.1/spec.md)。
+
+---
+
 ## Step 19: 委托 (Delegate)
 
 **目标**: 在 Neo 模式下完整支持委托创建和调用。
@@ -1152,7 +1163,7 @@ Step 9 落地后，CLR 方法（包括 `Console.WriteLine`、`Assert.AreEqual` �
 第二阶段（Neo 帧核心）:   Step 4 → Step 6 → Step 7 → Step 8 → Step 8b
 第三阶段（CLR 互操作）:   Step 9 → Step 10 → Step 11
 第四阶段（值类型完整）:   Step 12 → Step 12b → Step 5 → Step 13
-第五阶段（高级特性）:     Step 14 → Step 14.5 → Step 15 → Step 16 → Step 17 → Step 18
+第五阶段（高级特性）:     Step 14 → Step 14.5 → Step 15 → Step 16 → Step 17 → Step 18 → Step 18.1
 第六阶段（OOP 完整）:    Step 19 → Step 20
 第七阶段（工具链）:       Step 22 → Step 23 → Step 24 → Step 25
 第八阶段（收尾）:         Step 26
@@ -1191,6 +1202,7 @@ Step 9 落地后，CLR 方法（包括 `Console.WriteLine`、`Assert.AreEqual` �
 | 16 | 中 | 多种数组类型 |
 | 17 | 高 | Ref Slot 涉及面广 |
 | 18 | 中 | IL/CLR 值类型 newobj，含 Ref Slot this 与 StructStorage |
+| 18.1 | 高 | Nullable 逻辑类型、Neo Redirection、装箱语义和直接 CLR 封送 |
 | 19 | 中 | DelegateAdapter 适配 |
 | 20 | 高 | 异步模型复杂 |
 | 21 | — | 贯穿各步骤 |

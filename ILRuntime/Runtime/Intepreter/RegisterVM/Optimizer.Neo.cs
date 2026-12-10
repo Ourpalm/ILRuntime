@@ -82,6 +82,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             var localInfos = frame.LocalInfos;
             var body = frame.NeoExecuteBody;
             List<NeoCallParamMap> callParams = new List<NeoCallParamMap>();
+            List<(StackSlotInfo Slot, IType Type)> constructorSlots = null;
             for (int i = 0; i < body.Length; i++)
             {
                 OpCodeR op = body[i];
@@ -723,6 +724,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 break;
 
                             int pCnt = targetMethod.ParameterCount;
+                            bool isNewobj = op.Code == OpCodeREnum.Newobj;
+                            var constructedType = isNewobj ? targetMethod.DeclearingType : null;
+                            bool isValueNewobj = constructedType != null && constructedType.IsValueType;
+                            int newobjArgumentRefCount = 0;
                             if (targetMethod.HasThis && op.Code != OpCodeREnum.Newobj) pCnt++;
 
                             // 接口 callvirt 已在 InitializeCallvirtDispatch 里把接口内 slot 编入 Operand4 低 16 位。
@@ -799,7 +804,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 {
                                     paramInfos[0] = new StackSlotInfo { Offset = curPrim, Size = 4, RefOffset = curRef, RefCount = 1 };
                                     curPrim += 4;
-                                    curRef += 1;
+                                    if (!isValueNewobj)
+                                        curRef += 1;
                                 }
                                 for (int p = 0; p < pCnt; p++)
                                 {
@@ -819,17 +825,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                     else
                                         paramType = clrMethod.Parameters[p - ((targetMethod.HasThis && op.Code != OpCodeREnum.Newobj) ? 1 : 0)];
 
-                                    if (paramType is CLR.TypeSystem.CLRType clrParam &&
-                                        paramType.IsValueType &&
-                                        clrParam.StructStorage == CLR.TypeSystem.StructStorage.Boxed)
-                                    {
-                                        paramInfos[dstIndex] = AllocateNeoCallParamSlot(paramType, ref curPrim, ref curRef, domain);
-                                    }
-                                    else
-                                    {
-                                        paramInfos[dstIndex] = AllocateNeoCallParamSlot(paramType, ref curPrim, ref curRef, domain);
-                                    }
+                                    paramInfos[dstIndex] = AllocateNeoCallParamSlot(paramType, ref curPrim, ref curRef, domain);
                                 }
+                                if (isValueNewobj)
+                                    newobjArgumentRefCount = curRef;
                             }
 
                             if (paramInfos != null)
@@ -879,6 +878,26 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                     map.RefSrc = refSrc.ToArray();
                                     map.RefDst = refDst.ToArray();
                                 }
+                                if (isValueNewobj)
+                                {
+                                    var slot = localInfos[op.Register1];
+                                    int alignment = constructedType is CLRType clr && clr.StructStorage == StructStorage.Inline
+                                        ? Math.Max(8, clr.MaxAlignment) : 8;
+                                    slot.Offset = AlignNeoCallOffset(frame.TotalStructSize, alignment);
+                                    slot.RefOffset = frame.TotalRefSize;
+                                    map.NewobjScratch = slot;
+                                    map.NewobjArgumentRefCount = newobjArgumentRefCount;
+                                    frame.LocalsPrimitiveSize += slot.Offset + slot.Size - frame.TotalStructSize;
+                                    frame.TotalStructSize = slot.Offset + slot.Size;
+                                    frame.TotalRefSize += slot.RefCount + newobjArgumentRefCount;
+                                    frame.LocalsReferenceCount += slot.RefCount + newobjArgumentRefCount;
+                                    if (targetMethod is CLR.Method.ILMethod)
+                                    {
+                                        if (constructorSlots == null)
+                                            constructorSlots = new List<(StackSlotInfo, IType)>();
+                                        constructorSlots.Add((slot, constructedType));
+                                    }
+                                }
 
                                 op.Operand = callParams.Count;
                                 callParams.Add(map);
@@ -914,6 +933,25 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 }
                 WarnUnhandledNeoLoweringOpcode(op.Code, handled);
                 body[i] = op;
+            }
+            if (frame.TotalStructSize > ushort.MaxValue)
+                throw new NotSupportedException($"Neo frame primitive size {frame.TotalStructSize} exceeds maximum byte offset {ushort.MaxValue}.");
+            if (frame.TotalRefSize > ushort.MaxValue)
+                throw new NotSupportedException($"Neo frame reference size {frame.TotalRefSize} exceeds maximum reference offset {ushort.MaxValue}.");
+            if (constructorSlots != null)
+            {
+                // Managed pointers sent to an IL constructor resolve through the caller's slot layout.
+                int index = localInfos.Length;
+                int size = index + constructorSlots.Count;
+                Array.Resize(ref frame.LocalInfos, size);
+                Array.Resize(ref frame.LocalTypes, size);
+                Array.Resize(ref frame.LocalIsReference, size);
+                foreach (var entry in constructorSlots)
+                {
+                    frame.LocalInfos[index] = entry.Slot;
+                    frame.LocalTypes[index] = entry.Type;
+                    index++;
+                }
             }
             frame.NeoExecuteBody = body;
             if (callParams.Count > 0)

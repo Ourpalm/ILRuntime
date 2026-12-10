@@ -171,7 +171,7 @@ namespace ILRuntime.Runtime.Intepreter
             }
             if (type is CLRType clr && clr.IsValueType && clr.StructStorage == StructStorage.Inline)
             {
-                object boxed = Activator.CreateInstance(clr.TypeForCLR);
+                object boxed = clr.CreateZeroInitializedValue();
                 CopyFrameToBoxedClrObjectStatic(boxed, clr, source, refs, referenceBase);
                 return boxed;
             }
@@ -312,7 +312,7 @@ namespace ILRuntime.Runtime.Intepreter
                 }
                 else if (ft is CLRType nested && nested.IsValueType && nested.StructStorage == StructStorage.Inline)
                 {
-                    object value = toFrame ? field.GetValue(boxed) : Activator.CreateInstance(field.FieldType);
+                    object value = toFrame ? field.GetValue(boxed) : nested.CreateZeroInitializedValue();
                     CopyClrFields(value, nested, bytes + offset, refs, refBase + refOffset, toFrame);
                     if (!toFrame) field.SetValue(boxed, value);
                 }

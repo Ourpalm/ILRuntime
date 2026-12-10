@@ -133,6 +133,7 @@ namespace ILRuntimeTest.TestFramework
 
         private static void TestReuse(AppDomain app, Exception original)
         {
+            var unsupported = Method(app, "Unsupported", 0);
             var intp = new ILIntepreter(app);
             object stack = StackOf(intp);
             try
@@ -146,8 +147,8 @@ namespace ILRuntimeTest.TestFramework
                     Equal(0, Count(stack, "Frames"));
                     Equal(0, Count(stack, "ManagedStack"));
 
-                    var failure = Capture(() => intp.Run(Method(app, "Unsupported", 1), null, new object[] { 0 }));
-                    if (!(failure is NotImplementedException))
+                    var failure = Capture(() => intp.Run(unsupported, null, null));
+                    if (!(failure is NotImplementedException) || !failure.Message.Contains("Neo: opcode Ldftn"))
                         throw new Exception("Step14 fail-fast changed type", failure);
                     Equal(0, Count(stack, "Frames"));
                     Equal(0, Count(stack, "ManagedStack"));
@@ -166,6 +167,7 @@ namespace ILRuntimeTest.TestFramework
                 ((IDisposable)stack).Dispose();
             }
         }
+
         private static void TestHandlerAtEnd(Exception original)
         {
             using (var module = Cecil.ModuleDefinition.CreateModule("NeoStep14End", Cecil.ModuleKind.Dll))

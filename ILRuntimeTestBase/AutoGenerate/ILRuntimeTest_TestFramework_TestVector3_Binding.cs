@@ -648,20 +648,18 @@ namespace ILRuntime.Runtime.Generated
         static void Ctor_0_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
-            int __curPrim = 0;
-            if (isNewObj)
+            if (!isNewObj)
             {
-                __curPrim += 4; // Skip retRefBase
+                __method.Invoke(__intp, __frameBase, __mStack);
+                return;
             }
-            else
-            {
-                // TODO: Constructor binding for non-newObj (e.g. value type init) in Neo
-            }
-            System.Single @x = ILIntepreter.ReadNeoFloat(__frameBase, ref __curPrim);
-            System.Single @y = ILIntepreter.ReadNeoFloat(__frameBase, ref __curPrim);
-            System.Single @z = ILIntepreter.ReadNeoFloat(__frameBase, ref __curPrim);
+            int __curPrim = 4;
+            int __curRef = 0;
+            System.Single @x = __intp.ReadNeoConstructorArgument<System.Single>(__method, 0, __frameBase, __mStack, __retRefBase, ref __curPrim, ref __curRef);
+            System.Single @y = __intp.ReadNeoConstructorArgument<System.Single>(__method, 1, __frameBase, __mStack, __retRefBase, ref __curPrim, ref __curRef);
+            System.Single @z = __intp.ReadNeoConstructorArgument<System.Single>(__method, 2, __frameBase, __mStack, __retRefBase, ref __curPrim, ref __curRef);
             ILRuntimeTest.TestFramework.TestVector3 result_of_this_method = new ILRuntimeTest.TestFramework.TestVector3(@x, @y, @z);
-            // TODO: CLR value type return in reflection fallback: Step 13
+            __intp.WriteNeoConstructorResult(__method, __retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* Ctor_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)

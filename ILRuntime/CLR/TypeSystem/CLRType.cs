@@ -62,6 +62,7 @@ namespace ILRuntime.CLR.TypeSystem
         static int instance_id = 0x20000000;
 
 #if ENABLE_NEO_MODE
+        CLRCreateDefaultInstanceDelegate createZeroInitializedValue;
         // Neo storage classification: cached on first InitializeFields() call.
         StructStorage structStorage;
         int totalPrimitiveSize;
@@ -1537,6 +1538,26 @@ namespace ILRuntime.CLR.TypeSystem
 
             return createDefaultInstanceDelegate();
         }
+
+#if ENABLE_NEO_MODE
+        internal object CreateZeroInitializedValue()
+        {
+            if (createZeroInitializedValue == null)
+            {
+                var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                if (TypeForCLR.GetConstructor(flags, null, Type.EmptyTypes, null) == null)
+                    createZeroInitializedValue = CreateDefaultInstance;
+                else
+                {
+                    // Array elements get default(T) even when new T() would run a constructor.
+                    // Keep the template private and box a fresh copy on each call.
+                    var zeroValues = (Array)CreateArrayInstance(1);
+                    createZeroInitializedValue = () => zeroValues.GetValue(0);
+                }
+            }
+            return createZeroInitializedValue();
+        }
+#endif
 
         public object CreateArrayInstance(int size)
         {

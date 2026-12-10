@@ -1,0 +1,146 @@
+using System;
+using System.IO;
+using Cecil = ILRuntime.Mono.Cecil;
+using Cil = ILRuntime.Mono.Cecil.Cil;
+
+namespace ILRuntimeTest.TestFramework
+{
+    public static class NeoStep18CLRHost
+    {
+        public static void TestRepeatedIlConstruction()
+        {
+#if ENABLE_NEO_MODE
+            // The second call returns without storing any field, so only newobj can clear the scratch.
+            using (var module = Cecil.ModuleDefinition.CreateModule("NeoStep18Scratch", Cecil.ModuleKind.Dll))
+            using (var bytes = new MemoryStream())
+            {
+                var value = new Cecil.TypeDefinition("Tests", "Scratch",
+                    Cecil.TypeAttributes.Public | Cecil.TypeAttributes.Sealed | Cecil.TypeAttributes.SequentialLayout,
+                    module.ImportReference(typeof(ValueType)));
+                module.Types.Add(value);
+                var number = new Cecil.FieldDefinition("Number", Cecil.FieldAttributes.Public, module.TypeSystem.Int32);
+                var text = new Cecil.FieldDefinition("Text", Cecil.FieldAttributes.Public, module.TypeSystem.String);
+                value.Fields.Add(number);
+                value.Fields.Add(text);
+
+                var constructor = new Cecil.MethodDefinition(".ctor",
+                    Cecil.MethodAttributes.Public | Cecil.MethodAttributes.SpecialName | Cecil.MethodAttributes.RTSpecialName,
+                    module.TypeSystem.Void);
+                constructor.Parameters.Add(new Cecil.ParameterDefinition("initialize", Cecil.ParameterAttributes.None, module.TypeSystem.Boolean));
+                value.Methods.Add(constructor);
+                var il = constructor.Body.GetILProcessor();
+                var end = il.Create(Cil.OpCodes.Ret);
+                il.Emit(Cil.OpCodes.Ldarg_1);
+                il.Emit(Cil.OpCodes.Brfalse, end);
+                il.Emit(Cil.OpCodes.Ldarg_0);
+                il.Emit(Cil.OpCodes.Ldc_I4, 42);
+                il.Emit(Cil.OpCodes.Stfld, number);
+                il.Emit(Cil.OpCodes.Ldarg_0);
+                il.Emit(Cil.OpCodes.Ldstr, "initialized");
+                il.Emit(Cil.OpCodes.Stfld, text);
+                il.Append(end);
+
+                var run = new Cecil.MethodDefinition("Run", Cecil.MethodAttributes.Public | Cecil.MethodAttributes.Static,
+                    module.TypeSystem.Boolean);
+                value.Methods.Add(run);
+                run.Body.InitLocals = true;
+                run.Body.Variables.Add(new Cil.VariableDefinition(module.TypeSystem.Boolean));
+                var result = new Cil.VariableDefinition(value);
+                run.Body.Variables.Add(result);
+                il = run.Body.GetILProcessor();
+                var construct = il.Create(Cil.OpCodes.Ldloc_0);
+                var verify = il.Create(Cil.OpCodes.Ldloca, result);
+                var fail = il.Create(Cil.OpCodes.Ldc_I4_0);
+                il.Emit(Cil.OpCodes.Ldc_I4_1);
+                il.Emit(Cil.OpCodes.Stloc_0);
+                il.Append(construct);
+                il.Emit(Cil.OpCodes.Newobj, constructor);
+                il.Emit(Cil.OpCodes.Stloc_1);
+                il.Emit(Cil.OpCodes.Ldloc_0);
+                il.Emit(Cil.OpCodes.Brfalse, verify);
+                il.Emit(Cil.OpCodes.Ldc_I4_0);
+                il.Emit(Cil.OpCodes.Stloc_0);
+                il.Emit(Cil.OpCodes.Br, construct);
+                il.Append(verify);
+                il.Emit(Cil.OpCodes.Ldfld, number);
+                il.Emit(Cil.OpCodes.Brtrue, fail);
+                il.Emit(Cil.OpCodes.Ldloca, result);
+                il.Emit(Cil.OpCodes.Ldfld, text);
+                il.Emit(Cil.OpCodes.Ldnull);
+                il.Emit(Cil.OpCodes.Ceq);
+                il.Emit(Cil.OpCodes.Ret);
+                il.Append(fail);
+                il.Emit(Cil.OpCodes.Ret);
+
+                module.Write(bytes);
+                bytes.Position = 0;
+                var app = new ILRuntime.Runtime.Enviorment.AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
+                try
+                {
+                    app.LoadAssembly(bytes);
+                    if (!Equals(true, app.Invoke(value.FullName, run.Name, null, Array.Empty<object>())))
+                        throw new InvalidOperationException("Step 18 IL constructor scratch was not cleared.");
+                }
+                finally
+                {
+                    app.Dispose();
+                }
+            }
+#endif
+        }
+    }
+
+    public struct NeoStep18Payload
+    {
+        public int Number;
+        public string Text;
+    }
+
+    public struct NeoStep18ClrValue
+    {
+        public NeoStep18Payload Payload;
+
+        public NeoStep18ClrValue(string prefix, NeoStep18Payload payload, ref int count)
+        {
+            count += payload.Number;
+            Payload.Number = count;
+            Payload.Text = prefix + payload.Text;
+        }
+    }
+
+    public struct NeoStep18RedirectedValue
+    {
+        public int Number;
+        public string Text;
+
+        public NeoStep18RedirectedValue(int number, string text, Exception failure)
+        {
+            Number = number;
+            Text = text;
+            if (failure != null)
+                throw failure;
+        }
+
+        public static unsafe void Register(ILRuntime.Runtime.Enviorment.AppDomain app)
+        {
+#if ENABLE_NEO_MODE
+            var constructor = typeof(NeoStep18RedirectedValue).GetConstructor(new[] { typeof(int), typeof(string), typeof(Exception) });
+            app.RegisterCLRMethodRedirectionNeo(constructor, (intp, frame, refs, method, isNewObj, destination, refBase) =>
+            {
+                if (!isNewObj || *(int*)destination != 0 || refs[refBase] != null)
+                    throw new InvalidOperationException("Step 18 constructor scratch was not cleared.");
+
+                int primitive = 4;
+                int reference = 0;
+                int number = intp.ReadNeoConstructorArgument<int>(method, 0, frame, refs, refBase, ref primitive, ref reference);
+                string text = intp.ReadNeoConstructorArgument<string>(method, 1, frame, refs, refBase, ref primitive, ref reference);
+                Exception failure = intp.ReadNeoConstructorArgument<Exception>(method, 2, frame, refs, refBase, ref primitive, ref reference);
+                var result = new NeoStep18RedirectedValue(number, text, null);
+                intp.WriteNeoConstructorResult(method, destination, refs, refBase, result);
+                if (failure != null)
+                    throw failure;
+            });
+#endif
+        }
+    }
+}
