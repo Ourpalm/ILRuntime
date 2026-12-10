@@ -10,16 +10,18 @@
 
 ## 类型身份和存储
 
-- 在 `AppDomain` 解析类型时，以核心库 `System.Nullable<>` 的定义身份识别闭合类型。在解析完底层 `IType` 后、调用 `CLRType.MakeGenericInstance` 前返回逻辑 `IType`。以底层 `IType` 身份为键在 AppDomain 内缓存。Cecil token、已实例化的 IL 泛型和来自 CLR 签名的 `Nullable<T>` 都指向同一逻辑类型。校验 `T` 是非 nullable 且可作为 CLR 泛型值类型参数的类型。
+- 以核心库 `System.Nullable<>` 的定义身份识别闭合类型，校验底层 `T` 后创建带 Neo 布局的 `CLRType`。`AppDomain` 按底层 `IType` 身份缓存 Nullable 及其 byref 类型。Cecil token、已实例化的 IL 泛型和来自 CLR 签名的 `Nullable<T>` 都指向同一 `CLRType`。`typeof` 复用 `ILRuntimeWrapperType` 表示逻辑类型，纯 Neo 代码无需构造闭合 CLR `Nullable<T>`。
 - 布局包含一字节 `HasValue` 和按 `T` 对齐的 payload，末尾按 payload 对齐要求补齐。payload 复用 `T` 的 primitive 区和托管引用区，`HasValue` 不占引用槽。编译器在类型实例化后计算布局，供局部变量、参数、返回值及 Ref Slot 地址解析统一使用。`Nullable<ILStruct>` 以其 IL 类型身份和布局为准。
 - `default` 和 `initobj` 清零标志、payload 字节和引用槽。清空后，boxed `T` 的内部占位可以为空；`GetValueOrDefault()` 或对 payload 取址时按 `T` 的零值规则提供真实默认值，避免运行 `T` 的显式无参构造。赋值、传参与返回复制 payload 和引用槽，重建需要更新的绝对引用索引。boxed `T` 走按值复制，避免写入一个 Nullable 副本时修改另一个副本。
 - Nullable 支持 Step 17 的 8 字节 Ref Slot。帧内地址可跨 IL 调用转发，并受既有帧生存期检查约束。Nullable 内部布局仅供 Neo 使用，CLR 的实际布局由宿主侧编译后的代码管理。
 
 ## CLR Redirection
 
-`RegisterCLRMethodRedirectionNeo` 当前按 `MethodBase` 注册，`CLRRedirectionDelegateNeo` 的方法参数是 `CLRMethod`。Nullable 的内建处理器采用同一条 Neo 重定向调用路径和帧 ABI。内部方法选择支持逻辑 `IMethod`，现有 CLR 注册器继续通过 `CLRMethod` 适配到该入口。Nullable 方法按核心库的开放类型成员身份、签名和已解析的底层 `IType` 绑定到共享处理器。解析及 lowering 阶段缓存绑定结果，执行阶段直接读取描述和目标槽。这样 `Nullable<ILStruct>` 的内部调用也能走重定向，无需为注册生成闭合 `MethodBase`。
+`RegisterCLRMethodRedirectionNeo` 按 `MethodBase` 注册，`CLRRedirectionDelegateNeo` 接收 `CLRMethod`。逻辑 Nullable 方法复用 `CLRMethod`，保留核心库开放成员身份，并在解析时绑定对应的 Neo 委托。每个 Nullable API 在 `CLRRedirections` 中有自己的入口，参数布局与比较器在绑定时确定。基本类型和枚举的比较直接读取帧内 payload。现有 CLR 注册接口继续使用同一调用 ABI，`Nullable<ILStruct>` 的调用无需构造闭合 CLR 方法。
 
 普通调用在进入 `CLRMethod.Invoke` 前选用绑定的 Nullable 处理器。`newobj` 在现有值类型构造分派中优先识别逻辑 Nullable 构造方法，将临时结果地址和绝对引用区基址传给处理器。直接 `call .ctor` 沿用值类型 `this` ABI，参数区首项是 Ref Slot。普通成员沿用现有 `retDst` / `retRefBase` 约定，包括结果被丢弃时的空目标。
+
+比较重定向在绑定时选择具体入口。CLR 值可从现有箱值读取为强类型副本，无引用的内联值直接从帧读取。IL 比较器在当前解释器内调用，`this` 使用调用者帧中的临时副本。需要 `object` 参数或经 CLR 反射重建的值使用相应的装箱路径。
 
 | API | 内部行为 |
 | --- | --- |
@@ -40,7 +42,7 @@ CLR Redirection 负责方法入口。解释器的指令 handler 通过类型描�
 | `initobj`、`ldobj`、`stobj`、`cpobj` | 按内部布局清零、读取或复制整个值。用 Ref Slot 定位实际拥有者和其托管引用区。 |
 | `box` | 无值返回 `null`；有值按 `T` 的现有语义装箱并保留实际类型身份。 |
 | `unbox.any` | `null` 产生空 Nullable，合法的底层 `T` 箱值产生有值 Nullable，其余类型抛 `InvalidCastException`。 |
-| `unbox` | 与 `unbox.any` 共用类型匹配，生成实际的 Nullable 内部存储以及指向它的 Ref Slot。存储由 mStack 锚点持有，复制或返回 Ref Slot 时沿用 Step 17 的拥有者转移规则。每次拆箱独立持有，后续写入与原来装箱的 `T` 分属各自的位置。 |
+| `unbox` | 与 `unbox.any` 共用类型匹配，返回指向独立 Nullable 存储的 Ref Slot。单次执行的拆箱和地址立即消耗的循环拆箱可使用帧内槽。帧内地址实际作为返回值离开拥有者帧时，才转入 mStack 锚点。可能跨循环迭代存活的地址使用独立锚点，写入拆箱结果不影响原箱值。 |
 | `isinst`、`castclass` | 按底层 `T` 的装箱类型做检查。匹配时保留原对象，`null` 保持 `null`，类型不匹配时分别返回 `null` 或抛 `InvalidCastException`。 |
 
 `FoldBoxTypeTests` 等优化用逻辑类型描述识别 Nullable，保留会影响空值、装箱类型或引用身份的操作。以泛型参数为操作数时，在 IL 泛型实例化后选择布局和指令行为。CIL 行为依据 [ECMA-335 第六版 I.8.2.4、III.4.1、III.4.3、III.4.6、III.4.32–33](https://www.ecma-international.org/wp-content/uploads/ECMA-335_6th_edition_june_2012.pdf)。
@@ -56,4 +58,4 @@ CLR Redirection 负责方法入口。解释器的指令 handler 通过类型描�
 - 使用带断言的 Neo 用例验证 `.ctor` 两种入口、转换、空值与有值 `0`、`??`、`Value` 抛异常、比较、相等、哈希和文本。保留 Legacy 的 TODO 记录，新的 Neo 测试按普通失败计数。
 - 覆盖 enum `T`、带引用字段的 IL struct `T`、inline 及 boxed CLR struct `T`。验证跨帧值复制、`ref` 写回和清空、空 payload 的默认值、重用槽位及连续拆箱的地址独立性。
 - 检查空值及有值装箱、`unbox.any`、`isinst`、`castclass` 和错误类型。纯 Neo 用例验证逻辑 Nullable 不进入闭合 CLR 泛型类型构造或真实 Nullable 方法反射调用。
-- 使用独立 CLR fixture 验证 `int?` 和 CLR struct `T?` 的直接参数、返回和 `AppDomain.Invoke`，覆盖反射及生成绑定的空值和有值路径，并核对未覆盖的 CLR 签名有明确诊断。运行 Debug/Release Neo 全量、Neo `netstandard2.1` 编译和 Legacy 回归。Unity Mono/IL2CPP 运行验证分别记录实际结果。
+- 优先用 C# 编译器生成 IL。复用 `ILRuntimeTestBase` 的宿主方法和测试工程，验证 `int?` 和 CLR struct `T?` 的直接参数、返回和 `AppDomain.Invoke`，覆盖反射及生成绑定的空值和有值路径，并核对超出范围的 CLR 签名有明确诊断。运行 Debug/Release Neo 全量、Neo `netstandard2.1` 编译和 Legacy 回归。Unity Mono/IL2CPP 运行验证分别记录实际结果。

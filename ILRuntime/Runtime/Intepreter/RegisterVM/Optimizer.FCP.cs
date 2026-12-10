@@ -140,6 +140,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 case OpCodeREnum.Stind_R8:
                                 case OpCodeREnum.Stind_Ref:
                                 case OpCodeREnum.Stobj:
+#if ENABLE_NEO_MODE
+                                case OpCodeREnum.Cpobj:
+#endif
                                 case OpCodeREnum.Initobj:
                                     if (xSrcAliases != null && xSrcAliases.Contains(Y.Register1))
                                         indirectWriteToXSrc = true;

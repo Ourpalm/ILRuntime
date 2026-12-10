@@ -448,7 +448,11 @@ namespace ILRuntime.Runtime.CLRBinding
 
         internal static void GetReturnValueCodeNeo(this Type type, StringBuilder sb)
         {
-            if (type.IsPrimitive || type.IsEnum)
+            if (Nullable.GetUnderlyingType(type) != null)
+            {
+                sb.AppendLine("            __intp.WriteNeoBoundNullableResult(__method, __retDst, __mStack, __retRefBase, result_of_this_method);");
+            }
+            else if (type.IsPrimitive || type.IsEnum)
             {
                 if (type == typeof(int) || type.IsEnum) sb.AppendLine("            if (__retDst != null) *(int*)__retDst = (int)result_of_this_method;");
                 else if (type == typeof(long)) sb.AppendLine("            if (__retDst != null) *(long*)__retDst = (long)result_of_this_method;");

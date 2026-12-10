@@ -18,6 +18,7 @@ using ILRuntime.Runtime.Intepreter.RegisterVM;
 using System.Threading;
 using ILRuntime.Hybrid;
 using ILRuntime.Runtime.Intepreter.OpCodes;
+using ILRuntime.Reflection;
 
 
 
@@ -1033,6 +1034,10 @@ namespace ILRuntime.Runtime.Enviorment
                         genericArguments[i] = new KeyValuePair<string, IType>(key, val);
                     }
                     bt = bt.MakeGenericInstance(genericArguments);
+#if ENABLE_NEO_MODE
+                    if (bt is ILGenericParameterType)
+                        return bt;
+#endif
                     mapType[bt.FullName] = bt;
                     mapTypeToken[bt.GetHashCode()] = bt;
                     if (bt is CLRType)
@@ -1447,6 +1452,11 @@ namespace ILRuntime.Runtime.Enviorment
                 throw new KeyNotFoundException("Cannot find Type:" + typename);
             if (genericArguments != null)
             {
+#if ENABLE_NEO_MODE
+                if (res is CLRType nullableDefinition && nullableDefinition.TypeForCLR == typeof(Nullable<>) &&
+                    genericArguments[0].Value.HasGenericParameter)
+                    return new ILGenericParameterType((TypeReference)token);
+#endif
                 res = res.MakeGenericInstance(genericArguments);
                 if (!dummyGenericInstance && res is ILType)
                 {
@@ -1454,7 +1464,7 @@ namespace ILRuntime.Runtime.Enviorment
                 }
                 if (!string.IsNullOrEmpty(res.FullName))
                 {
-                    if (res is CLRType || !((ILType)res).TypeReference.HasGenericParameters)
+                    if (!(res is ILType il) || !il.TypeReference.HasGenericParameters)
                         mapType[res.FullName] = res;
                 }
             }
@@ -1480,6 +1490,18 @@ namespace ILRuntime.Runtime.Enviorment
         /// <returns></returns>
         public IType GetType(Type t)
         {
+#if ENABLE_NEO_MODE
+            if (t is ILRuntimeWrapperType reflectionType && reflectionType.CLRType.IsNeoNullable)
+            {
+                if (reflectionType.CLRType.AppDomain != this)
+                    throw new ArgumentException("The logical Nullable type belongs to another AppDomain.");
+                return reflectionType.CLRType;
+            }
+            if (t.IsByRef && Nullable.GetUnderlyingType(t.GetElementType()) is Type byRefUnderlying)
+                return GetNeoNullable(GetType(byRefUnderlying)).ByRefType;
+            if (Nullable.GetUnderlyingType(t) is Type underlying)
+                return GetNeoNullable(GetType(underlying));
+#endif
             IType res;
             if (clrTypeMapping.TryGetValue(t, out res))
                 return res;
@@ -1497,6 +1519,70 @@ namespace ILRuntime.Runtime.Enviorment
                 return res;
             }
         }
+
+#if ENABLE_NEO_MODE
+        readonly Dictionary<IType, CLRType> neoNullableTypes = new Dictionary<IType, CLRType>();
+
+        internal CLRType GetNeoNullable(IType underlying)
+        {
+            if (!underlying.IsValueType || underlying.IsByRef || underlying is CLRType { IsNeoNullable: true } ||
+                underlying == VoidType || underlying.HasGenericParameter ||
+                underlying is CLRType clr && clr.TypeForCLR.IsByRefLike)
+                throw new NotSupportedException($"'{underlying.FullName}' cannot be used as the underlying type of Neo Nullable<T>.");
+
+            lock (neoNullableTypes)
+            {
+                if (!neoNullableTypes.TryGetValue(underlying, out var type))
+                {
+                    type = new CLRType(underlying);
+                    CacheType(type);
+                    CacheType(type.ByRefType);
+                    neoNullableTypes.Add(underlying, type);
+                }
+                return type;
+            }
+        }
+
+        CLRMethod BindNullableHelper(MethodReference reference, IType[] arguments)
+        {
+            if (reference.HasThis)
+                return null;
+            if (reference.Name == "GetUnderlyingType" && reference.Parameters.Count == 1 &&
+                reference.Parameters[0].ParameterType.FullName == typeof(Type).FullName &&
+                reference.ReturnType.FullName == typeof(Type).FullName)
+                return GetNeoNullable(IntType).BindNeoNullable(NeoNullableOperation.UnderlyingType);
+            if (arguments == null || arguments.Length != 1)
+                return null;
+            if (reference.Parameters.Count == 2 &&
+                IsOpenNullableSignature(reference.Parameters[0].ParameterType) &&
+                IsOpenNullableSignature(reference.Parameters[1].ParameterType))
+            {
+                if (reference.Name == "Compare" && reference.ReturnType.MetadataType == MetadataType.Int32)
+                    return GetNeoNullable(arguments[0]).BindNeoNullable(NeoNullableOperation.Compare);
+                if (reference.Name == "Equals" && reference.ReturnType.MetadataType == MetadataType.Boolean)
+                    return GetNeoNullable(arguments[0]).BindNeoNullable(NeoNullableOperation.Equals);
+            }
+            if (reference.Name == "GetValueRefOrDefaultRef" && reference.Parameters.Count == 1 &&
+                WithoutModifiers(reference.Parameters[0].ParameterType) is ByReferenceType byRef &&
+                IsOpenNullableSignature(WithoutModifiers(byRef.ElementType)) &&
+                WithoutModifiers(reference.ReturnType).IsByReference &&
+                typeof(Nullable).GetMethod(reference.Name) != null)
+                return GetNeoNullable(arguments[0]).BindNeoNullable(NeoNullableOperation.ValueReference);
+            return null;
+        }
+
+        static TypeReference WithoutModifiers(TypeReference type)
+        {
+            while (type is RequiredModifierType || type is OptionalModifierType)
+                type = ((TypeSpecification)type).ElementType;
+            return type;
+        }
+
+        static bool IsOpenNullableSignature(TypeReference type) =>
+            type is GenericInstanceType generic && generic.ElementType.FullName == typeof(Nullable<>).FullName &&
+            generic.GenericArguments.Count == 1 && generic.GenericArguments[0] is GenericParameter parameter &&
+            parameter.Type == GenericParameterType.Method && parameter.Position == 0;
+#endif
 
         /// <summary>
         /// Create a instance of the specified type, which is inherited from a CLR Type
@@ -1606,7 +1692,12 @@ namespace ILRuntime.Runtime.Enviorment
                 {
                     if (p[i] == null)
                         continue;
-                    if (!m.Parameters[i].TypeForCLR.IsAssignableFrom(p[i].GetType()))
+                    if (
+#if ENABLE_NEO_MODE
+                        m.Parameters[i] is CLRType { IsNeoNullable: true } nullable
+                            ? nullable.IsByRef || !(nullable.NeoNullableUnderlyingType is CLRType) || nullable.NeoNullableUnderlyingType.TypeForCLR != p[i].GetType() :
+#endif
+                        !m.Parameters[i].TypeForCLR.IsAssignableFrom(p[i].GetType()))
                     {
                         throw new ArgumentException("Parameter type mismatch");
                     }
@@ -1846,6 +1937,18 @@ namespace ILRuntime.Runtime.Enviorment
                         }
                     }
                 }
+#if ENABLE_NEO_MODE
+                if (type is CLRType clr && clr.TypeForCLR == typeof(Nullable))
+                {
+                    var helper = BindNullableHelper(_ref, genericArguments);
+                    if (helper != null)
+                    {
+                        if (!invalidToken)
+                            mapMethod[hashCode] = helper;
+                        return helper;
+                    }
+                }
+#endif
                 paramList = _ref.GetParamList(this, contextType, contextMethod, genericArguments);
                 returnType = GetType(_ref.ReturnType, type, null);
                 if (returnType == null)
@@ -1927,6 +2030,8 @@ namespace ILRuntime.Runtime.Enviorment
             FieldReference f = token as FieldReference;
             type = GetType(f.DeclaringType, contextType, contextMethod);
             fieldType = GetType(f.FieldType, type, contextMethod);
+            if (fieldType is CLRType { IsNeoNullable: true } nullable)
+                throw nullable.UnsupportedNeoNullable($"field '{f.FullName}'");
             if (type is ILType it)
             {
                 if (it.TypeReference.HasGenericParameters)
@@ -1959,6 +2064,8 @@ namespace ILRuntime.Runtime.Enviorment
             FieldReference f = token as FieldReference;
             type = GetType(f.DeclaringType, contextType, contextMethod);
             fieldType = GetType(f.FieldType, type, contextMethod);
+            if (fieldType is CLRType { IsNeoNullable: true } nullable)
+                throw nullable.UnsupportedNeoNullable($"static field '{f.FullName}'");
             if (type is ILType it)
             {
                 if (it.TypeReference.HasGenericParameters)

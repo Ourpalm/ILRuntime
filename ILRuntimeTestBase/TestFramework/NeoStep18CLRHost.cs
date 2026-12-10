@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using Cecil = ILRuntime.Mono.Cecil;
 using Cil = ILRuntime.Mono.Cecil.Cil;
@@ -7,6 +8,76 @@ namespace ILRuntimeTest.TestFramework
 {
     public static class NeoStep18CLRHost
     {
+        public static int? EchoNullableInt(int? value) => value;
+
+        public static NeoStep18Payload? EchoNullableStruct(NeoStep18Payload? value) => value;
+
+        public static void UnsupportedNullableRef(ref int? value) => value = null;
+
+        public static int UnsupportedNestedNullable(List<int?> value) => value?.Count ?? 0;
+
+        public static void CheckNullableRejections()
+        {
+#if ENABLE_NEO_MODE
+            var app = TestBase.TestSession.LastSession.Appdomain;
+            var type = app.GetType("TestCases.NeoStep181Test");
+            CheckNullableRejection(app, type, "CreateNullableArray", "array");
+            CheckNullableRejection(app, type, "StoreNullableField", "field");
+            CheckNullableRejection(app, type, "InvokeNullableRef", "ref/out");
+            CheckNullableRejection(app, type, "InvokeNestedNullable", "generic");
+#endif
+        }
+
+#if ENABLE_NEO_MODE
+        static void CheckNullableRejection(ILRuntime.Runtime.Enviorment.AppDomain app, ILRuntime.CLR.TypeSystem.IType type,
+            string method, string scenario)
+        {
+            try
+            {
+                app.Invoke(type.GetMethod(method, 0), null);
+            }
+            catch (NotSupportedException ex) when (ex.Message.Contains("Nullable") && ex.Message.Contains(scenario))
+            {
+                return;
+            }
+            throw new InvalidOperationException("Expected a Nullable diagnostic for " + method);
+        }
+#endif
+
+        public static void CheckNullableHostInvocation(NeoStep18Payload payload)
+        {
+#if ENABLE_NEO_MODE
+            var app = TestBase.TestSession.LastSession.Appdomain;
+            const string testType = "TestCases.NeoStep181Test";
+            var type = app.GetType(typeof(int?));
+            var interpretedPayload = app.GetType(testType + "/Payload");
+            var interpretedNullable = app.GetType("System.Nullable`1<" + interpretedPayload.FullName + ">");
+            var reflection = type.ReflectionType as ILRuntime.Reflection.ILRuntimeWrapperType;
+            if (!(type is ILRuntime.CLR.TypeSystem.CLRType) ||
+                !ReferenceEquals(type, app.GetType("System.Nullable`1<System.Int32>")) ||
+                reflection == null || !ReferenceEquals(type, reflection.CLRType) ||
+                !ReferenceEquals(type, app.GetType(reflection)) ||
+                !ReferenceEquals(reflection, reflection.RealType) ||
+                reflection.GetGenericTypeDefinition() != typeof(Nullable<>) ||
+                !ReferenceEquals(reflection, reflection.MakeByRefType().GetElementType()) ||
+                !ReferenceEquals(interpretedNullable, app.GetType(interpretedNullable.ReflectionType)) ||
+                !ReferenceEquals(interpretedNullable.ReflectionType.GetGenericArguments()[0], interpretedPayload.ReflectionType) ||
+                interpretedNullable.ReflectionType.IsAssignableFrom(typeof(ILRuntime.Runtime.Intepreter.ILTypeInstance)) ||
+                !ReferenceEquals(type.MakeByRefType(), app.GetType(typeof(int?).MakeByRefType())) ||
+                !(type.GetMethod("get_HasValue", 0) is ILRuntime.CLR.Method.CLRMethod method) ||
+                !ReferenceEquals(method.DeclearingType, type) ||
+                !(interpretedNullable is ILRuntime.CLR.TypeSystem.CLRType) ||
+                !ReferenceEquals(interpretedNullable.GenericArguments[0].Value, interpretedPayload))
+                throw new InvalidOperationException("Neo Nullable must resolve to the canonical CLRType and CLRMethod.");
+            if (!Equals(0, app.Invoke(testType, "ReturnHostInt", null, 0)) ||
+                app.Invoke(testType, "ReturnHostInt", null, new object[] { null }) != null ||
+                !(app.Invoke(testType, "ReturnHostStruct", null, payload) is NeoStep18Payload result) ||
+                result.Number != payload.Number || result.Text != payload.Text ||
+                app.Invoke(testType, "ReturnHostStruct", null, new object[] { null }) != null)
+                throw new InvalidOperationException("Neo nullable AppDomain.Invoke round trip failed.");
+#endif
+        }
+
         public static void TestRepeatedIlConstruction()
         {
 #if ENABLE_NEO_MODE

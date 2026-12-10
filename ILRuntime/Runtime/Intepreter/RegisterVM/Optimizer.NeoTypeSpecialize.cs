@@ -386,7 +386,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             var t = appdomain.GetType(op.Operand);
                             if (t != null)
                             {
-                                resultType = t;
+                                resultType = op.Code == OpCodeREnum.Unbox && t is CLRType { IsNeoNullable: true } ? t.MakeByRefType() : t;
                                 hasResult = true;
                             }
                         }

@@ -13,6 +13,10 @@ namespace ILRuntime.Runtime
     {
         public static TypeReference ToTypeReference(this IType type, ModuleDefinition mr)
         {
+#if ENABLE_NEO_MODE
+            if (type is CLRType { IsNeoNullable: true } nullable)
+                return nullable.ToNeoNullableCecilType(mr);
+#endif
             if (type is ILType ilType)
             {
                 return ilType.TypeReference;

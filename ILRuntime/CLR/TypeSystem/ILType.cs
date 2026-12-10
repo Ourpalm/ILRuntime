@@ -103,10 +103,21 @@ namespace ILRuntime.CLR.TypeSystem
         ValueTypeInitInfo vtInitInfo;
 #if ENABLE_NEO_MODE
         int totalPrimitiveSize = -1;
+        int totalPrimitiveAlignment;
         int totalReferenceCnt = -1;
         int totalStaticPrimitiveSize = -1;
         int totalStaticReferenceCnt = -1;
         internal int[] refFieldPrimitiveOffsets;
+
+        internal int NeoPrimitiveAlignment
+        {
+            get
+            {
+                if (totalPrimitiveSize < 0)
+                    InitializeFields();
+                return totalPrimitiveAlignment;
+            }
+        }
 #endif
 
         public IMethod ToStringMethod
@@ -1062,6 +1073,10 @@ namespace ILRuntime.CLR.TypeSystem
                             interfaces [ i ] = adaptor;
                             firstCLRInterface = adaptor;
                         }
+#if ENABLE_NEO_MODE
+                        else if (IsValueType && IsNullableComparerInterface(interfaces[i].TypeForCLR))
+                            continue;
+#endif
                         else
                             throw new TypeLoadException ( "Cannot find Adaptor for:" + interfaces [ i ].TypeForCLR.ToString () );
                     }
@@ -1070,6 +1085,18 @@ namespace ILRuntime.CLR.TypeSystem
             if ( firstCLRInterface == null && BaseType != null && BaseType is ILType )
                 firstCLRInterface = ( ( ILType ) BaseType ).FirstCLRInterface;
         }
+
+#if ENABLE_NEO_MODE
+        static bool IsNullableComparerInterface(Type type)
+        {
+            if (type == typeof(IComparable))
+                return true;
+            if (!type.IsGenericType)
+                return false;
+            Type definition = type.GetGenericTypeDefinition();
+            return definition == typeof(IComparable<>) || definition == typeof(IEquatable<>);
+        }
+#endif
         void InitializeBaseType ()
         {
             if ( definition != null && definition.BaseType != null )
@@ -1514,6 +1541,22 @@ namespace ILRuntime.CLR.TypeSystem
                 for ( int j = 0; j < param.Count; j++ )
                 {
                     var p = i.Parameters [ j ];
+#if ENABLE_NEO_MODE
+                    var formal = p.IsByRef ? p.ElementType : p;
+                    var actual = param[j].IsByRef ? param[j].ElementType : param[j];
+                    if (formal is ILGenericParameterType open && open.TypeReference is GenericInstanceType placeholder &&
+                        actual is CLRType { IsNeoNullable: true } nullable && placeholder.GenericArguments.Count == 1 &&
+                        placeholder.GenericArguments[0] is GenericParameter underlying && underlying.Type == GenericParameterType.Method &&
+                        appdomain.GetType(placeholder.ElementType, this, i) is CLRType definition &&
+                        definition.TypeForCLR == typeof(Nullable<>))
+                    {
+                        if (p.IsByRef == param[j].IsByRef && underlying.Position < genericArguments.Length &&
+                            genericArguments[underlying.Position] == nullable.NeoNullableUnderlyingType)
+                            continue;
+                        match = false;
+                        break;
+                    }
+#endif
                     if ( p.IsGenericParameter )
                     {
                         if ( IsGenericArgumentMatch ( p, param [ j ], genericArguments ) )
@@ -1755,6 +1798,14 @@ namespace ILRuntime.CLR.TypeSystem
             try
             {
                 InitializeFieldsForFlatLayout();
+            }
+            catch (NotSupportedException)
+            {
+                // A layout rejection can occur after creating the field dictionaries.
+                fieldMapping = null;
+                staticFieldMapping = null;
+                staticFieldTypes = null;
+                throw;
             }
             finally
             {
@@ -2015,6 +2066,8 @@ namespace ILRuntime.CLR.TypeSystem
                         }
                         else
                             staticFieldType = appdomain.GetType(field.FieldType, this, null);
+                        if (staticFieldType is CLRType { IsNeoNullable: true } staticNullable)
+                            throw staticNullable.UnsupportedNeoNullable($"static field '{field.FullName}'");
                         staticFieldTypes[idxStatic] = staticFieldType;
                         FieldReference fr = field;
                         if (typeRef.IsGenericInstance)
@@ -2047,6 +2100,8 @@ namespace ILRuntime.CLR.TypeSystem
                     }
                     else
                         fieldType = appdomain.GetType(field.FieldType, this, null);
+                    if (fieldType is CLRType { IsNeoNullable: true } nullable)
+                        throw nullable.UnsupportedNeoNullable($"field '{field.FullName}'");
                     fieldTypes[idx - FieldStartIndex] = fieldType;
                     FieldReference fr = field;
                     if (typeRef.IsGenericInstance)
@@ -2084,6 +2139,7 @@ namespace ILRuntime.CLR.TypeSystem
             Array.Resize(ref fieldOffsets, idx - FieldStartIndex );
 
             int maxAlignment = GetStructMaxAlignment(this);
+            totalPrimitiveAlignment = maxAlignment;
             totalPrimitiveSize = MemoryLayoutHelpers.AlignUp(primitiveOffset, maxAlignment);
             if (totalPrimitiveSize < 1)
                 totalPrimitiveSize = 1;
@@ -2295,6 +2351,12 @@ namespace ILRuntime.CLR.TypeSystem
                 {
                     tRef = gpt.TypeReference;
                 }
+#if ENABLE_NEO_MODE
+                else if (i.Value is CLRType { IsNeoNullable: true } nullable)
+                {
+                    tRef = nullable.ToNeoNullableCecilType(appdomain.LoadedModules[0]);
+                }
+#endif
                 else
                 {
                     CLRType clrType = (CLRType)i.Value;

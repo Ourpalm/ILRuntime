@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 
 using ILRuntime.CLR.TypeSystem;
 using ILRuntime.CLR.Method;
@@ -51,6 +52,503 @@ namespace ILRuntime.Runtime.Enviorment
         {
             throw new NotSupportedException("Neo string constructor overload is not supported: " + method);
         }
+
+        internal static void NullableConstructorNeo(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs)
+        {
+            var binding = method.NullableBinding;
+            var type = binding.NullableType;
+            int argumentRefs = intp.NeoRedirectArgumentRefBase;
+            if (newobj)
+            {
+                ConstructNullable(result, type, refs, resultRefs, frame, refs, argumentRefs);
+                return;
+            }
+            ref byte receiver = ref intp.ResolveNeoNullableAddress(*(int*)frame, *(int*)(frame + 4), type, refs,
+                out var ownerRefs, out int referenceBase);
+            fixed (byte* destination = &receiver)
+                ConstructNullable(destination, type, ownerRefs, referenceBase, frame + binding.FirstArgument.Offset, refs, argumentRefs);
+        }
+
+        internal static void NullableHasValueNeo(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs)
+        {
+            byte hasValue = intp.ResolveNeoNullableAddress(*(int*)frame, *(int*)(frame + 4), method.NullableBinding.NullableType,
+                refs, out _, out _, resolveReferences: false);
+            if (result != null)
+                *(int*)result = hasValue != 0 ? 1 : 0;
+        }
+
+        internal static void NullableValueNeo(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs)
+        {
+            if (!CopyNullableReceiverPayload(intp, frame, method.NullableBinding.NullableType, refs, result, resultRefs))
+                throw new InvalidOperationException("Nullable object must have a value.");
+        }
+
+        internal static void NullableValueOrDefaultNeo(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs)
+        {
+            var type = method.NullableBinding.NullableType;
+            if (CopyNullableReceiverPayload(intp, frame, type, refs, result, resultRefs) || result == null)
+                return;
+
+            var layout = type.NeoNullableLayout;
+            Unsafe.InitBlockUnaligned(result, 0, (uint)layout.ResultSize);
+            for (int i = 0; i < layout.ReferenceCount; i++)
+                refs[resultRefs + i] = null;
+            if (layout.BoxedPayload != null)
+                ILIntepreter.CommitNeoReferenceResult(result, refs, resultRefs, layout.BoxedPayload.CreateZeroInitializedValue());
+            else if (layout.ReferenceCount != 0)
+                ILIntepreter.RebaseNeoValueReferences(type.NeoNullableUnderlyingType, result, refs, resultRefs, resultRefs);
+        }
+
+        internal static void NullableValueOrFallbackNeo(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs)
+        {
+            var binding = method.NullableBinding;
+            var type = binding.NullableType;
+            ref byte receiver = ref intp.ResolveNeoNullableAddress(*(int*)frame, *(int*)(frame + 4), type, refs,
+                out var ownerRefs, out int referenceBase, resolveReferences: result != null);
+            if (result == null)
+                return;
+            if (receiver == 0)
+                CopyNullablePayloadToResult(frame + binding.FirstArgument.Offset, type,
+                    refs, intp.NeoRedirectArgumentRefBase, result, refs, resultRefs);
+            else
+                fixed (byte* source = &receiver)
+                    CopyNullablePayloadToResult(source + type.NeoNullableLayout.PayloadOffset, type,
+                        ownerRefs, referenceBase, result, refs, resultRefs);
+        }
+
+        internal static void NullableImplicitNeo(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs)
+        {
+            if (result != null)
+                ConstructNullable(result, method.NullableBinding.NullableType, refs, resultRefs,
+                    frame, refs, intp.NeoRedirectArgumentRefBase);
+        }
+
+        internal static void NullableExplicitNeo(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs)
+        {
+            if (*frame == 0)
+                throw new InvalidOperationException("Nullable object must have a value.");
+            if (result != null)
+            {
+                var type = method.NullableBinding.NullableType;
+                CopyNullablePayloadToResult(frame + type.NeoNullableLayout.PayloadOffset, type, refs,
+                    intp.NeoRedirectArgumentRefBase, result, refs, resultRefs);
+            }
+        }
+
+        internal static void NullableObjectEqualsNeo(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs)
+        {
+            var binding = method.NullableBinding;
+            object value = intp.ReadAddress(*(int*)frame, *(int*)(frame + 4), binding.NullableType, refs);
+            int index = *(int*)(frame + binding.FirstArgument.Offset);
+            bool equals = EqualNullablePayload(intp, binding.NullableType.NeoNullableUnderlyingType, value, index >= 0 ? refs[index] : null);
+            if (result != null)
+                *(int*)result = equals ? 1 : 0;
+        }
+
+        internal static void NullableHashCodeNeo(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs)
+        {
+            object value = intp.ReadAddress(*(int*)frame, *(int*)(frame + 4), method.NullableBinding.NullableType, refs);
+            int hashCode = HashNullablePayload(intp, value);
+            if (result != null)
+                *(int*)result = hashCode;
+        }
+
+        internal static void NullableToStringNeo(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs)
+        {
+            var value = intp.ReadAddress(*(int*)frame, *(int*)(frame + 4), method.NullableBinding.NullableType, refs);
+            string text = value == null ? string.Empty : value.ToString();
+            if (result != null)
+                ILIntepreter.CommitNeoReferenceResult(result, refs, resultRefs, text);
+        }
+
+        internal static void NullableCompareNeo(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs)
+        {
+            var binding = method.NullableBinding;
+            byte* right = frame + binding.SecondArgument.Offset;
+            int comparison = *frame == 0 || *right == 0
+                ? *frame - *right : InvokeNullableIlComparer(intp, binding, frame, right, refs);
+            if (result != null)
+                *(int*)result = comparison;
+        }
+
+        internal static void NullableEqualsNeo(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs)
+        {
+            var binding = method.NullableBinding;
+            byte* right = frame + binding.SecondArgument.Offset;
+            bool equals = *frame == 0 || *right == 0
+                ? *frame == *right : InvokeNullableIlComparer(intp, binding, frame, right, refs) != 0;
+            if (result != null)
+                *(int*)result = equals ? 1 : 0;
+        }
+
+        internal static void NullableCompareBoxedNeo(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs)
+        {
+            var binding = method.NullableBinding;
+            var type = binding.NullableType;
+            byte* right = frame + binding.SecondArgument.Offset;
+            int comparison;
+            if (*frame == 0)
+                comparison = *right == 0 ? 0 : -1;
+            else if (*right == 0)
+                comparison = 1;
+            else
+            {
+                if (binding.ClrComparer == null)
+                    throw new ArgumentException($"'{type.NeoNullableUnderlyingType.FullName}' must implement IComparable.");
+                int argumentRefs = intp.NeoRedirectArgumentRefBase;
+                comparison = binding.ClrComparer.Compare(ReadBoxedNullableComparisonValue(intp, frame, type, refs, argumentRefs),
+                    ReadBoxedNullableComparisonValue(intp, right, type, refs, argumentRefs + binding.SecondArgument.RefOffset));
+            }
+            if (result != null)
+                *(int*)result = comparison;
+        }
+
+        internal static void NullableEqualsBoxedNeo(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs)
+        {
+            var binding = method.NullableBinding;
+            var type = binding.NullableType;
+            byte* right = frame + binding.SecondArgument.Offset;
+            bool equals;
+            if (*frame == 0 || *right == 0)
+                equals = *frame == *right;
+            else
+            {
+                int argumentRefs = intp.NeoRedirectArgumentRefBase;
+                object left = ReadBoxedNullableComparisonValue(intp, frame, type, refs, argumentRefs);
+                object rightValue = ReadBoxedNullableComparisonValue(intp, right, type, refs, argumentRefs + binding.SecondArgument.RefOffset);
+                if (binding.ClrEqualityComparer != null)
+                    equals = binding.ClrEqualityComparer.Equals(left, rightValue);
+                else
+                    equals = EqualNullablePayload(intp, type.NeoNullableUnderlyingType, left, rightValue);
+            }
+            if (result != null)
+                *(int*)result = equals ? 1 : 0;
+        }
+
+        static object ReadBoxedNullableComparisonValue(ILIntepreter intp, byte* value, CLRType type, AutoList refs, int refBase)
+        {
+            var boxedType = type.NeoNullableLayout.BoxedPayload;
+            // The CLR comparer unboxes its arguments by value, so it can use the existing boxes.
+            return boxedType != null ? refs[refBase] ?? boxedType.CreateZeroInitializedValue() : intp.ReadNullable(value, type, refs, refBase);
+        }
+
+        static int InvokeNullableIlComparer(ILIntepreter intp, NeoNullableBinding binding, byte* left, byte* right, AutoList refs)
+        {
+            var method = binding.IlComparer;
+            var type = binding.NullableType;
+            int payloadOffset = type.NeoNullableLayout.PayloadOffset;
+            int argumentRefs = intp.NeoRedirectArgumentRefBase;
+            byte* receiver = left + binding.ComparerReceiverOffset;
+            int receiverOffset = *(int*)receiver;
+            int receiverRefs = *(int*)(receiver + 4);
+            byte* stackBase = (byte*)intp.Stack.StackBase;
+            CopyNullablePayloadToResult(left + payloadOffset, type, refs, argumentRefs,
+                stackBase + receiverOffset, refs, receiverRefs);
+
+            using (var invocation = ILIntepreter.InvocationFrame.Begin(intp, method, (int)(receiver + 8 - stackBase)))
+            {
+                invocation.PushByRefSlot(-1, receiverOffset);
+                int rightRefs = argumentRefs + binding.SecondArgument.RefOffset;
+                if (method.Parameters[0].IsValueType)
+                    invocation.WriteValue(1, right + payloadOffset, refs, rightRefs);
+                else
+                    invocation.WriteObject(1, intp.ReadNullable(right, type, refs, rightRefs));
+                invocation.Execute(out _);
+                return invocation.ReadInt32();
+            }
+        }
+
+        internal static void NullableCompareClrNeo<T>(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs) where T : struct
+        {
+            var binding = method.NullableBinding;
+            byte* right = frame + binding.SecondArgument.Offset;
+            int comparison;
+            if (*frame == 0 || *right == 0)
+                comparison = *frame - *right;
+            else
+            {
+                var type = binding.NullableType;
+                int argumentRefs = intp.NeoRedirectArgumentRefBase;
+                comparison = Comparer<T>.Default.Compare(ReadNullableClrComparisonValue<T>(intp, frame, type, refs, argumentRefs),
+                    ReadNullableClrComparisonValue<T>(intp, right, type, refs, argumentRefs + binding.SecondArgument.RefOffset));
+            }
+            if (result != null)
+                *(int*)result = comparison;
+        }
+
+        internal static void NullableEqualsClrNeo<T>(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs) where T : struct
+        {
+            var binding = method.NullableBinding;
+            byte* right = frame + binding.SecondArgument.Offset;
+            bool equals;
+            if (*frame == 0 || *right == 0)
+                equals = *frame == *right;
+            else
+            {
+                var type = binding.NullableType;
+                int argumentRefs = intp.NeoRedirectArgumentRefBase;
+                equals = EqualityComparer<T>.Default.Equals(ReadNullableClrComparisonValue<T>(intp, frame, type, refs, argumentRefs),
+                    ReadNullableClrComparisonValue<T>(intp, right, type, refs, argumentRefs + binding.SecondArgument.RefOffset));
+            }
+            if (result != null)
+                *(int*)result = equals ? 1 : 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static T ReadNullableClrComparisonValue<T>(ILIntepreter intp, byte* value, CLRType type, AutoList refs, int refBase)
+            where T : struct
+        {
+            var layout = type.NeoNullableLayout;
+            if (layout.BoxedPayload != null)
+                return refs[refBase] is T payload ? payload : default;
+            if (layout.PayloadSize == Unsafe.SizeOf<T>())
+                return Unsafe.ReadUnaligned<T>(value + layout.PayloadOffset);
+            return (T)intp.ReadNullable(value, type, refs, refBase);
+        }
+
+        internal static void NullableComparePrimitiveNeo<T>(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs) where T : struct
+        {
+            if (result == null)
+                return;
+            var binding = method.NullableBinding;
+            byte* right = frame + binding.SecondArgument.Offset;
+            if (*frame == 0 || *right == 0)
+                *(int*)result = *frame - *right;
+            else
+            {
+                int offset = binding.NullableType.NeoNullableLayout.PayloadOffset;
+                *(int*)result = Comparer<T>.Default.Compare(
+                    Unsafe.ReadUnaligned<T>(frame + offset), Unsafe.ReadUnaligned<T>(right + offset));
+            }
+        }
+
+        internal static void NullableEqualsPrimitiveNeo<T>(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs) where T : struct
+        {
+            if (result == null)
+                return;
+            var binding = method.NullableBinding;
+            byte* right = frame + binding.SecondArgument.Offset;
+            if (*frame == 0 || *right == 0)
+                *(int*)result = *frame == *right ? 1 : 0;
+            else
+            {
+                int offset = binding.NullableType.NeoNullableLayout.PayloadOffset;
+                *(int*)result = EqualityComparer<T>.Default.Equals(
+                    Unsafe.ReadUnaligned<T>(frame + offset), Unsafe.ReadUnaligned<T>(right + offset)) ? 1 : 0;
+            }
+        }
+
+        internal static void NullableObjectEqualsPrimitiveNeo<T>(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs) where T : struct
+        {
+            var binding = method.NullableBinding;
+            int index = *(int*)(frame + binding.FirstArgument.Offset);
+            object other = index < 0 ? null : refs[index];
+            bool equals = TryReadNullablePrimitive(intp, frame, binding.NullableType, refs, out T value)
+                ? other is T typed && EqualityComparer<T>.Default.Equals(value, typed)
+                : other == null;
+            if (result != null)
+                *(int*)result = equals ? 1 : 0;
+        }
+
+        internal static void NullableHashCodePrimitiveNeo<T>(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs) where T : struct
+        {
+            bool hasValue = TryReadNullablePrimitive(intp, frame, method.NullableBinding.NullableType, refs, out T value);
+            if (result != null)
+                *(int*)result = hasValue ? value.GetHashCode() : 0;
+        }
+
+        internal static void NullableToStringPrimitiveNeo<T>(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs) where T : struct
+        {
+            bool hasValue = TryReadNullablePrimitive(intp, frame, method.NullableBinding.NullableType, refs, out T value);
+            if (result != null)
+                ILIntepreter.CommitNeoReferenceResult(result, refs, resultRefs, hasValue ? value.ToString() : string.Empty);
+        }
+
+        internal static void NullableUnderlyingTypeNeo(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs)
+        {
+            int index = *(int*)frame;
+            var type = (index < 0 ? null : (Type)refs[index]) ?? throw new ArgumentNullException("nullableType");
+            var underlying = type is ILRuntimeWrapperType wrapper && wrapper.CLRType.IsNeoNullable && !wrapper.CLRType.IsByRef
+                ? wrapper.CLRType.NeoNullableUnderlyingType.ReflectionType : Nullable.GetUnderlyingType(type);
+            if (result != null)
+                ILIntepreter.CommitNeoReferenceResult(result, refs, resultRefs, underlying);
+        }
+
+        internal static void NullableValueReferenceNeo(ILIntepreter intp, byte* frame, AutoList refs,
+            CLRMethod method, bool newobj, byte* result, int resultRefs)
+        {
+            if (result == null)
+                return;
+
+            var type = method.NullableBinding.NullableType;
+            var layout = type.NeoNullableLayout;
+            int ownerIndex = *(int*)frame;
+            int offset = *(int*)(frame + 4);
+            ref byte receiver = ref intp.ResolveNeoNullableAddress(ownerIndex, offset, type, refs,
+                out var ownerRefs, out int referenceBase, resolveReferences: layout.BoxedPayload != null);
+            if (layout.BoxedPayload != null && ownerRefs[referenceBase] == null)
+                fixed (byte* source = &receiver)
+                    ILIntepreter.CommitNeoReferenceResult(source + layout.PayloadOffset, ownerRefs, referenceBase,
+                        layout.BoxedPayload.CreateZeroInitializedValue());
+            if (ownerIndex >= 0)
+            {
+                refs[resultRefs] = refs[ownerIndex];
+                ownerIndex = resultRefs;
+            }
+            *(int*)result = ownerIndex;
+            *(int*)(result + 4) = offset + layout.PayloadOffset;
+        }
+
+        static bool CopyNullableReceiverPayload(ILIntepreter intp, byte* frame, CLRType type, AutoList refs,
+            byte* result, int resultRefs)
+        {
+            ref byte receiver = ref intp.ResolveNeoNullableAddress(*(int*)frame, *(int*)(frame + 4), type, refs,
+                out var ownerRefs, out int referenceBase, resolveReferences: result != null);
+            if (receiver == 0)
+                return false;
+            if (result != null)
+                fixed (byte* source = &receiver)
+                    CopyNullablePayloadToResult(source + type.NeoNullableLayout.PayloadOffset, type, ownerRefs, referenceBase,
+                        result, refs, resultRefs);
+            return true;
+        }
+
+        static bool TryReadNullablePrimitive<T>(ILIntepreter intp, byte* frame, CLRType type, AutoList refs, out T value)
+            where T : struct
+        {
+            ref byte receiver = ref intp.ResolveNeoNullableAddress(*(int*)frame, *(int*)(frame + 4), type, refs,
+                out _, out _, resolveReferences: false);
+            bool hasValue = receiver != 0;
+            value = hasValue ? Unsafe.ReadUnaligned<T>(ref Unsafe.Add(ref receiver, type.NeoNullableLayout.PayloadOffset)) : default;
+            return hasValue;
+        }
+
+        static void ConstructNullable(byte* destination, CLRType type, AutoList destinationRefs,
+            int destinationRefBase, byte* source, AutoList sourceRefs, int sourceRefBase)
+        {
+            ILIntepreter.ClearNullable(destination, type, destinationRefs, destinationRefBase);
+            byte* payload = destination + type.NeoNullableLayout.PayloadOffset;
+            var layout = type.NeoNullableLayout;
+            Unsafe.CopyBlockUnaligned(payload, source, (uint)layout.PayloadSize);
+            for (int i = 0; i < layout.ReferenceCount; i++)
+                destinationRefs[destinationRefBase + i] = sourceRefs[sourceRefBase + i];
+            if (layout.BoxedPayload != null)
+            {
+                int index = *(int*)source;
+                object value = index >= 0 ? sourceRefs[index] : null;
+                destinationRefs[destinationRefBase] = RuntimeHelpers.GetObjectValue(value);
+            }
+            if (layout.ReferenceCount != 0)
+                ILIntepreter.RebaseNeoValueReferences(type.NeoNullableUnderlyingType, payload, destinationRefs, destinationRefBase, destinationRefBase);
+            *destination = 1;
+        }
+
+        static void CopyNullablePayloadToResult(byte* source, CLRType type, AutoList sourceRefs, int sourceRefBase,
+            byte* destination, AutoList destinationRefs, int destinationRefBase)
+        {
+            var layout = type.NeoNullableLayout;
+            if (layout.PayloadSize != layout.ResultSize)
+            {
+                *(int*)destination = layout.PayloadSize == 1
+                    ? layout.SignExtendPayload ? (int)*(sbyte*)source : *source
+                    : layout.SignExtendPayload ? (int)Unsafe.ReadUnaligned<short>(source) : Unsafe.ReadUnaligned<ushort>(source);
+                return;
+            }
+
+            Unsafe.CopyBlockUnaligned(destination, source, (uint)layout.PayloadSize);
+            for (int i = 0; i < layout.ReferenceCount; i++)
+                destinationRefs[destinationRefBase + i] = sourceRefs[sourceRefBase + i];
+            if (layout.BoxedPayload != null)
+            {
+                object boxed = sourceRefs[sourceRefBase] ?? layout.BoxedPayload.CreateZeroInitializedValue();
+                destinationRefs[destinationRefBase] = RuntimeHelpers.GetObjectValue(boxed);
+            }
+            if (layout.ReferenceCount != 0)
+                ILIntepreter.RebaseNeoValueReferences(type.NeoNullableUnderlyingType, destination, destinationRefs, destinationRefBase, destinationRefBase);
+        }
+
+        static bool EqualNullablePayload(ILIntepreter intp, IType type, object left, object right)
+        {
+            if (left == null || right == null)
+                return left == null && right == null;
+            if (type is CLRType || !type.IsValueType || type.IsEnum && !(left is ILEnumTypeInstance))
+                return left.Equals(right);
+            if (!(left is ILTypeInstance lhs) || !(right is ILTypeInstance rhs) || lhs.Type != rhs.Type)
+                return false;
+            if (lhs is ILEnumTypeInstance enumLhs && rhs is ILEnumTypeInstance enumRhs)
+                return ReadNullableEnum(enumLhs).Equals(ReadNullableEnum(enumRhs));
+
+            var method = lhs.Type.EqualsMethod as ILMethod;
+            if (method != null)
+                return (bool)type.AppDomain.Invoke(method, lhs, rhs);
+            var fields = lhs.Type.FieldTypes;
+            for (int i = 0; i < fields.Length; i++)
+            {
+                if (!EqualNullablePayload(intp, fields[i], ReadNullableField(intp, lhs, i), ReadNullableField(intp, rhs, i)))
+                    return false;
+            }
+            return true;
+        }
+
+        static int HashNullablePayload(ILIntepreter intp, object value)
+        {
+            if (value is ILEnumTypeInstance enumValue)
+                return ReadNullableEnum(enumValue).GetHashCode();
+            if (value is ILTypeInstance il)
+            {
+                if (il.Type.GetHashCodeMethod is ILMethod method)
+                    return (int)il.Type.AppDomain.Invoke(method, il);
+                int count = il.Type.FieldTypes.Length;
+                for (int i = 0; i < count; i++)
+                    if (ReadNullableField(intp, il, i) is object field)
+                        return HashNullablePayload(intp, field);
+                return il.Type.FullName.GetHashCode();
+            }
+            return value?.GetHashCode() ?? 0;
+        }
+
+        static object ReadNullableField(ILIntepreter intp, ILTypeInstance owner, int index)
+        {
+            var type = owner.Type;
+            IType fieldType = type.FieldTypes[index];
+            var offset = type.GetFieldOffset(type.FieldStartIndex + index);
+            if (!fieldType.IsValueType || fieldType is CLRType clr && clr.StructStorage == StructStorage.Boxed &&
+                !clr.IsPrimitive && !clr.IsEnum)
+                return owner.ManagedObjects[offset.ReferenceOffset];
+            fixed (byte* bytes = owner.Primitives)
+                return intp.ReadValue(bytes + offset.PrimitiveOffset, fieldType, owner.ManagedObjects, offset.ReferenceOffset);
+        }
+
+        static object ReadNullableEnum(ILEnumTypeInstance value)
+        {
+            long bits = 0;
+            fixed (byte* bytes = value.Primitives)
+                Unsafe.CopyBlockUnaligned(&bits, bytes, (uint)value.Primitives.Length);
+            return ILIntepreter.ReadNeoPrimitive((byte*)&bits, value.Type.FieldTypes[0]);
+        }
+
 #endif
         public static StackObject* GetCurrentStackTrace(ILIntepreter intp, StackObject* esp, AutoList mStack, CLRMethod method, bool isNewObj)
         {

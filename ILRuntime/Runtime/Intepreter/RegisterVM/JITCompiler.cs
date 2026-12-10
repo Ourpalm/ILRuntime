@@ -48,7 +48,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         public ushort[] RefSrc;
         public ushort[] RefDst;
         public StackSlotInfo NewobjScratch;
+        // The redirection reads the receiver's caller-frame offset and reference base after its arguments.
+        public StackSlotInfo RedirectReceiverScratch;
+        public int RedirectReceiverOffset;
         public int NewobjArgumentRefCount;
+        public int ManagedArgumentCount;
+        public (CLRType Type, StackSlotInfo Slot)[] NullableArguments;
     }
 #endif
     struct StackSlotInfo
@@ -76,6 +81,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         public int TotalRefSize;
 #if ENABLE_NEO_MODE
         public NeoCallParamMap[] NeoCallParams;
+        public (StackSlotInfo Slot, CLRType Type)[] NeoUnboxSlots;
         public CLR.Method.ExceptionHandler[] NeoExceptionHandlers;
         public StackSlotInfo[] ParamInfos;
         public int ParamPrimitiveSize;
@@ -519,7 +525,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             // byte offsets after LowerNeoOffsets.
             frame.NeoExecuteBody = (OpCodeR[])frame.CodeBody.Clone();
             BuildNeoExceptionHandlers(ref frame, addr);
-            Optimizer.LowerNeoOffsets(ref frame, appdomain);
+            Optimizer.LowerNeoOffsets(ref frame, appdomain, method.ReturnType != appdomain.VoidType);
             // CodeBody exists only to feed Optimizer.InlineMethod when this method is later
             // considered as an inline callee. Methods above the inline threshold will never
             // qualify, so drop the pre-lowered copy to halve the JIT-time memory footprint.
@@ -1098,6 +1104,18 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case Code.Call:
                 case Code.Callvirt:
                     {
+#if ENABLE_NEO_MODE
+                        // C# typeof uses a type token followed by the core library conversion.
+                        // The Neo token already carries the reflection Type, including logical types.
+                        if (code.Code == Code.Call && lst.Count != 0 && lst[lst.Count - 1].Code == OpCodeREnum.Ldtoken &&
+                            lst[lst.Count - 1].Operand == 1 && token is MethodReference typeFromHandle &&
+                            typeFromHandle.Name == "GetTypeFromHandle" && !typeFromHandle.HasThis &&
+                            typeFromHandle.Parameters.Count == 1 &&
+                            typeFromHandle.Parameters[0].ParameterType.FullName == typeof(RuntimeTypeHandle).FullName &&
+                            appdomain.GetType(typeFromHandle.DeclaringType, declaringType, method) is CLRType systemType &&
+                            systemType.TypeForCLR == typeof(Type))
+                            return;
+#endif
                         bool canInline, isILMethod;
                         ILMethod toInline;
                         IMethod m;
@@ -1109,6 +1127,19 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             constrainIdx = lst.Count - 1;
                             hasConstrained = lst[constrainIdx].Code == OpCodeREnum.Constrained;
                         }
+#if ENABLE_NEO_MODE
+                        if (hasConstrained && appdomain.GetType(lst[constrainIdx].Operand) is CLRType { IsNeoNullable: true } nullable &&
+                            nullable.GetVirtualMethod(m) is CLRMethod overrideMethod && overrideMethod.NullableBinding != null)
+                        {
+                            m = overrideMethod;
+                            op.Operand2 = m.GetHashCode();
+                            lst.RemoveAt(constrainIdx);
+                            block.InstructionMapping.Remove(constrainIdx);
+                            hasConstrained = false;
+                        }
+                        if (m is CLRMethod bound && bound.NullableBinding != null)
+                            op.Code = OpCodeREnum.Call;
+#endif
                         bool needInline = canInline && !hasConstrained;
                         if (needInline)
                         {
@@ -1178,11 +1209,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 op.Register1 = baseRegIdx++;
                             else
                                 op.Register1 = -1;
-                            if (m is CLRMethod cm && cm.Redirection != null &&
+                            if (m is CLRMethod cm &&
 #if ENABLE_NEO_MODE
-                                !cm.IsConstructor &&
+                                !cm.IsConstructor && cm.NullableBinding == null &&
 #endif
-                                op.Code != OpCodeREnum.Callvirt &&
+                                cm.Redirection != null && op.Code != OpCodeREnum.Callvirt &&
                                 op.Code != OpCodeREnum.Callvirt_IL &&
                                 op.Code != OpCodeREnum.Callvirt_CLR)
                             {
@@ -1470,6 +1501,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     baseRegIdx -= 2;
                     break;
                 case Code.Stobj:
+#if ENABLE_NEO_MODE
+                case Code.Cpobj:
+#endif
                     op.Register1 = (short)(baseRegIdx - 2);
                     op.Register2 = (short)(baseRegIdx - 1);
                     op.Operand = method.GetTypeTokenHashCode(token);

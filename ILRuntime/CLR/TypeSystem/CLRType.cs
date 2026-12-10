@@ -21,7 +21,7 @@ using AutoList = ILRuntime.Other.UncheckedList<object>;
 #endif
 namespace ILRuntime.CLR.TypeSystem
 {
-    public sealed unsafe class CLRType : IType
+    public sealed unsafe partial class CLRType : IType
     {
         Type clrType;
         bool isPrimitive, isValueType, isEnum;
@@ -71,7 +71,12 @@ namespace ILRuntime.CLR.TypeSystem
         Dictionary<int, ILTypeFieldOffset> neoFieldOffsets;
         // Per-field setter/getter delegates for reference fields in Inline layout (indexed by ref slot order).
         FieldInfo[] inlineRefFieldInfos;
-        internal int MaxAlignment { get; private set; }
+        int maxAlignment;
+        internal int MaxAlignment
+        {
+            get => IsNeoNullable && IsValueType ? NeoNullableLayout.Alignment : maxAlignment;
+            private set => maxAlignment = value;
+        }
 
         /// <summary>
         /// Compile-time storage classification of this type. See <see cref="TypeSystem.StructStorage"/>.
@@ -82,6 +87,8 @@ namespace ILRuntime.CLR.TypeSystem
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
+                if (IsNeoNullable)
+                    return isValueType ? StructStorage.Inline : StructStorage.NotValueType;
                 if (fieldMapping == null)
                     InitializeFields();
                 return structStorage;
@@ -97,6 +104,8 @@ namespace ILRuntime.CLR.TypeSystem
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
+                if (IsNeoNullable)
+                    return isValueType ? NeoNullableLayout.Size : 4;
                 if (fieldMapping == null)
                     InitializeFields();
                 return totalPrimitiveSize;
@@ -112,6 +121,8 @@ namespace ILRuntime.CLR.TypeSystem
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get
             {
+                if (IsNeoNullable)
+                    return isValueType ? NeoNullableLayout.ReferenceCount : 1;
                 if (fieldMapping == null)
                     InitializeFields();
                 return totalReferenceCount;
@@ -272,6 +283,10 @@ namespace ILRuntime.CLR.TypeSystem
         {
             get
             {
+#if ENABLE_NEO_MODE
+                if (IsNeoNullable)
+                    return false;
+#endif
                 if (genericArguments != null)
                 {
                     foreach(var i in genericArguments)
@@ -309,6 +324,10 @@ namespace ILRuntime.CLR.TypeSystem
         {
             get
             {
+#if ENABLE_NEO_MODE
+                if (IsNeoNullable)
+                    return wraperType;
+#endif
                 return clrType;
             }
         }
@@ -359,6 +378,10 @@ namespace ILRuntime.CLR.TypeSystem
         {
             get
             {
+#if ENABLE_NEO_MODE
+                if (IsNeoNullable)
+                    return elementType != null;
+#endif
                 return clrType.IsByRef;
             }
         }
@@ -390,6 +413,10 @@ namespace ILRuntime.CLR.TypeSystem
         {
             get
             {
+#if ENABLE_NEO_MODE
+                if (IsNeoNullable)
+                    return nullableFullName;
+#endif
                 return clrType.FullName;
             }
         }
@@ -397,6 +424,10 @@ namespace ILRuntime.CLR.TypeSystem
         {
             get
             {
+#if ENABLE_NEO_MODE
+                if (IsNeoNullable && IsByRef)
+                    return "Nullable`1&";
+#endif
                 return clrType.Name;
             }
         }
@@ -925,6 +956,10 @@ namespace ILRuntime.CLR.TypeSystem
         }
         public List<IMethod> GetMethods()
         {
+#if ENABLE_NEO_MODE
+            if (IsNeoNullable)
+                return GetNeoNullableMethods();
+#endif
             if (methods == null)
                 InitializeMethods();
             List<IMethod> res = new List<IMethod>();
@@ -950,6 +985,10 @@ namespace ILRuntime.CLR.TypeSystem
 
         void InitializeFields()
         {
+#if ENABLE_NEO_MODE
+            if (IsNeoNullable)
+                throw UnsupportedNeoNullable("fields");
+#endif
             fieldMapping = new Dictionary<string, int>();
             fieldInfoCache = new Dictionary<int, FieldInfo>();
 
@@ -1200,6 +1239,10 @@ namespace ILRuntime.CLR.TypeSystem
 
         public IType FindGenericArgument ( string key )
         {
+#if ENABLE_NEO_MODE
+            if (IsNeoNullable)
+                return key == "T" || key == "!0" ? NeoNullableUnderlyingType : null;
+#endif
             var o = this.Generic ( key );
             if ( o == null )
             {
@@ -1235,6 +1278,10 @@ namespace ILRuntime.CLR.TypeSystem
         }
         public IMethod GetMethod(string name, int paramCount, bool declaredOnly = false)
         {
+#if ENABLE_NEO_MODE
+            if (IsNeoNullable)
+                return GetNeoNullableMethod(name, paramCount);
+#endif
             if (methods == null)
                 InitializeMethods();
             List<CLRMethod> lst;
@@ -1317,6 +1364,10 @@ namespace ILRuntime.CLR.TypeSystem
 
         public IMethod GetMethod(string name, List<IType> param, IType[] genericArguments, IType returnType = null, bool declaredOnly = false)
         {
+#if ENABLE_NEO_MODE
+            if (IsNeoNullable)
+                return GetNeoNullableMethod(name, param, returnType);
+#endif
             if (methods == null)
                 InitializeMethods();
             List<CLRMethod> lst;
@@ -1431,6 +1482,10 @@ namespace ILRuntime.CLR.TypeSystem
         }
         public bool CanAssignTo(IType type)
         {
+#if ENABLE_NEO_MODE
+            if (IsNeoNullable)
+                return this == type || isValueType && (type == baseType || type == appdomain.ObjectType);
+#endif
             if (this == type)
             {
                 return true;
@@ -1446,6 +1501,11 @@ namespace ILRuntime.CLR.TypeSystem
 
         public IMethod GetConstructor(List<IType> param)
         {
+#if ENABLE_NEO_MODE
+            if (IsNeoNullable)
+                return isValueType && param.Count == 1 && param[0] == NeoNullableUnderlyingType
+                    ? BindNeoNullable(NeoNullableOperation.Constructor) : null;
+#endif
             if (constructors == null)
                 InitializeMethods();
             foreach (var i in constructors)
@@ -1474,6 +1534,27 @@ namespace ILRuntime.CLR.TypeSystem
 
         public IType MakeGenericInstance(KeyValuePair<string, IType>[] genericArguments)
         {
+#if ENABLE_NEO_MODE
+            if (IsNeoNullable)
+                throw UnsupportedNeoNullable("generic instantiation");
+            if (clrType == typeof(Nullable<>) && genericArguments.Length == 1)
+            {
+                IType underlying = genericArguments[0].Value;
+                if (underlying.HasGenericParameter)
+                {
+                    var module = appdomain.LoadedModules[0];
+                    var definition = module.ImportReference(clrType);
+                    var openType = new Mono.Cecil.GenericInstanceType(definition);
+                    openType.GenericArguments.Add(ILRuntime.Runtime.Extensions.ToTypeReference(underlying, module) ??
+                        definition.GenericParameters[0]);
+                    return new ILGenericParameterType(openType);
+                }
+                return appdomain.GetNeoNullable(underlying);
+            }
+            foreach (var argument in genericArguments)
+                if (argument.Value is CLRType { IsNeoNullable: true } nullable)
+                    throw nullable.UnsupportedNeoNullable($"CLR generic type '{clrType}'");
+#endif
             lock (this)
             {
                 if (genericInstances == null)
@@ -1528,6 +1609,10 @@ namespace ILRuntime.CLR.TypeSystem
 
         public object CreateDefaultInstance()
         {
+#if ENABLE_NEO_MODE
+            if (IsNeoNullable && isValueType)
+                return null;
+#endif
             if (createDefaultInstanceDelegate == null)
             {
                 if (!AppDomain.CreateDefaultInstanceMap.TryGetValue(clrType, out createDefaultInstanceDelegate))
@@ -1542,6 +1627,8 @@ namespace ILRuntime.CLR.TypeSystem
 #if ENABLE_NEO_MODE
         internal object CreateZeroInitializedValue()
         {
+            if (IsNeoNullable && isValueType)
+                return null;
             if (createZeroInitializedValue == null)
             {
                 var flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
@@ -1561,6 +1648,10 @@ namespace ILRuntime.CLR.TypeSystem
 
         public object CreateArrayInstance(int size)
         {
+#if ENABLE_NEO_MODE
+            if (IsNeoNullable)
+                throw UnsupportedNeoNullable("array elements");
+#endif
             if (createArrayInstanceDelegate == null)
             {
                 if (!AppDomain.CreateArrayInstanceMap.TryGetValue(clrType, out createArrayInstanceDelegate))
@@ -1574,6 +1665,10 @@ namespace ILRuntime.CLR.TypeSystem
 
         public IType MakeByRefType()
         {
+#if ENABLE_NEO_MODE
+            if (IsNeoNullable)
+                return byRefType ?? throw UnsupportedNeoNullable("nested managed references");
+#endif
             if (byRefType == null)
             {
                 Type t = clrType.MakeByRefType();
@@ -1584,6 +1679,10 @@ namespace ILRuntime.CLR.TypeSystem
         }
         public IType MakeArrayType(int rank)
         {
+#if ENABLE_NEO_MODE
+            if (IsNeoNullable)
+                throw UnsupportedNeoNullable("array elements");
+#endif
             if (arrayTypes == null)
             {
                 arrayTypes = new Dictionary<int, IType>();
@@ -1603,12 +1702,20 @@ namespace ILRuntime.CLR.TypeSystem
 
         public IType ResolveGenericType(IType contextType)
         {
+#if ENABLE_NEO_MODE
+            if (IsNeoNullable)
+                return this;
+#endif
             throw new NotImplementedException();
         }
         public ValueTypeInitInfo ValueTypeInitializationInfo
         {
             get
             {
+#if ENABLE_NEO_MODE
+                if (IsNeoNullable)
+                    throw UnsupportedNeoNullable("legacy value storage");
+#endif
                 if (vtInitInfo == null)
                 {
                     if (IsValueType)
@@ -1659,12 +1766,16 @@ namespace ILRuntime.CLR.TypeSystem
         public override int GetHashCode()
         {
             if (hashCode == -1)
-                hashCode = System.Threading.Interlocked.Add(ref instance_id, 1);
+                hashCode = System.Threading.Interlocked.Increment(ref instance_id);
             return hashCode;
         }
 
         public override string ToString()
         {
+#if ENABLE_NEO_MODE
+            if (IsNeoNullable)
+                return FullName;
+#endif
             return clrType.ToString();
         }
     }

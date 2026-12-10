@@ -494,6 +494,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case OpCodeREnum.Stind_R8:
                 case OpCodeREnum.Stind_Ref:
                 case OpCodeREnum.Stobj:
+#if ENABLE_NEO_MODE
+                case OpCodeREnum.Cpobj:
+#endif
                 case OpCodeREnum.Stfld:
                 case OpCodeREnum.Stfld_I1:
                 case OpCodeREnum.Stfld_I2:
@@ -857,6 +860,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case OpCodeREnum.Stind_R8:
                 case OpCodeREnum.Stind_Ref:
                 case OpCodeREnum.Stobj:
+#if ENABLE_NEO_MODE
+                case OpCodeREnum.Cpobj:
+#endif
                 case OpCodeREnum.Stelem_I:
                 case OpCodeREnum.Stelem_I1:
                 case OpCodeREnum.Stelem_I2:
@@ -1073,6 +1079,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case OpCodeREnum.Stind_R8:
                 case OpCodeREnum.Stind_Ref:
                 case OpCodeREnum.Stobj:
+#if ENABLE_NEO_MODE
+                case OpCodeREnum.Cpobj:
+#endif
                 case OpCodeREnum.Stfld:
                 case OpCodeREnum.Stfld_I1:
                 case OpCodeREnum.Stfld_I2:

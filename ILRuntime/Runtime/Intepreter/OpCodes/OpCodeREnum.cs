@@ -1014,5 +1014,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
         // === Neo only - Step 15: managed-reference identity comparisons ===
         Ceq_Ref,
         Cgt_Un_Ref,
+        Move_Nullable,
+        Unbox_NullableFrame,
     }
 }

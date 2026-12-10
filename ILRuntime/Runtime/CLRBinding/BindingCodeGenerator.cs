@@ -498,6 +498,10 @@ namespace ILRuntime.Runtime.Generated
                                     CLR.Method.CLRMethod m = domain.GetMethod(ins.TokenInteger) as CLR.Method.CLRMethod;
                                     if (m != null)
                                     {
+#if ENABLE_NEO_MODE
+                                        if (m.NullableBinding != null)
+                                            continue;
+#endif
                                         if (m.DeclearingType.IsDelegate)
                                             continue;
                                         Type t = m.DeclearingType.TypeForCLR;
@@ -573,6 +577,10 @@ namespace ILRuntime.Runtime.Generated
                                     var t = domain.GetType(ins.TokenInteger) as CLR.TypeSystem.CLRType;
                                     if (t != null)
                                     {
+#if ENABLE_NEO_MODE
+                                        if (t.IsNeoNullable)
+                                            continue;
+#endif
                                         CLRBindingGenerateInfo info;
                                         if (!infos.TryGetValue(t.TypeForCLR, out info))
                                         {
@@ -589,6 +597,10 @@ namespace ILRuntime.Runtime.Generated
                                     CLR.Method.CLRMethod m = domain.GetMethod(ins.TokenInteger) as CLR.Method.CLRMethod;
                                     if (m != null)
                                     {
+#if ENABLE_NEO_MODE
+                                        if (m.NullableBinding != null)
+                                            continue;
+#endif
                                         //Cannot explicit call base class's constructor directly
                                         if (m.IsConstructor && m.DeclearingType.CanAssignTo(((CLR.TypeSystem.ILType)type).FirstCLRBaseType))
                                             continue;

@@ -26,6 +26,22 @@ namespace ILRuntime.CLR.Utils
                 var dt = appdomain.GetType(def.DeclaringType, contextType, contextMethod);
                 foreach (var i in def.Parameters)
                 {
+#if ENABLE_NEO_MODE
+                    var declaredType = i.ParameterType;
+                    bool nullableByRef = declaredType is ByReferenceType;
+                    if (nullableByRef)
+                        declaredType = ((ByReferenceType)declaredType).ElementType;
+                    if (genericArguments != null && declaredType is GenericInstanceType nullableType &&
+                        nullableType.GenericArguments.Count == 1 && nullableType.GenericArguments[0] is GenericParameter underlying &&
+                        underlying.Type == GenericParameterType.Method && underlying.Position < genericArguments.Length &&
+                        appdomain.GetType(nullableType.ElementType, dt, null) is CLRType definition &&
+                        definition.TypeForCLR == typeof(Nullable<>))
+                    {
+                        IType nullable = appdomain.GetNeoNullable(genericArguments[underlying.Position]);
+                        param.Add(nullableByRef ? nullable.MakeByRefType() : nullable);
+                        continue;
+                    }
+#endif
                     IType t = null;
                     t = appdomain.GetType(i.ParameterType, dt, null);
                     if ((t == null && def.IsGenericInstance) || (t != null && t.HasGenericParameter && def is GenericInstanceMethod))

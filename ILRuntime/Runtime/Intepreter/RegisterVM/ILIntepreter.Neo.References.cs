@@ -33,6 +33,8 @@ namespace ILRuntime.Runtime.Intepreter
 
         static int StorageSize(IType type)
         {
+            if (type is CLRType { IsNeoNullable: true } nullable) return nullable.NeoNullableLayout.Size;
+            if (type is ILType ilEnum && ilEnum.IsEnum) return StorageSize(ilEnum.FieldTypes[0]);
             if (type is ILType il && il.IsValueType) return il.TotalPrimitiveSize;
             if (type is CLRType clr && clr.IsValueType && clr.StructStorage == StructStorage.Inline)
                 return clr.TotalPrimitiveSize;
@@ -57,6 +59,11 @@ namespace ILRuntime.Runtime.Intepreter
                 refs[anchor] = ilArray[offset];
                 index = anchor;
                 offset = 0;
+            }
+            else if (index >= 0 && refs[index] is NullableAddressOwner)
+            {
+                refs[anchor] = refs[index];
+                index = anchor;
             }
             else if (index >= 0 && !(refs[index] is ILTypeInstance) &&
                 (refs[index] is Array || offset != 0 || refs[index] is CLRFieldAddressFallback))
@@ -112,6 +119,8 @@ namespace ILRuntime.Runtime.Intepreter
         int ReferenceOffset(IType type, int offset, bool isStatic = false)
         {
             if (offset == 0 && !isStatic) return 0;
+            if (type is CLRType { IsNeoNullable: true } nullable)
+                return ReferenceOffset(nullable.NeoNullableUnderlyingType, offset - nullable.NeoNullableLayout.PayloadOffset);
             if (type is ILType il)
             {
                 var fields = isStatic ? il.StaticFieldTypes : il.FieldTypes;
@@ -155,8 +164,40 @@ namespace ILRuntime.Runtime.Intepreter
             throw new InvalidProgramException("Neo managed pointer targets an inactive frame.");
         }
 
+        internal ref byte ResolveNeoNullableAddress(int index, int offset, CLRType type, AutoList refs,
+            out AutoList ownerRefs, out int referenceBase, bool resolveReferences = true, object anchoredOwner = null)
+        {
+            referenceBase = 0;
+            if (index != -1)
+            {
+                var owner = (NullableAddressOwner)(anchoredOwner ?? refs[index]);
+                ownerRefs = owner.References;
+                if (resolveReferences)
+                    referenceBase = ReferenceOffset(owner.Type, offset);
+                return ref owner.Bytes[offset];
+            }
+
+            ownerRefs = refs;
+            byte* target = (byte*)stack.StackBase + offset;
+            var layout = type.NeoNullableLayout;
+            if (resolveReferences && layout.ReferenceCount != 0)
+            {
+                referenceBase = FrameReferenceIndex(offset);
+                return ref *target;
+            }
+            foreach (var frame in stack.Frames)
+            {
+                byte* start = (byte*)frame.BasePointer;
+                if (target >= start && target <= start + frame.Method.CompiledFrame.TotalStructSize - layout.Size)
+                    return ref *target;
+            }
+            throw new InvalidProgramException("Neo managed pointer targets an inactive frame.");
+        }
+
         internal object ReadValue(byte* source, IType type, AutoList refs, int referenceBase)
         {
+            if (type is CLRType { IsNeoNullable: true } nullable)
+                return ReadNullable(source, nullable, refs, referenceBase);
             if (type.IsPrimitive || type.IsEnum)
             {
                 long value = 0;
@@ -165,8 +206,11 @@ namespace ILRuntime.Runtime.Intepreter
             }
             if (type is ILType il && il.IsValueType)
             {
-                var value = il.Instantiate(true);
+                var value = il.Instantiate(false);
                 CopyFrameToIL(source, 0, 0, il.TotalPrimitiveSize, il.TotalReferenceCount, refs, referenceBase, value);
+                if (il.TotalReferenceCount != 0)
+                    fixed (byte* bytes = value.Primitives)
+                        RebaseNeoValueReferences(il, bytes, value.ManagedObjects, 0, 0);
                 return value;
             }
             if (type is CLRType clr && clr.IsValueType && clr.StructStorage == StructStorage.Inline)
@@ -181,10 +225,15 @@ namespace ILRuntime.Runtime.Intepreter
 
         internal void WriteValue(byte* destination, IType type, object value, AutoList refs, int referenceBase)
         {
+            if (type is CLRType { IsNeoNullable: true } nullable)
+            {
+                WriteNullable(destination, nullable, value, refs, referenceBase);
+                return;
+            }
             if (type.IsPrimitive || type.IsEnum)
             {
                 long bytes = 0;
-                WriteNeoPrimitive((byte*)&bytes, type is ILType enumType ? enumType.FieldTypes[0] : type, value);
+                WriteNeoPrimitive((byte*)&bytes, type, value);
                 Unsafe.CopyBlockUnaligned(destination, &bytes, (uint)StorageSize(type));
                 return;
             }
@@ -192,6 +241,7 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 CopyILToFrame((ILTypeInstance)value, destination, 0, 0,
                     il.TotalPrimitiveSize, il.TotalReferenceCount, refs, referenceBase);
+                RebaseNeoValueReferences(il, destination, refs, referenceBase, referenceBase);
                 return;
             }
             if (type is CLRType clr && clr.IsValueType && clr.StructStorage == StructStorage.Inline)
@@ -205,6 +255,13 @@ namespace ILRuntime.Runtime.Intepreter
 
         internal object ReadAddress(int index, int offset, IType type, AutoList refs, object anchoredOwner = null)
         {
+            if (type is CLRType { IsNeoNullable: true } nullableType)
+            {
+                ref byte value = ref ResolveNeoNullableAddress(index, offset, nullableType, refs, out var ownerRefs,
+                    out int referenceBase, anchoredOwner: anchoredOwner);
+                fixed (byte* source = &value)
+                    return ReadNullable(source, nullableType, ownerRefs, referenceBase);
+            }
             if (index == -1)
             {
                 if (!type.IsValueType && !type.IsPrimitive)
@@ -213,6 +270,11 @@ namespace ILRuntime.Runtime.Intepreter
                     type.IsPrimitive || type.IsEnum ? 0 : FrameReferenceIndex(offset));
             }
             object owner = anchoredOwner ?? refs[index];
+            if (owner is NullableAddressOwner nullable)
+            {
+                fixed (byte* bytes = nullable.Bytes)
+                    return ReadValue(bytes + offset, type, nullable.References, ReferenceOffset(nullable.Type, offset));
+            }
             if (owner is ILTypeInstance il)
             {
                 if (!type.IsValueType && !type.IsPrimitive)
@@ -230,6 +292,14 @@ namespace ILRuntime.Runtime.Intepreter
 
         internal void WriteAddress(int index, int offset, IType type, object value, AutoList refs, object anchoredOwner = null)
         {
+            if (type is CLRType { IsNeoNullable: true } nullableType)
+            {
+                ref byte slot = ref ResolveNeoNullableAddress(index, offset, nullableType, refs, out var ownerRefs,
+                    out int referenceBase, anchoredOwner: anchoredOwner);
+                fixed (byte* destination = &slot)
+                    WriteNullable(destination, nullableType, value, ownerRefs, referenceBase);
+                return;
+            }
             if (index == -1)
             {
                 WriteValue((byte*)stack.StackBase + offset, type, value, refs,
@@ -237,7 +307,12 @@ namespace ILRuntime.Runtime.Intepreter
                 return;
             }
             object owner = anchoredOwner ?? refs[index];
-            if (owner is ILTypeInstance il)
+            if (owner is NullableAddressOwner nullable)
+            {
+                fixed (byte* bytes = nullable.Bytes)
+                    WriteValue(bytes + offset, type, value, nullable.References, ReferenceOffset(nullable.Type, offset));
+            }
+            else if (owner is ILTypeInstance il)
             {
                 fixed (byte* bytes = il.Primitives)
                     WriteValue(bytes + offset, type, value, il.ManagedObjects,

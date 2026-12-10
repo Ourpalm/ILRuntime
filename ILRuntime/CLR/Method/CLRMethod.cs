@@ -33,10 +33,36 @@ namespace ILRuntime.CLR.Method
         int hashCode = -1;
         static int instance_id = 0x20000000;
 
+#if ENABLE_NEO_MODE
+        internal NeoNullableBinding NullableBinding { get; }
+        Type deferredNullableReturn;
+        bool neoSignatureValidated;
+
+        internal CLRMethod(MethodBase member, CLRType definition, IType returnType, List<IType> parameterTypes,
+            NeoNullableBinding binding, CLRRedirectionDelegateNeo neoRedirection)
+        {
+            NullableBinding = binding;
+            declaringType = definition;
+            appdomain = definition.AppDomain;
+            def = member as MethodInfo;
+            cDef = member as ConstructorInfo;
+            isConstructor = cDef != null;
+            ReturnType = returnType;
+            parameters = parameterTypes;
+            if (def != null && def.IsGenericMethodDefinition)
+                genericArguments = new[] { binding.NullableType.NeoNullableUnderlyingType };
+            redirectNeo = neoRedirection;
+        }
+#endif
+
         public IType DeclearingType
         {
             get
             {
+#if ENABLE_NEO_MODE
+                if (NullableBinding != null)
+                    return NullableBinding.DeclaringType;
+#endif
                 return declaringType;
             }
         }
@@ -62,7 +88,7 @@ namespace ILRuntime.CLR.Method
             {
                 if (_genericParameterCount == -1)
                 {
-                    if (def.ContainsGenericParameters && def.IsGenericMethodDefinition)
+                    if (def != null && def.ContainsGenericParameters && def.IsGenericMethodDefinition)
                         _genericParameterCount = def.GetGenericArguments().Length;
                     else
                         _genericParameterCount = 0;
@@ -180,10 +206,21 @@ namespace ILRuntime.CLR.Method
             this.appdomain = domain;
             if (!def.ReturnType.ContainsGenericParameters)
             {
-                ReturnType = domain.GetType(def.ReturnType.FullName);
-                if (ReturnType == null)
+#if ENABLE_NEO_MODE
+                Type nullableType = FindClrNullable(def.ReturnType);
+                if (nullableType != null)
                 {
-                    ReturnType = domain.GetType(def.ReturnType.AssemblyQualifiedName);
+                    if (def.ReturnType == nullableType || def.ReturnType.IsByRef && def.ReturnType.GetElementType() == nullableType)
+                        ReturnType = domain.GetType(def.ReturnType);
+                    else
+                        deferredNullableReturn = def.ReturnType;
+                }
+                else
+#endif
+                {
+                    ReturnType = domain.GetType(def.ReturnType.FullName);
+                    if (ReturnType == null)
+                        ReturnType = domain.GetType(def.ReturnType.AssemblyQualifiedName);
                 }
             }
             if (type.IsDelegate)
@@ -249,10 +286,36 @@ namespace ILRuntime.CLR.Method
 
         public IType ReturnType
         {
+#if ENABLE_NEO_MODE
+            get
+            {
+                if (deferredNullableReturn != null)
+                    throw new NotSupportedException($"Neo does not support CLR return '{deferredNullableReturn}' in '{this}'.");
+                return returnType;
+            }
+            private set => returnType = value;
+#else
             get;
             private set;
+#endif
         }
 
+#if ENABLE_NEO_MODE
+        IType returnType;
+
+        static Type FindClrNullable(Type type)
+        {
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Nullable<>))
+                return type;
+            if (type.HasElementType)
+                return FindClrNullable(type.GetElementType());
+            if (type.IsGenericType)
+                foreach (var argument in type.GetGenericArguments())
+                    if (FindClrNullable(argument) is Type nullable)
+                        return nullable;
+            return null;
+        }
+#endif
         string signatureString;
         public string SignatureString
         {
@@ -296,6 +359,17 @@ namespace ILRuntime.CLR.Method
             parameters = new List<IType>();
             foreach (var i in ParametersCLR)
             {
+#if ENABLE_NEO_MODE
+                if (!i.ParameterType.ContainsGenericParameters && FindClrNullable(i.ParameterType) is Type nullable)
+                {
+                    if (i.ParameterType == nullable || i.ParameterType.IsByRef && i.ParameterType.GetElementType() == nullable)
+                    {
+                        parameters.Add(appdomain.GetType(i.ParameterType));
+                        continue;
+                    }
+                    throw new NotSupportedException($"Neo does not support CLR parameter '{i.ParameterType}' in '{this}'.");
+                }
+#endif
                 IType type = appdomain.GetType(i.ParameterType.FullName);
                 if (type == null)
                     type = appdomain.GetType(i.ParameterType.AssemblyQualifiedName);
@@ -329,6 +403,18 @@ namespace ILRuntime.CLR.Method
         }
 
 #if ENABLE_NEO_MODE
+        internal void ValidateNeoNullableSignature()
+        {
+            if (neoSignatureValidated || NullableBinding != null)
+                return;
+            if (ReturnType is CLRType { IsNeoNullable: true } result && result.IsByRef)
+                throw result.UnsupportedNeoNullable($"CLR ref return of '{def}'");
+            foreach (var parameter in Parameters)
+                if (parameter is CLRType { IsNeoNullable: true } reference && reference.IsByRef)
+                    throw reference.UnsupportedNeoNullable($"CLR ref/out parameter of '{this}'");
+            neoSignatureValidated = true;
+        }
+
         public unsafe object Invoke(ILIntepreter interpreter, byte* targetBase, AutoList mStack, bool isNewObj = false)
         {
             return Invoke(interpreter, targetBase, mStack, isNewObj, -1);
@@ -336,7 +422,10 @@ namespace ILRuntime.CLR.Method
 
         internal unsafe object Invoke(ILIntepreter interpreter, byte* targetBase, AutoList mStack, bool isNewObj, int argumentRefBase)
         {
+            if (NullableBinding != null)
+                throw new NotSupportedException($"'{this}' requires Neo Nullable redirection.");
             if (parameters == null) InitParameters();
+            ValidateNeoNullableSignature();
             if (ReturnType.IsByRef)
                 throw new NotSupportedException("Neo CLR ref returns require a managed-pointer redirection; reflection cannot preserve their identity.");
             int paramCount = ParameterCount;
@@ -578,6 +667,13 @@ namespace ILRuntime.CLR.Method
             Type[] p = new Type[genericArguments.Length];
             for (int i = 0; i < genericArguments.Length; i++)
             {
+#if ENABLE_NEO_MODE
+                if (genericArguments[i] is CLRType { IsNeoNullable: true } nullable)
+                    throw nullable.UnsupportedNeoNullable($"CLR generic method '{def}'");
+                if (genericArguments[i] is ILType && (FindClrNullable(def.ReturnType) != null ||
+                    Array.Exists(def.GetParameters(), parameter => FindClrNullable(parameter.ParameterType) != null)))
+                    throw new NotSupportedException($"Neo cannot map '{genericArguments[i].FullName}' to a CLR Nullable signature in '{def}'.");
+#endif
                 p[i] = genericArguments[i].TypeForCLR;
             }
 
@@ -617,9 +713,10 @@ namespace ILRuntime.CLR.Method
         public override int GetHashCode()
         {
             if (hashCode == -1)
-                hashCode = System.Threading.Interlocked.Add(ref instance_id, 1);
+                hashCode = System.Threading.Interlocked.Increment(ref instance_id);
             return hashCode;
         }
+
 
 
         bool? isExtend;

@@ -1167,6 +1167,12 @@ namespace ILRuntime.CLR.Method
                 {
                     tRef = ilType.TypeReference;
                 }
+#if ENABLE_NEO_MODE
+                else if (i is CLRType { IsNeoNullable: true } nullable)
+                {
+                    tRef = nullable.ToNeoNullableCecilType(appdomain.LoadedModules[0]);
+                }
+#endif
                 else
                 {
                     CLRType clrType = (CLRType)i;
@@ -1182,6 +1188,12 @@ namespace ILRuntime.CLR.Method
             {
                 m.ReturnType = m.FindGenericArgument(m.def.ReturnType.Name);
             }
+#if ENABLE_NEO_MODE
+            else if (m.def.ReturnType.ContainsGenericParameter)
+            {
+                m.ReturnType = appdomain.GetType(m.def.ReturnType, declaringType, m);
+            }
+#endif
             if(patchCtx.IsValid)
             {
                 patchCtx.GenerateCodeBody(declaringType.TypeReference, m, appdomain);

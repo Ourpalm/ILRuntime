@@ -99,6 +99,19 @@ namespace ILRuntime.Runtime.Intepreter
                 WriteObjectInternal(index, value);
             }
 
+            internal void WriteValue(int index, byte* source, AutoList sourceRefs, int sourceRefBase)
+            {
+                var slot = method.CompiledFrame.ParamInfos[index];
+                byte* destination = frameBase + slot.Offset;
+                Unsafe.CopyBlockUnaligned(destination, source, (uint)slot.Size);
+                if (slot.RefCount == 0)
+                    return;
+                int destinationRefBase = calleeRefBase + slot.RefOffset;
+                for (int i = 0; i < slot.RefCount; i++)
+                    mStack[destinationRefBase + i] = sourceRefs[sourceRefBase + i];
+                RebaseNeoValueReferences(GetParamType(index), destination, mStack, destinationRefBase, destinationRefBase);
+            }
+
             public void WriteInt32(int index, int value)
             {
                 var slot = method.CompiledFrame.ParamInfos[index];
@@ -222,6 +235,13 @@ namespace ILRuntime.Runtime.Intepreter
                 IType retType = method.ReturnType;
                 if (retType == null || retType == intp.AppDomain.VoidType)
                     return null;
+
+                if (retType is CLRType { IsNeoNullable: true } nullable)
+                {
+                    if (nullable.IsByRef || !(nullable.NeoNullableUnderlyingType is CLRType))
+                        throw nullable.UnsupportedNeoNullable($"host return from '{method}'");
+                    return intp.ReadNullable(retDst, nullable, mStack, retRefBase);
+                }
 
                 if (retType.IsPrimitive || retType.IsEnum)
                     return ReadNeoPrimitive(retDst, retType);
@@ -454,6 +474,22 @@ namespace ILRuntime.Runtime.Intepreter
                 byte* pDst = frameBase + slot.Offset;
                 int pRefBase = calleeRefBase + slot.RefOffset;
 
+                if (slot.IsRef && index == 0 && method.HasThis && paramType.IsValueType && value is ILTypeInstance)
+                {
+                    int anchor = mStack.Count;
+                    mStack.Add(value);
+                    *(int*)pDst = anchor;
+                    *(int*)(pDst + 4) = 0;
+                    return;
+                }
+                if (paramType is CLRType { IsNeoNullable: true } nullable)
+                {
+                    if (nullable.IsByRef || !(nullable.NeoNullableUnderlyingType is CLRType))
+                        throw nullable.UnsupportedNeoNullable($"host invocation of '{method}'");
+                    intp.WriteNullable(pDst, nullable, value, mStack, pRefBase);
+                    return;
+                }
+
                 if (value == null)
                 {
                     for (int b = 0; b < slot.Size; b++)
@@ -477,13 +513,8 @@ namespace ILRuntime.Runtime.Intepreter
                 {
                     if (value is ILTypeInstance vt)
                     {
-                        if (slot.Size > 0)
-                        {
-                            fixed (byte* src = vt.Primitives)
-                                Buffer.MemoryCopy(src, pDst, slot.Size, slot.Size);
-                        }
-                        for (int r = 0; r < slot.RefCount; r++)
-                            mStack[pRefBase + r] = vt.ManagedObjects[r];
+                        fixed (byte* src = vt.Primitives)
+                            WriteValue(index, src, vt.ManagedObjects, 0);
                         return;
                     }
                     if (paramType is CLRType clrType)

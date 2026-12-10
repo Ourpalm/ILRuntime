@@ -252,6 +252,9 @@ namespace ILRuntime.Runtime.CLRBinding
             sb.AppendLine("        {");
             sb.AppendLine("            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;");
             sb.AppendLine("            int __curPrim = 0;");
+            bool hasNullableArgument = Array.Exists(param, p => Nullable.GetUnderlyingType(p.ParameterType) != null);
+            if (hasNullableArgument)
+                sb.AppendLine(i.IsStatic || type.IsValueType ? "            int __curRef = 0;" : "            int __curRef = 1;");
             
             if (!i.IsStatic)
             {
@@ -269,7 +272,21 @@ namespace ILRuntime.Runtime.CLRBinding
             for (int j = 0; j < param.Length; j++)
             {
                 var p = param[j];
-                p.ParameterType.AppendArgumentCodeNeo(sb, j + 1, p.Name, valueTypeBinders, isMultiArr, p.IsOut);
+                if (hasNullableArgument && !p.ParameterType.IsByRef)
+                {
+                    p.ParameterType.GetClassName(out _, out var realName, out _);
+                    string name = isMultiArr ? "a" + (j + 1) : "@" + p.Name;
+                    Type underlying = Nullable.GetUnderlyingType(p.ParameterType);
+                    if (underlying != null)
+                    {
+                        underlying.GetClassName(out _, out var underlyingName, out _);
+                        sb.AppendLine($"            {realName} {name} = __intp.ReadNeoBoundNullableArgument<{underlyingName}>(__method, {j}, __frameBase, __mStack, ref __curPrim, ref __curRef);");
+                    }
+                    else
+                        sb.AppendLine($"            {realName} {name} = __intp.ReadNeoBoundArgument<{realName}>(__method, {j}, __frameBase, __mStack, ref __curPrim, ref __curRef);");
+                }
+                else
+                    p.ParameterType.AppendArgumentCodeNeo(sb, j + 1, p.Name, valueTypeBinders, isMultiArr, p.IsOut);
             }
 
             bool writeBackThis = !i.IsStatic && type.IsValueType;

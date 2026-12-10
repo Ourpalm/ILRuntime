@@ -92,8 +92,9 @@ Step 1 (宏体系)
   │           │
   │           └─→ Step 18 (IL/CLR 值类型 newobj) ← 需要 Ref Slot 传 this/存储结果
   │                 └─→ Step 18.1 (Neo Nullable<T>) ← 同时依赖 Step 9、13、15、17
+  │                       └─→ Step 18.2 (Neo 语言基础值类型设施)
   │
-  └─→ Step 20 (Async/Await) ← 依赖 Step 13, 17, 19
+  └─→ Step 20 (Async/Await) ← 依赖 Step 13, 17, 18.2, 19
 ```
 
 ```
@@ -887,6 +888,14 @@ Neo 用内部类型和帧内布局执行 `Nullable<T>`。构造、属性、转�
 
 ---
 
+## Step 18.2 · Neo 语言基础值类型设施
+
+为 C# 语法引入的值类型及 `Span<T>` 等基础设施类型提供 Neo 内部的闭合值布局、值与根引用搬运、临时槽与地址生存期、已解析目标与 `ref this` 的调用支持。以 Step 18.1 为行为和性能基线，迁移 Nullable 及其调用到的路径。普通 struct 的独立执行路径沿用现有实现。
+
+验收以 Nullable 通过公共设施运行并保持 Step 18.1 的支持范围为准。专用物理指令按性能保留。async、ValueTask、struct enumerator 和 Span 用于检查设施的设计边界，各自的成员语义、状态恢复和接口适配由后续步骤实现。[Step 18.2 详细设计](../specs/implement-neo-step18.2/spec.md)
+
+---
+
 ## Step 19: 委托 (Delegate)
 
 **目标**: 在 Neo 模式下完整支持委托创建和调用。
@@ -928,7 +937,7 @@ Neo 用内部类型和帧内布局执行 `Nullable<T>`。构造、属性、转�
 5. SetResult / SetException 分同步/异步路径
 6. Task getter 分同步完成/异步路径
 
-**依赖**: Step 13（Box/Unbox，state machine 搬堆）, Step 17（Ref/Out）, Step 19（委托，continuation）
+**依赖**: Step 13（Box/Unbox）, Step 17（Ref/Out）, Step 18.2（值布局、状态机字段搬运与原位调用）, Step 19（委托，continuation）
 
 **验证方式**:
 - 同步完成的 async 方法（所有 await 的 task 已完成）→ 零分配
@@ -1163,7 +1172,7 @@ Neo 用内部类型和帧内布局执行 `Nullable<T>`。构造、属性、转�
 第二阶段（Neo 帧核心）:   Step 4 → Step 6 → Step 7 → Step 8 → Step 8b
 第三阶段（CLR 互操作）:   Step 9 → Step 10 → Step 11
 第四阶段（值类型完整）:   Step 12 → Step 12b → Step 5 → Step 13
-第五阶段（高级特性）:     Step 14 → Step 14.5 → Step 15 → Step 16 → Step 17 → Step 18 → Step 18.1
+第五阶段（高级特性）:     Step 14 → Step 14.5 → Step 15 → Step 16 → Step 17 → Step 18 → Step 18.1 → Step 18.2
 第六阶段（OOP 完整）:    Step 19 → Step 20
 第七阶段（工具链）:       Step 22 → Step 23 → Step 24 → Step 25
 第八阶段（收尾）:         Step 26
@@ -1203,6 +1212,7 @@ Neo 用内部类型和帧内布局执行 `Nullable<T>`。构造、属性、转�
 | 17 | 高 | Ref Slot 涉及面广 |
 | 18 | 中 | IL/CLR 值类型 newobj，含 Ref Slot this 与 StructStorage |
 | 18.1 | 高 | Nullable 逻辑类型、Neo Redirection、装箱语义和直接 CLR 封送 |
+| 18.2 | 高 | 公共值布局、地址生存期与类型化调用，迁移 Nullable 路径 |
 | 19 | 中 | DelegateAdapter 适配 |
 | 20 | 高 | 异步模型复杂 |
 | 21 | — | 贯穿各步骤 |
