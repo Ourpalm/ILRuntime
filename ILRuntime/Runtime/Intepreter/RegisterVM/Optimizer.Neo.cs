@@ -85,7 +85,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             SelectFrameNullableUnboxes(ref frame, domain, hasReturn);
             List<NeoCallParamMap> callParams = new List<NeoCallParamMap>();
             List<(StackSlotInfo Slot, IType Type)> temporaryValueSlots = null;
-            List<(StackSlotInfo Slot, CLRType Type)> unboxSlots = null;
+            List<NeoValueLayout> valueLayouts = null;
             for (int i = 0; i < body.Length; i++)
             {
                 OpCodeR op = body[i];
@@ -188,10 +188,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             op.Operand2 = sz;
                             op.Operand3 = (dstReg >= 0 && dstReg < localInfos.Length) ? localInfos[dstReg].RefOffset : 0;
                             op.Operand4 = isStandaloneRef ? -1 : ((srcReg >= 0 && srcReg < localInfos.Length) ? localInfos[srcReg].RefOffset : 0);
-                            if (srcType is CLRType { IsNeoNullable: true } nullable && !nullable.IsByRef && srcRef != 0)
+                            if (srcRef != 0 && NeoValueLayout.IsInlineValue(srcType))
                             {
-                                op.Code = OpCodeREnum.Move_Nullable;
-                                op.Operand2 = nullable.GetHashCode();
+                                op.Code = OpCodeREnum.Move_Value;
+                                op.Operand2 = CacheNeoValueLayout(srcType, ref valueLayouts);
                             }
                             if (localInfos[srcReg].IsRef)
                             {
@@ -397,6 +397,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             short r1 = op.Register1;
                             op.DstOffset = (ushort)localInfos[r1].Offset;
                             op.Operand3 = localInfos[r1].RefOffset;
+                            var type = domain.GetType(op.Operand);
+                            op.Operand2 = NeoValueLayout.IsInlineValue(type) ? CacheNeoValueLayout(type, ref valueLayouts) : -1;
                             // Initobj 三态编码同 Ldfld/Stfld（design §2.5 / §15，Step 12b）：
                             //   Operand4 == 0  → boxed（Step 13）
                             //   Operand4 >  0  → same-frame inline direct，值 = struct.RefOffset + 1
@@ -424,6 +426,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             op.DstOffset = (ushort)localInfos[r1].Offset;
                             op.SrcOffset = (ushort)localInfos[r2].Offset;
                             op.Operand3 = localInfos[op.Code == OpCodeREnum.Ldobj ? r1 : r2].RefOffset;
+                            var type = domain.GetType(op.Operand);
+                            op.Operand2 = NeoValueLayout.IsInlineValue(type) ? CacheNeoValueLayout(type, ref valueLayouts) : -1;
                         }
                         break;
                     case OpCodeREnum.Ldtoken:
@@ -451,29 +455,17 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             if (op.Code == OpCodeREnum.Unbox_NullableFrame)
                             {
                                 var type = (CLRType)domain.GetType(op.Operand);
-                                var layout = type.NeoNullableLayout;
-                                var slot = new StackSlotInfo
-                                {
-                                    Offset = AlignNeoCallOffset(frame.TotalStructSize, layout.Alignment),
-                                    Size = layout.Size,
-                                    RefOffset = frame.TotalRefSize,
-                                    RefCount = layout.ReferenceCount
-                                };
-                                if (slot.Offset + slot.Size <= ushort.MaxValue &&
+                                var layout = domain.GetNeoValueLayout(type);
+                                var slot = CreateNeoTemporarySlot(ref frame, layout.Size, layout.Alignment, layout.ReferenceCount);
+                                if (AlignNeoCallOffset(slot.Offset + slot.Size, 8) <= ushort.MaxValue &&
                                     slot.RefOffset + slot.RefCount <= ushort.MaxValue)
                                 {
                                     op.Operand2 = slot.Offset;
                                     op.Operand3 = slot.RefOffset;
-                                    frame.LocalsPrimitiveSize += slot.Offset + slot.Size - frame.TotalStructSize;
-                                    frame.TotalStructSize = slot.Offset + slot.Size;
-                                    frame.TotalRefSize += slot.RefCount;
-                                    frame.LocalsReferenceCount += slot.RefCount;
+                                    CommitNeoTemporarySlot(ref frame, slot);
                                     if (temporaryValueSlots == null)
                                         temporaryValueSlots = new List<(StackSlotInfo, IType)>();
-                                    if (unboxSlots == null)
-                                        unboxSlots = new List<(StackSlotInfo, CLRType)>();
                                     temporaryValueSlots.Add((slot, type));
-                                    unboxSlots.Add((slot, type));
                                 }
                                 else
                                     op.Code = OpCodeREnum.Unbox;
@@ -890,7 +882,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 List<ushort> primSize = new List<ushort>();
                                 List<ushort> refSrc = new List<ushort>();
                                 List<ushort> refDst = new List<ushort>();
-                                List<(CLRType, StackSlotInfo)> nullableArguments = null;
+                                List<(NeoValueLayout, StackSlotInfo, int)> valueArguments = null;
+                                bool hasNullableArguments = false;
                                 int managedArgumentCount = 0;
 
                                 for (int p = 0; p < pCnt; p++)
@@ -899,12 +892,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                     int dstIndex = (op.Code == OpCodeREnum.Newobj) ? p + 1 : p;
                                     var dstInfo = paramInfos[dstIndex];
                                     managedArgumentCount = Math.Max(managedArgumentCount, dstInfo.RefOffset + dstInfo.RefCount);
-                                    if (frame.LocalTypes[srcRegs[p]] is CLRType { IsNeoNullable: true } nullable && !nullable.IsByRef)
-                                    {
-                                        if (nullableArguments == null)
-                                            nullableArguments = new List<(CLRType, StackSlotInfo)>();
-                                        nullableArguments.Add((nullable, dstInfo));
-                                    }
+                                    var argumentType = frame.LocalTypes[srcRegs[p]];
+                                    hasNullableArguments |= argumentType is CLRType { IsNeoNullable: true } && !argumentType.IsByRef;
 
                                     if (srcInfo.IsRef != dstInfo.IsRef)
                                         throw new InvalidProgramException(
@@ -920,16 +909,24 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                         primDst.Add((ushort)dstInfo.Offset);
                                         primSize.Add((ushort)dstInfo.Size);
                                     }
-                                    for (int r = 0; r < dstInfo.RefCount; r++)
+                                    if (targetMethod is ILMethod && dstInfo.RefCount != 0 && NeoValueLayout.IsInlineValue(argumentType))
                                     {
-                                        refSrc.Add((ushort)(srcInfo.RefOffset + r));
-                                        refDst.Add((ushort)(dstInfo.RefOffset + r));
+                                        valueArguments ??= new List<(NeoValueLayout, StackSlotInfo, int)>();
+                                        valueArguments.Add((domain.GetNeoValueLayout(argumentType), dstInfo, srcInfo.RefOffset));
+                                    }
+                                    else
+                                    {
+                                        for (int r = 0; r < dstInfo.RefCount; r++)
+                                        {
+                                            refSrc.Add((ushort)(srcInfo.RefOffset + r));
+                                            refDst.Add((ushort)(dstInfo.RefOffset + r));
+                                        }
                                     }
                                 }
 
                                 NeoCallParamMap map = new NeoCallParamMap();
-                                map.NullableArguments = nullableArguments?.ToArray();
-                                if (map.NullableArguments != null || targetMethod is CLRMethod bound && bound.NullableBinding != null)
+                                map.ValueArguments = valueArguments?.ToArray();
+                                if (hasNullableArguments || targetMethod is CLRMethod bound && bound.NullableBinding != null)
                                     map.ManagedArgumentCount = managedArgumentCount;
                                 if (primSrc.Count > 0)
                                 {
@@ -946,36 +943,23 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 {
                                     var binding = clrTarget.NullableBinding;
                                     var layout = binding.NullableType.NeoNullableLayout;
-                                    var slot = new StackSlotInfo
-                                    {
-                                        Offset = AlignNeoCallOffset(frame.TotalStructSize, Math.Max(8, layout.Alignment)),
-                                        Size = Math.Max(1, layout.PayloadSize),
-                                        RefOffset = frame.TotalRefSize,
-                                        RefCount = layout.ReferenceCount
-                                    };
+                                    var slot = CreateNeoTemporarySlot(ref frame, layout.PayloadSize, layout.Alignment, layout.ReferenceCount);
                                     map.RedirectReceiverScratch = slot;
                                     map.RedirectReceiverOffset = binding.ComparerReceiverOffset;
-                                    frame.LocalsPrimitiveSize += slot.Offset + slot.Size - frame.TotalStructSize;
-                                    frame.TotalStructSize = slot.Offset + slot.Size;
-                                    frame.TotalRefSize += slot.RefCount;
-                                    frame.LocalsReferenceCount += slot.RefCount;
+                                    CommitNeoTemporarySlot(ref frame, slot);
                                     if (temporaryValueSlots == null)
                                         temporaryValueSlots = new List<(StackSlotInfo, IType)>();
                                     temporaryValueSlots.Add((slot, binding.NullableType.NeoNullableUnderlyingType));
                                 }
                                 if (isValueNewobj)
                                 {
-                                    var slot = localInfos[op.Register1];
-                                    int alignment = constructedType is CLRType clr && clr.StructStorage == StructStorage.Inline
-                                        ? Math.Max(8, clr.MaxAlignment) : 8;
-                                    slot.Offset = AlignNeoCallOffset(frame.TotalStructSize, alignment);
-                                    slot.RefOffset = frame.TotalRefSize;
+                                    var targetSlot = localInfos[op.Register1];
+                                    map.NewobjLayout = domain.GetNeoValueLayout(constructedType);
+                                    var slot = CreateNeoTemporarySlot(ref frame, targetSlot.Size,
+                                        map.NewobjLayout.Alignment, targetSlot.RefCount);
                                     map.NewobjScratch = slot;
                                     map.NewobjArgumentRefCount = newobjArgumentRefCount;
-                                    frame.LocalsPrimitiveSize += slot.Offset + slot.Size - frame.TotalStructSize;
-                                    frame.TotalStructSize = slot.Offset + slot.Size;
-                                    frame.TotalRefSize += slot.RefCount + newobjArgumentRefCount;
-                                    frame.LocalsReferenceCount += slot.RefCount + newobjArgumentRefCount;
+                                    CommitNeoTemporarySlot(ref frame, slot, newobjArgumentRefCount);
                                     if (targetMethod is CLR.Method.ILMethod)
                                     {
                                         if (temporaryValueSlots == null)
@@ -1019,8 +1003,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 WarnUnhandledNeoLoweringOpcode(op.Code, handled);
                 body[i] = op;
             }
-            if (frame.TotalStructSize > ushort.MaxValue)
-                throw new NotSupportedException($"Neo frame primitive size {frame.TotalStructSize} exceeds maximum byte offset {ushort.MaxValue}.");
+            int alignedSize = AlignNeoCallOffset(frame.TotalStructSize, 8);
+            if (alignedSize > ushort.MaxValue)
+                throw new NotSupportedException($"Neo frame primitive size {alignedSize} exceeds maximum byte offset {ushort.MaxValue}.");
             if (frame.TotalRefSize > ushort.MaxValue)
                 throw new NotSupportedException($"Neo frame reference size {frame.TotalRefSize} exceeds maximum reference offset {ushort.MaxValue}.");
             if (temporaryValueSlots != null)
@@ -1038,12 +1023,45 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     index++;
                 }
             }
+            frame.LocalsPrimitiveSize += alignedSize - frame.TotalStructSize;
+            frame.TotalStructSize = alignedSize;
             frame.NeoExecuteBody = body;
-            frame.NeoUnboxSlots = unboxSlots?.ToArray();
+            frame.NeoValueLayouts = valueLayouts?.ToArray();
             if (callParams.Count > 0)
             {
                 frame.NeoCallParams = callParams.ToArray();
             }
+        }
+
+        static StackSlotInfo CreateNeoTemporarySlot(ref CompiledFrame frame, int size, int alignment, int refCount)
+        {
+            return new StackSlotInfo
+            {
+                Offset = AlignNeoCallOffset(frame.TotalStructSize, alignment),
+                Size = size,
+                RefOffset = frame.TotalRefSize,
+                RefCount = refCount
+            };
+        }
+
+        static void CommitNeoTemporarySlot(ref CompiledFrame frame, StackSlotInfo slot, int extraReferences = 0)
+        {
+            int end = slot.Offset + slot.Size;
+            frame.LocalsPrimitiveSize += end - frame.TotalStructSize;
+            frame.TotalStructSize = end;
+            frame.TotalRefSize += slot.RefCount + extraReferences;
+            frame.LocalsReferenceCount += slot.RefCount + extraReferences;
+        }
+
+        static int CacheNeoValueLayout(IType type, ref List<NeoValueLayout> layouts)
+        {
+            layouts ??= new List<NeoValueLayout>();
+            var layout = type.AppDomain.GetNeoValueLayout(type);
+            int index = layouts.IndexOf(layout);
+            if (index >= 0)
+                return index;
+            layouts.Add(layout);
+            return layouts.Count - 1;
         }
 
         static void SelectFrameNullableUnboxes(ref CompiledFrame frame, Enviorment.AppDomain domain, bool hasReturn)
@@ -1064,12 +1082,19 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             // An instruction can run twice in a frame only if control can move backward across it.
             // Exception handlers have implicit transfers, so treat those bodies conservatively.
             bool hasHandlers = frame.NeoExceptionHandlers != null && frame.NeoExceptionHandlers.Length != 0;
+            bool mayDeriveAddress = false;
             int[] reentry = new int[body.Length];
             if (!hasHandlers)
             {
                 for (int i = 0; i < body.Length; i++)
                 {
                     var op = body[i];
+                    // A field address or a byref result can outlive the original pointer.
+                    mayDeriveAddress |= op.Code == OpCodeREnum.Ldflda ||
+                        (op.Code == OpCodeREnum.Call || op.Code == OpCodeREnum.Callvirt ||
+                         op.Code == OpCodeREnum.Callvirt_IL || op.Code == OpCodeREnum.Callvirt_CLR ||
+                         op.Code == OpCodeREnum.Call_Redirect) &&
+                        op.Register1 >= 0 && frame.LocalInfos[op.Register1].IsRef;
                     if (op.Code == OpCodeREnum.Switch)
                     {
                         foreach (int target in frame.SwitchTargets[op.Operand])
@@ -1091,7 +1116,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 if (op.Code != OpCodeREnum.Unbox || !(domain.GetType(op.Operand) is CLRType { IsNeoNullable: true }))
                     continue;
 
-                if (!hasHandlers && backwardTransfers == 0)
+                if (!hasHandlers && !mayDeriveAddress && backwardTransfers == 0)
                 {
                     op.Code = OpCodeREnum.Unbox_NullableFrame;
                     continue;
@@ -1158,9 +1183,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             switch (op.Code)
             {
                 case OpCodeREnum.Ldobj: return op.Register2 == address;
-                case OpCodeREnum.Initobj: return op.Register1 == address;
-                case OpCodeREnum.Stobj: return op.Register1 == address && op.Register2 != address;
-                case OpCodeREnum.Cpobj: return op.Register1 == address || op.Register2 == address;
+                case OpCodeREnum.Cpobj: return op.Register2 == address && op.Register1 != address;
                 default: return false;
             }
         }
@@ -1228,7 +1251,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             {
                 slot.Size = il.TotalPrimitiveSize;
                 slot.RefCount = il.TotalReferenceCount;
-                slot.Offset = AlignNeoCallOffset(offset, 4);
+                slot.Offset = AlignNeoCallOffset(offset, il.NeoPrimitiveAlignment);
                 offset = slot.Offset + slot.Size;
                 refOffset += slot.RefCount;
             }

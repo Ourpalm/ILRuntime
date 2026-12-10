@@ -1,0 +1,137 @@
+#if ENABLE_NEO_MODE
+using System;
+using System.Runtime.CompilerServices;
+using ILRuntime.CLR.TypeSystem;
+using ILRuntime.Other;
+using ILRuntime.Runtime.Intepreter.OpCodes;
+using ILRuntime.Runtime.Intepreter.RegisterVM;
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+using AutoList = System.Collections.Generic.List<object>;
+#else
+using AutoList = ILRuntime.Other.UncheckedList<object>;
+#endif
+
+namespace ILRuntime.Runtime.Intepreter
+{
+    public unsafe partial class ILIntepreter
+    {
+        sealed class NeoValueOwner
+        {
+            static readonly AutoList EmptyReferences = new AutoList(0);
+
+            internal readonly IType Type;
+            internal readonly byte[] Bytes;
+            internal readonly AutoList References;
+
+            internal NeoValueOwner(IType type, NeoValueLayout layout)
+            {
+                Type = type;
+                Bytes = new byte[layout.Size];
+                int count = layout.ReferenceCount;
+                References = count == 0 ? EmptyReferences : new AutoList(count);
+                if (count != 0)
+                    References.ExpandBySize(count);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void ClearNeoValue(byte* destination, int size, AutoList refs, int refBase, int refCount)
+        {
+            Unsafe.InitBlockUnaligned(destination, 0, (uint)size);
+            for (int i = 0; i < refCount; i++)
+                refs[refBase + i] = null;
+        }
+
+        internal static void RebaseNeoValueReferences(IType type, byte* value, AutoList refs, int refBase)
+        {
+            if (!type.IsPrimitive && !type.IsEnum)
+                RelocateNeoValue(type.AppDomain.GetNeoValueLayout(type), value, refs, refBase, false);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static void RelocateNeoValue(NeoValueLayout layout, byte* value, AutoList refs, int refBase, bool copyBoxes)
+        {
+            if (layout.IsNullable && *value == 0)
+                return;
+            foreach (var reference in layout.References)
+            {
+                int index = refBase + reference.Slot;
+                object root = refs[index];
+                if (copyBoxes && reference.CopyBox && root != null)
+                    refs[index] = RuntimeHelpers.GetObjectValue(root);
+                Unsafe.WriteUnaligned(value + reference.Offset, root == null ? -1 : index);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void CopyNeoValue(NeoValueLayout layout, byte* source, AutoList sourceRefs, int sourceRefBase,
+            byte* destination, AutoList destinationRefs, int destinationRefBase, bool copyBoxes = true)
+        {
+            if (source == destination && sourceRefs == destinationRefs && sourceRefBase == destinationRefBase)
+                return;
+            Unsafe.CopyBlockUnaligned(destination, source, (uint)layout.Size);
+            if (layout.ReferenceCount != 0)
+            {
+                sourceRefs.CopyTo(sourceRefBase, destinationRefs, destinationRefBase, layout.ReferenceCount);
+                RelocateNeoValue(layout, destination, destinationRefs, destinationRefBase, copyBoxes);
+            }
+        }
+
+        static void CopyNeoCallValues(ref NeoCallParamMap map, byte* target, AutoList refs,
+            int sourceRefBase, int destinationRefBase, bool copyBoxes = true)
+        {
+            if (map.ValueArguments == null)
+                return;
+            foreach (var argument in map.ValueArguments)
+            {
+                var slot = argument.Slot;
+                int root = destinationRefBase + slot.RefOffset;
+                int source = sourceRefBase + argument.SourceRefOffset;
+                if (slot.RefCount == 1)
+                    refs[root] = refs[source];
+                else
+                    refs.CopyTo(source, refs, root, slot.RefCount);
+                if (copyBoxes)
+                    RelocateNeoValue(argument.Layout, target + slot.Offset, refs, root, true);
+            }
+        }
+
+        bool TryCopyNeoValueAtAddresses(OpCodeREnum code, OpCodeR* op, NeoValueLayout layout,
+            byte* frame, int frameRefBase, AutoList refs)
+        {
+            byte* sourceSlot = frame + op->SrcOffset;
+            byte* destinationSlot = frame + op->DstOffset;
+            AutoList sourceRefs = refs, destinationRefs = refs;
+            int sourceRefBase = frameRefBase + op->Operand3, destinationRefBase = sourceRefBase;
+            ref byte source = ref *sourceSlot;
+            ref byte destination = ref *destinationSlot;
+            if (code != OpCodeREnum.Stobj)
+                source = ref ResolveNeoValueAddress(*(int*)sourceSlot, *(int*)(sourceSlot + 4), layout.Size,
+                    layout.ReferenceCount, refs, out sourceRefs, out sourceRefBase);
+            if (code != OpCodeREnum.Ldobj)
+                destination = ref ResolveNeoValueAddress(*(int*)destinationSlot, *(int*)(destinationSlot + 4), layout.Size,
+                    layout.ReferenceCount, refs, out destinationRefs, out destinationRefBase);
+            if (Unsafe.IsNullRef(ref source) || Unsafe.IsNullRef(ref destination))
+                return false;
+            fixed (byte* from = &source, to = &destination)
+                CopyNeoValue(layout, from, sourceRefs, sourceRefBase, to, destinationRefs, destinationRefBase);
+            return true;
+        }
+
+        internal int InvokeNeoInt32Instance(ILRuntime.CLR.Method.ILMethod method, int calleeOffset, int receiverOffset,
+            byte* argument, AutoList refs, int argumentRefBase, object boxedArgument)
+        {
+            using (var invocation = InvocationFrame.Begin(this, method, calleeOffset))
+            {
+                invocation.PushByRefSlot(-1, receiverOffset);
+                if (argument != null)
+                    invocation.WriteValue(1, argument, refs, argumentRefBase);
+                else
+                    invocation.WriteObject(1, boxedArgument);
+                invocation.Execute(out _);
+                return invocation.ReadInt32();
+            }
+        }
+    }
+}
+#endif

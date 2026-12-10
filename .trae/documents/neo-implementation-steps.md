@@ -890,7 +890,7 @@ Neo 用内部类型和帧内布局执行 `Nullable<T>`。构造、属性、转�
 
 ## Step 18.2 · Neo 语言基础值类型设施
 
-为 C# 语法引入的值类型及 `Span<T>` 等基础设施类型提供 Neo 内部的闭合值布局、值与根引用搬运、临时槽与地址生存期、已解析目标与 `ref this` 的调用支持。以 Step 18.1 为行为和性能基线，迁移 Nullable 及其调用到的路径。普通 struct 的独立执行路径沿用现有实现。
+为 C# 语法引入的值类型及 `Span<T>` 等基础设施类型提供 Neo 内部的闭合值布局、值与根引用搬运、临时槽与地址生存期、已解析目标与 `ref this` 的调用支持。Nullable 和普通 IL struct 在 Neo 自有存储中共用搬运路径。Nullable 原始 `unbox` 地址遵循 ECMA-335 的受限托管指针规则。
 
 验收以 Nullable 通过公共设施运行并保持 Step 18.1 的支持范围为准。专用物理指令按性能保留。async、ValueTask、struct enumerator 和 Span 用于检查设施的设计边界，各自的成员语义、状态恢复和接口适配由后续步骤实现。[Step 18.2 详细设计](../specs/implement-neo-step18.2/spec.md)
 

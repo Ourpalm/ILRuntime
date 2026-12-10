@@ -94,13 +94,11 @@ namespace ILRuntime.Runtime.Enviorment
                 return;
 
             var layout = type.NeoNullableLayout;
-            Unsafe.InitBlockUnaligned(result, 0, (uint)layout.ResultSize);
-            for (int i = 0; i < layout.ReferenceCount; i++)
-                refs[resultRefs + i] = null;
+            ILIntepreter.ClearNeoValue(result, layout.ResultSize, refs, resultRefs, layout.ReferenceCount);
             if (layout.BoxedPayload != null)
                 ILIntepreter.CommitNeoReferenceResult(result, refs, resultRefs, layout.BoxedPayload.CreateZeroInitializedValue());
             else if (layout.ReferenceCount != 0)
-                ILIntepreter.RebaseNeoValueReferences(type.NeoNullableUnderlyingType, result, refs, resultRefs, resultRefs);
+                ILIntepreter.RebaseNeoValueReferences(type.NeoNullableUnderlyingType, result, refs, resultRefs);
         }
 
         internal static void NullableValueOrFallbackNeo(ILIntepreter intp, byte* frame, AutoList refs,
@@ -259,17 +257,13 @@ namespace ILRuntime.Runtime.Enviorment
             CopyNullablePayloadToResult(left + payloadOffset, type, refs, argumentRefs,
                 stackBase + receiverOffset, refs, receiverRefs);
 
-            using (var invocation = ILIntepreter.InvocationFrame.Begin(intp, method, (int)(receiver + 8 - stackBase)))
-            {
-                invocation.PushByRefSlot(-1, receiverOffset);
-                int rightRefs = argumentRefs + binding.SecondArgument.RefOffset;
-                if (method.Parameters[0].IsValueType)
-                    invocation.WriteValue(1, right + payloadOffset, refs, rightRefs);
-                else
-                    invocation.WriteObject(1, intp.ReadNullable(right, type, refs, rightRefs));
-                invocation.Execute(out _);
-                return invocation.ReadInt32();
-            }
+            int calleeOffset = (int)(receiver + 8 - stackBase);
+            int rightRefs = argumentRefs + binding.SecondArgument.RefOffset;
+            if (method.Parameters[0].IsValueType)
+                return intp.InvokeNeoInt32Instance(method, calleeOffset, receiverOffset,
+                    right + payloadOffset, refs, rightRefs, null);
+            return intp.InvokeNeoInt32Instance(method, calleeOffset, receiverOffset,
+                null, refs, rightRefs, intp.ReadNullable(right, type, refs, rightRefs));
         }
 
         internal static void NullableCompareClrNeo<T>(ILIntepreter intp, byte* frame, AutoList refs,
@@ -451,17 +445,16 @@ namespace ILRuntime.Runtime.Enviorment
             ILIntepreter.ClearNullable(destination, type, destinationRefs, destinationRefBase);
             byte* payload = destination + type.NeoNullableLayout.PayloadOffset;
             var layout = type.NeoNullableLayout;
-            Unsafe.CopyBlockUnaligned(payload, source, (uint)layout.PayloadSize);
-            for (int i = 0; i < layout.ReferenceCount; i++)
-                destinationRefs[destinationRefBase + i] = sourceRefs[sourceRefBase + i];
             if (layout.BoxedPayload != null)
             {
                 int index = *(int*)source;
                 object value = index >= 0 ? sourceRefs[index] : null;
-                destinationRefs[destinationRefBase] = RuntimeHelpers.GetObjectValue(value);
+                ILIntepreter.CommitNeoReferenceResult(payload, destinationRefs, destinationRefBase,
+                    RuntimeHelpers.GetObjectValue(value));
             }
-            if (layout.ReferenceCount != 0)
-                ILIntepreter.RebaseNeoValueReferences(type.NeoNullableUnderlyingType, payload, destinationRefs, destinationRefBase, destinationRefBase);
+            else
+                ILIntepreter.CopyNeoValue(layout.Payload, source, sourceRefs, sourceRefBase,
+                    payload, destinationRefs, destinationRefBase);
             *destination = 1;
         }
 
@@ -477,16 +470,15 @@ namespace ILRuntime.Runtime.Enviorment
                 return;
             }
 
-            Unsafe.CopyBlockUnaligned(destination, source, (uint)layout.PayloadSize);
-            for (int i = 0; i < layout.ReferenceCount; i++)
-                destinationRefs[destinationRefBase + i] = sourceRefs[sourceRefBase + i];
             if (layout.BoxedPayload != null)
             {
                 object boxed = sourceRefs[sourceRefBase] ?? layout.BoxedPayload.CreateZeroInitializedValue();
-                destinationRefs[destinationRefBase] = RuntimeHelpers.GetObjectValue(boxed);
+                ILIntepreter.CommitNeoReferenceResult(destination, destinationRefs, destinationRefBase,
+                    RuntimeHelpers.GetObjectValue(boxed));
             }
-            if (layout.ReferenceCount != 0)
-                ILIntepreter.RebaseNeoValueReferences(type.NeoNullableUnderlyingType, destination, destinationRefs, destinationRefBase, destinationRefBase);
+            else
+                ILIntepreter.CopyNeoValue(layout.Payload, source, sourceRefs, sourceRefBase,
+                    destination, destinationRefs, destinationRefBase);
         }
 
         static bool EqualNullablePayload(ILIntepreter intp, IType type, object left, object right)

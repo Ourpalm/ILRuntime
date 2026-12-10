@@ -6,7 +6,7 @@ using Cil = ILRuntime.Mono.Cecil.Cil;
 
 namespace ILRuntimeTest.TestFramework
 {
-    public static class NeoStep18CLRHost
+    public static partial class NeoStep18CLRHost
     {
         public static int? EchoNullableInt(int? value) => value;
 

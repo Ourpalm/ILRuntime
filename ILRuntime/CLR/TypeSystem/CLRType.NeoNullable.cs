@@ -3,7 +3,6 @@ using System;
 using System.Collections.Generic;
 using ILRuntime.CLR.Method;
 using ILRuntime.Reflection;
-using ILRuntime.Runtime.Intepreter.RegisterVM;
 
 namespace ILRuntime.CLR.TypeSystem
 {
@@ -113,33 +112,30 @@ namespace ILRuntime.CLR.TypeSystem
         internal sealed class NullableLayout
         {
             internal readonly int PayloadOffset, Size, ReferenceCount, Alignment;
-            internal readonly int PayloadSize, ResultSize;
+            internal readonly NeoValueLayout Payload;
+            internal int PayloadSize => Payload.Size;
+            internal readonly int ResultSize;
             internal readonly bool SignExtendPayload;
             internal readonly CLRType BoxedPayload;
 
             internal NullableLayout(IType type)
             {
-                int size = 0, refs = 0;
-                Optimizer.AllocateNeoCallParamSlot(type, ref size, ref refs, type.AppDomain);
-                PayloadSize = size;
-                Alignment = type is CLRType clr && clr.StructStorage == StructStorage.Inline ? clr.MaxAlignment :
-                    type is ILType il ? il.NeoPrimitiveAlignment : 4;
-                // The same payload can be addressed as T by Neo's evaluation-stack instructions.
+                Payload = type.AppDomain.GetNeoValueLayout(type);
+                Alignment = Payload.Alignment;
+                ResultSize = Payload.Size;
                 if (type.IsPrimitive || type.IsEnum)
                 {
-                    Type storageType = type.TypeForCLR;
+                    Type storageType = type is ILType ilEnum && ilEnum.IsEnum ? ilEnum.FieldTypes[0].TypeForCLR : type.TypeForCLR;
                     if (storageType.IsEnum)
                         storageType = Enum.GetUnderlyingType(storageType);
-                    Alignment = MemoryLayoutHelpers.GetPrimitiveAlignmentFromClrType(storageType);
                     SignExtendPayload = storageType == typeof(sbyte) || storageType == typeof(short);
-                    size = Math.Max(4, size);
+                    ResultSize = Math.Max(4, Payload.Size);
                 }
                 else if (type is CLRType boxed && boxed.StructStorage == StructStorage.Boxed)
                     BoxedPayload = boxed;
-                ResultSize = size;
                 PayloadOffset = Alignment;
-                Size = (PayloadOffset + size + Alignment - 1) & -Alignment;
-                ReferenceCount = refs;
+                Size = MemoryLayoutHelpers.AlignUp(PayloadOffset + Payload.Size, Alignment);
+                ReferenceCount = Payload.ReferenceCount;
             }
         }
 

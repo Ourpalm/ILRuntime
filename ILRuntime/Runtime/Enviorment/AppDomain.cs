@@ -59,6 +59,13 @@ namespace ILRuntime.Runtime.Enviorment
     }
     public class AppDomain
     {
+#if ENABLE_NEO_MODE
+        readonly System.Runtime.CompilerServices.ConditionalWeakTable<IType, NeoValueLayout> neoValueLayouts =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<IType, NeoValueLayout>();
+
+        internal NeoValueLayout GetNeoValueLayout(IType type) =>
+            neoValueLayouts.GetValue(type, key => new NeoValueLayout(key));
+#endif
         Queue<ILIntepreter> freeIntepreters = new Queue<ILIntepreter>();
         Dictionary<int, ILIntepreter> intepreters = new Dictionary<int, ILIntepreter>();
         Dictionary<Type, CrossBindingAdaptor> crossAdaptors = new Dictionary<Type, CrossBindingAdaptor>(new ByReferenceKeyComparer<Type>());

@@ -63,15 +63,14 @@ namespace ILRuntime.Runtime.Intepreter
 
                 // Neo frame lives on stack.StackBase as a flat byte region. The return
                 // primitive slot is placed immediately after the frame, sharing the same
-                // block; no StackObject alignment is needed because Neo addressing is
-                // entirely byte-offset based.
+                // block. Align the frame so naturally aligned slot offsets stay aligned.
                 //
                 // frameStartOffset lets the caller (e.g. InvocationContext) reserve a byte
                 // region at the low end of the stack for its own use (ref-argument backing
                 // storage) before the callee frame begins. The callee's `frameBase` is
                 // shifted forward accordingly so its nested Call opcodes (`newEsp = frameBase
                 // + TotalStructSize`) never overwrite the caller's reserved region.
-                byte* baseAddr = (byte*)stack.StackBase + frameStartOffset;
+                byte* baseAddr = (byte*)stack.StackBase + MemoryLayoutHelpers.AlignUp(frameStartOffset, 8);
                 f.frameBase = baseAddr;
                 f.retDst = nf.ReturnPrimitiveSize > 0 || nf.ReturnRefCount > 0
                     ? baseAddr + nf.TotalStructSize
@@ -103,13 +102,20 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 var slot = method.CompiledFrame.ParamInfos[index];
                 byte* destination = frameBase + slot.Offset;
+                var type = GetParamType(index);
+                if (NeoValueLayout.IsInlineValue(type))
+                {
+                    CopyNeoValue(type.AppDomain.GetNeoValueLayout(type), source, sourceRefs, sourceRefBase,
+                        destination, mStack, calleeRefBase + slot.RefOffset);
+                    return;
+                }
                 Unsafe.CopyBlockUnaligned(destination, source, (uint)slot.Size);
                 if (slot.RefCount == 0)
                     return;
                 int destinationRefBase = calleeRefBase + slot.RefOffset;
                 for (int i = 0; i < slot.RefCount; i++)
                     mStack[destinationRefBase + i] = sourceRefs[sourceRefBase + i];
-                RebaseNeoValueReferences(GetParamType(index), destination, mStack, destinationRefBase, destinationRefBase);
+                RebaseNeoValueReferences(type, destination, mStack, destinationRefBase);
             }
 
             public void WriteInt32(int index, int value)

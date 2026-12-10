@@ -60,7 +60,7 @@ namespace ILRuntime.Runtime.Intepreter
                 index = anchor;
                 offset = 0;
             }
-            else if (index >= 0 && refs[index] is NullableAddressOwner)
+            else if (index >= 0 && refs[index] is NeoValueOwner)
             {
                 refs[anchor] = refs[index];
                 index = anchor;
@@ -144,7 +144,7 @@ namespace ILRuntime.Runtime.Intepreter
             throw new InvalidProgramException("Neo managed reference does not identify a field.");
         }
 
-        int FrameReferenceIndex(int offset)
+        int FrameReferenceIndex(int offset, int size = 1)
         {
             byte* target = (byte*)stack.StackBase + offset;
             foreach (var frame in stack.Frames)
@@ -156,7 +156,7 @@ namespace ILRuntime.Runtime.Intepreter
                 {
                     var slot = layout.LocalInfos[i];
                     int delta = (int)(target - start) - slot.Offset;
-                    if (!slot.IsRef && delta >= 0 && delta < slot.Size)
+                    if (!slot.IsRef && delta >= 0 && delta <= slot.Size - size)
                         return frame.ManagedStackBase + slot.RefOffset +
                             ReferenceOffset(layout.LocalTypes[i], delta);
                 }
@@ -167,31 +167,62 @@ namespace ILRuntime.Runtime.Intepreter
         internal ref byte ResolveNeoNullableAddress(int index, int offset, CLRType type, AutoList refs,
             out AutoList ownerRefs, out int referenceBase, bool resolveReferences = true, object anchoredOwner = null)
         {
+            var layout = type.NeoNullableLayout;
+            ref byte value = ref ResolveNeoValueAddress(index, offset, layout.Size,
+                resolveReferences ? layout.ReferenceCount : 0, refs, out ownerRefs, out referenceBase, anchoredOwner);
+            if (Unsafe.IsNullRef(ref value))
+                throw type.UnsupportedNeoNullable("address outside Neo storage");
+            return ref value;
+        }
+
+        ref byte ResolveNeoValueAddress(int index, int offset, int size, int refCount, AutoList refs,
+            out AutoList ownerRefs, out int referenceBase, object anchoredOwner = null)
+        {
             referenceBase = 0;
-            if (index != -1)
+            ownerRefs = refs;
+            if (index == -1)
             {
-                var owner = (NullableAddressOwner)(anchoredOwner ?? refs[index]);
+                byte* target = (byte*)stack.StackBase + offset;
+                if (refCount != 0)
+                {
+                    referenceBase = FrameReferenceIndex(offset, size);
+                    return ref *target;
+                }
+                foreach (var frame in stack.Frames)
+                {
+                    byte* start = (byte*)frame.BasePointer;
+                    if (target >= start && target <= start + frame.Method.CompiledFrame.TotalStructSize - size)
+                        return ref *target;
+                }
+                throw new InvalidProgramException("Neo managed pointer targets an inactive frame.");
+            }
+
+            var anchor = anchoredOwner ?? refs[index];
+            if (anchor is ILTypeInstance[] elements && GetNeoArrayElementType(elements).IsValueType)
+            {
+                CheckNeoArrayIndex(elements, offset);
+                anchor = elements[offset];
+                offset = 0;
+            }
+            if (anchor is NeoValueOwner owner)
+            {
+                if (offset < 0 || offset > owner.Bytes.Length - size)
+                    throw new InvalidProgramException("Neo managed pointer exceeds its value storage.");
                 ownerRefs = owner.References;
-                if (resolveReferences)
+                if (refCount != 0)
                     referenceBase = ReferenceOffset(owner.Type, offset);
                 return ref owner.Bytes[offset];
             }
-
-            ownerRefs = refs;
-            byte* target = (byte*)stack.StackBase + offset;
-            var layout = type.NeoNullableLayout;
-            if (resolveReferences && layout.ReferenceCount != 0)
+            if (anchor is ILTypeInstance instance)
             {
-                referenceBase = FrameReferenceIndex(offset);
-                return ref *target;
+                if (instance.Primitives == null || offset < 0 || offset > instance.Primitives.Length - size)
+                    throw new InvalidProgramException("Neo managed pointer exceeds its IL object storage.");
+                ownerRefs = instance.ManagedObjects;
+                if (refCount != 0)
+                    referenceBase = ReferenceOffset(instance.Type, offset, instance is ILTypeStaticInstance);
+                return ref ResolveNeoILTarget(instance, offset);
             }
-            foreach (var frame in stack.Frames)
-            {
-                byte* start = (byte*)frame.BasePointer;
-                if (target >= start && target <= start + frame.Method.CompiledFrame.TotalStructSize - layout.Size)
-                    return ref *target;
-            }
-            throw new InvalidProgramException("Neo managed pointer targets an inactive frame.");
+            return ref Unsafe.NullRef<byte>();
         }
 
         internal object ReadValue(byte* source, IType type, AutoList refs, int referenceBase)
@@ -210,7 +241,7 @@ namespace ILRuntime.Runtime.Intepreter
                 CopyFrameToIL(source, 0, 0, il.TotalPrimitiveSize, il.TotalReferenceCount, refs, referenceBase, value);
                 if (il.TotalReferenceCount != 0)
                     fixed (byte* bytes = value.Primitives)
-                        RebaseNeoValueReferences(il, bytes, value.ManagedObjects, 0, 0);
+                        RebaseNeoValueReferences(il, bytes, value.ManagedObjects, 0);
                 return value;
             }
             if (type is CLRType clr && clr.IsValueType && clr.StructStorage == StructStorage.Inline)
@@ -241,7 +272,7 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 CopyILToFrame((ILTypeInstance)value, destination, 0, 0,
                     il.TotalPrimitiveSize, il.TotalReferenceCount, refs, referenceBase);
-                RebaseNeoValueReferences(il, destination, refs, referenceBase, referenceBase);
+                RebaseNeoValueReferences(il, destination, refs, referenceBase);
                 return;
             }
             if (type is CLRType clr && clr.IsValueType && clr.StructStorage == StructStorage.Inline)
@@ -270,10 +301,10 @@ namespace ILRuntime.Runtime.Intepreter
                     type.IsPrimitive || type.IsEnum ? 0 : FrameReferenceIndex(offset));
             }
             object owner = anchoredOwner ?? refs[index];
-            if (owner is NullableAddressOwner nullable)
+            if (owner is NeoValueOwner valueOwner)
             {
-                fixed (byte* bytes = nullable.Bytes)
-                    return ReadValue(bytes + offset, type, nullable.References, ReferenceOffset(nullable.Type, offset));
+                fixed (byte* bytes = valueOwner.Bytes)
+                    return ReadValue(bytes + offset, type, valueOwner.References, ReferenceOffset(valueOwner.Type, offset));
             }
             if (owner is ILTypeInstance il)
             {
@@ -307,10 +338,10 @@ namespace ILRuntime.Runtime.Intepreter
                 return;
             }
             object owner = anchoredOwner ?? refs[index];
-            if (owner is NullableAddressOwner nullable)
+            if (owner is NeoValueOwner valueOwner)
             {
-                fixed (byte* bytes = nullable.Bytes)
-                    WriteValue(bytes + offset, type, value, nullable.References, ReferenceOffset(nullable.Type, offset));
+                fixed (byte* bytes = valueOwner.Bytes)
+                    WriteValue(bytes + offset, type, value, valueOwner.References, ReferenceOffset(valueOwner.Type, offset));
             }
             else if (owner is ILTypeInstance il)
             {

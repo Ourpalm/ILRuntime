@@ -48,12 +48,13 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         public ushort[] RefSrc;
         public ushort[] RefDst;
         public StackSlotInfo NewobjScratch;
+        public NeoValueLayout NewobjLayout;
         // The redirection reads the receiver's caller-frame offset and reference base after its arguments.
         public StackSlotInfo RedirectReceiverScratch;
         public int RedirectReceiverOffset;
         public int NewobjArgumentRefCount;
         public int ManagedArgumentCount;
-        public (CLRType Type, StackSlotInfo Slot)[] NullableArguments;
+        public (NeoValueLayout Layout, StackSlotInfo Slot, int SourceRefOffset)[] ValueArguments;
     }
 #endif
     struct StackSlotInfo
@@ -81,7 +82,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         public int TotalRefSize;
 #if ENABLE_NEO_MODE
         public NeoCallParamMap[] NeoCallParams;
-        public (StackSlotInfo Slot, CLRType Type)[] NeoUnboxSlots;
+        public NeoValueLayout[] NeoValueLayouts;
+        public NeoValueLayout NeoReturnLayout;
         public CLR.Method.ExceptionHandler[] NeoExceptionHandlers;
         public StackSlotInfo[] ParamInfos;
         public int ParamPrimitiveSize;
@@ -220,10 +222,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
         void CompileCore(Dictionary<Instruction, int> addr, ref CompiledFrame frame)
         {
+            var body = def.Body;
             method.Compiling = true;
             Dictionary<int, RegisterVMSymbol> symbols = new Dictionary<int, RegisterVMSymbol>();
-
-            var body = def.Body;
             short locVarRegStart = (short)def.Parameters.Count;
             if (!def.IsStatic)
                 locVarRegStart++;
@@ -712,6 +713,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 AllocateSlotForType(retType, ref dummyOffset, ref dummyRef);
                 retPrim = dummyOffset;
                 retRef = dummyRef;
+                if (retRef != 0 && NeoValueLayout.IsInlineValue(retType))
+                    frame.NeoReturnLayout = appdomain.GetNeoValueLayout(retType);
             }
             frame.ReturnPrimitiveSize = retPrim;
             frame.ReturnRefCount = retRef;
@@ -840,7 +843,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
             else if (t.IsValueType && t is ILType il)
             {
-                offset = AlignNeoOffset(offset, 4);
+                offset = AlignNeoOffset(offset, il.NeoPrimitiveAlignment);
                 int size = il.TotalPrimitiveSize;
                 int refSize = il.TotalReferenceCount;
                 slot.Offset = offset;

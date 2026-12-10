@@ -15,25 +15,6 @@ namespace ILRuntime.Runtime.Intepreter
 {
     public unsafe partial class ILIntepreter
     {
-        sealed class NullableAddressOwner
-        {
-            static readonly AutoList EmptyReferences = new AutoList(0);
-
-            internal readonly CLRType Type;
-            internal readonly byte[] Bytes;
-            internal readonly AutoList References;
-
-            internal NullableAddressOwner(CLRType type)
-            {
-                Type = type;
-                Bytes = new byte[type.NeoNullableLayout.Size];
-                int count = type.NeoNullableLayout.ReferenceCount;
-                References = count == 0 ? EmptyReferences : new AutoList(count);
-                if (count != 0)
-                    References.ExpandBySize(count);
-            }
-        }
-
         int neoRedirectArgumentRefBase = -1;
 
         public T ReadNeoBoundArgument<T>(CLRMethod method, int index, byte* arguments, AutoList refs,
@@ -122,86 +103,17 @@ namespace ILRuntime.Runtime.Intepreter
                 return;
             byte* payload = destination + type.NeoNullableLayout.PayloadOffset;
             WriteValue(payload, type.NeoNullableUnderlyingType, value, refs, refBase);
-            RebaseNeoValueReferences(type.NeoNullableUnderlyingType, payload, refs, refBase, refBase);
+            RebaseNeoValueReferences(type.NeoNullableUnderlyingType, payload, refs, refBase);
             *destination = 1;
         }
 
         internal static void ClearNullable(byte* destination, CLRType type, AutoList refs, int refBase)
         {
             var layout = type.NeoNullableLayout;
-            Unsafe.InitBlockUnaligned(destination, 0, (uint)layout.Size);
-            for (int i = 0; i < layout.ReferenceCount; i++)
-                refs[refBase + i] = null;
-        }
-
-        static void RebaseNullable(CLRType type, byte* value, AutoList refs, int refBase)
-        {
-            if (*value == 0 || type.NeoNullableLayout.ReferenceCount == 0)
-                return;
-            if (type.NeoNullableLayout.BoxedPayload != null)
-                refs[refBase] = RuntimeHelpers.GetObjectValue(refs[refBase]);
-            RebaseNeoValueReferences(type.NeoNullableUnderlyingType, value + type.NeoNullableLayout.PayloadOffset, refs, refBase, refBase);
-        }
-
-        static void CopyNullable(CLRType type, byte* source, AutoList sourceRefs, int sourceRefBase,
-            byte* destination, AutoList destinationRefs, int destinationRefBase)
-        {
-            if (source == destination)
-                return;
-            var layout = type.NeoNullableLayout;
-            if (*source == 0)
-            {
-                ClearNullable(destination, type, destinationRefs, destinationRefBase);
-                return;
-            }
-            Unsafe.CopyBlockUnaligned(destination, source, (uint)layout.Size);
-            if (layout.ReferenceCount != 0)
-            {
-                sourceRefs.CopyTo(sourceRefBase, destinationRefs, destinationRefBase, layout.ReferenceCount);
-                RebaseNullable(type, destination, destinationRefs, destinationRefBase);
-            }
-        }
-
-        static void RebaseNullableCallArguments(ref NeoCallParamMap map, byte* target, AutoList refs, int refBase)
-        {
-            if (map.NullableArguments == null)
-                return;
-            foreach (var argument in map.NullableArguments)
-                RebaseNullable(argument.Type, target + argument.Slot.Offset, refs, refBase + argument.Slot.RefOffset);
+            ClearNeoValue(destination, layout.Size, refs, refBase, layout.ReferenceCount);
         }
 
         internal int NeoRedirectArgumentRefBase => neoRedirectArgumentRefBase;
-
-        static bool TryReturnNullableAddress((StackSlotInfo Slot, CLRType Type)[] slots, byte* frame, int frameRefBase,
-            int offset, AutoList refs, byte* address, int returnAnchor)
-        {
-            if (slots == null)
-                return false;
-            foreach (var entry in slots)
-            {
-                var slot = entry.Slot;
-                int relative = offset - slot.Offset;
-                if ((uint)relative >= (uint)slot.Size)
-                    continue;
-                if (returnAnchor < 0)
-                    return true;
-
-                var owner = new NullableAddressOwner(entry.Type);
-                refs.CopyTo(frameRefBase + slot.RefOffset, owner.References, 0, slot.RefCount);
-                fixed (byte* bytes = owner.Bytes)
-                {
-                    Unsafe.CopyBlockUnaligned(bytes, frame + slot.Offset, (uint)slot.Size);
-                    if (slot.RefCount != 0)
-                        RebaseNeoValueReferences(entry.Type.NeoNullableUnderlyingType,
-                            bytes + entry.Type.NeoNullableLayout.PayloadOffset, owner.References, 0, 0);
-                }
-                refs[returnAnchor] = owner;
-                *(int*)address = returnAnchor;
-                *(int*)(address + 4) = relative;
-                return true;
-            }
-            return false;
-        }
     }
 }
 #endif
