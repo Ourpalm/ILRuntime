@@ -4536,13 +4536,13 @@ namespace ILRuntime.Runtime.Intepreter
                                         ILMethod ilm = (ILMethod)m;
 
                                         obj = mStack[objRef->Value];
-                                        m = ((ILTypeInstance)obj).Type.GetVirtualMethod(ilm) as ILMethod;
+                                        m = ((ILTypeInstance)obj).Type.GetDelegateVirtualMethod(ilm) as ILMethod;
                                     }
                                     else
                                     {
                                         obj = mStack[objRef->Value];
                                         if (obj is ILTypeInstance)
-                                            m = ((ILTypeInstance)obj).Type.GetVirtualMethod(m);
+                                            m = ((ILTypeInstance)obj).Type.GetDelegateVirtualMethod(m);
                                         else if (obj is CrossBindingAdaptorType)
                                         {
                                             m = ((CrossBindingAdaptorType)obj).ILInstance.Type.BaseType.GetVirtualMethod(m);

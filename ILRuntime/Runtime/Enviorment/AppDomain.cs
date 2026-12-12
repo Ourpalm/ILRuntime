@@ -182,25 +182,27 @@ namespace ILRuntime.Runtime.Enviorment
                     RegisterCLRMethodRedirection(i, CLRRedirections.IsAssignableFrom);
                 }
             }
-            foreach (var i in typeof(System.Delegate).GetMethods())
-            {
-                if (i.Name == "Combine" && i.GetParameters().Length == 2)
-                {
-                    RegisterCLRMethodRedirection(i, CLRRedirections.DelegateCombine);
-                }
-                if (i.Name == "Remove")
-                {
-                    RegisterCLRMethodRedirection(i, CLRRedirections.DelegateRemove);
-                }
-                if (i.Name == "op_Equality")
-                {
-                    RegisterCLRMethodRedirection(i, CLRRedirections.DelegateEqulity);
-                }
-                if (i.Name == "op_Inequality")
-                {
-                    RegisterCLRMethodRedirection(i, CLRRedirections.DelegateInequlity);
-                }
-            }
+            var delegatePair = new[] { typeof(Delegate), typeof(Delegate) };
+            mi = typeof(Delegate).GetMethod("Combine", delegatePair);
+            RegisterCLRMethodRedirection(mi, CLRRedirections.DelegateCombine);
+#if ENABLE_NEO_MODE
+            RegisterCLRMethodRedirectionNeo(mi, CLRRedirections.DelegateCombineNeo);
+#endif
+            mi = typeof(Delegate).GetMethod("Remove", delegatePair);
+            RegisterCLRMethodRedirection(mi, CLRRedirections.DelegateRemove);
+#if ENABLE_NEO_MODE
+            RegisterCLRMethodRedirectionNeo(mi, CLRRedirections.DelegateRemoveNeo);
+#endif
+            mi = typeof(Delegate).GetMethod("op_Equality", delegatePair);
+            RegisterCLRMethodRedirection(mi, CLRRedirections.DelegateEqulity);
+#if ENABLE_NEO_MODE
+            RegisterCLRMethodRedirectionNeo(mi, CLRRedirections.DelegateEqualityNeo);
+#endif
+            mi = typeof(Delegate).GetMethod("op_Inequality", delegatePair);
+            RegisterCLRMethodRedirection(mi, CLRRedirections.DelegateInequlity);
+#if ENABLE_NEO_MODE
+            RegisterCLRMethodRedirectionNeo(mi, CLRRedirections.DelegateInequalityNeo);
+#endif
             foreach (var i in typeof(MethodBase).GetMethods())
             {
                 if (i.Name == "Invoke" && i.GetParameters().Length == 2)
@@ -247,14 +249,43 @@ namespace ILRuntime.Runtime.Enviorment
             RegisterCLRMethodRedirection(mi, CLRRedirections.TypeMakeGenericType);
             mi = typeof(object).GetMethod("GetType");
             RegisterCLRMethodRedirection(mi, CLRRedirections.ObjectGetType);
-            mi = typeof(Delegate).GetMethod("CreateDelegate", new Type[] { typeof(Type), typeof(MethodInfo) });
+            mi = typeof(Delegate).GetMethod("CreateDelegate", new[] { typeof(Type), typeof(MethodInfo) });
             RegisterCLRMethodRedirection(mi, CLRRedirections.DelegateCreateDelegate);
-            mi = typeof(Delegate).GetMethod("CreateDelegate", new Type[] { typeof(Type), typeof(object), typeof(string) });
+#if ENABLE_NEO_MODE
+            RegisterCLRMethodRedirectionNeo(mi, CLRRedirections.DelegateCreateDelegateNeo);
+#endif
+            mi = typeof(Delegate).GetMethod("CreateDelegate", new[] { typeof(Type), typeof(object), typeof(string) });
             RegisterCLRMethodRedirection(mi, CLRRedirections.DelegateCreateDelegate2);
-            mi = typeof(Delegate).GetMethod("CreateDelegate", new Type[] { typeof(Type), typeof(object), typeof(MethodInfo) });
+#if ENABLE_NEO_MODE
+            RegisterCLRMethodRedirectionNeo(mi, CLRRedirections.DelegateCreateDelegateByNameNeo);
+#endif
+            mi = typeof(Delegate).GetMethod("CreateDelegate", new[] { typeof(Type), typeof(object), typeof(MethodInfo) });
             RegisterCLRMethodRedirection(mi, CLRRedirections.DelegateCreateDelegate3);
+#if ENABLE_NEO_MODE
+            RegisterCLRMethodRedirectionNeo(mi, CLRRedirections.DelegateCreateBoundDelegateNeo);
+#endif
             mi = typeof(Delegate).GetMethod("get_Target");
             RegisterCLRMethodRedirection(mi, CLRRedirections.DelegateGetTarget);
+#if ENABLE_NEO_MODE
+            RegisterCLRMethodRedirectionNeo(mi, CLRRedirections.DelegateGetTargetNeo);
+#endif
+#if ENABLE_NEO_MODE
+            mi = typeof(Delegate).GetMethod("get_Method");
+            RegisterCLRMethodRedirectionNeo(mi, CLRRedirections.DelegateGetMethodNeo);
+            foreach (var delegateClass in new[] { typeof(Delegate), typeof(MulticastDelegate) })
+            {
+                var equals = delegateClass.GetMethod("Equals", new[] { typeof(object) });
+                RegisterCLRMethodRedirectionNeo(equals, CLRRedirections.DelegateObjectEqualsNeo);
+            }
+            mi = typeof(MethodBase).GetMethod("GetMethodFromHandle", new[] { typeof(RuntimeMethodHandle) });
+            RegisterCLRMethodRedirectionNeo(mi, CLRRedirections.GetMethodFromHandleNeo);
+            mi = typeof(MethodBase).GetMethod("GetMethodFromHandle", new[] { typeof(RuntimeMethodHandle), typeof(RuntimeTypeHandle) });
+            RegisterCLRMethodRedirectionNeo(mi, CLRRedirections.GetMethodFromHandleWithDeclaringTypeNeo);
+            mi = typeof(MethodInfo).GetMethod("CreateDelegate", new[] { typeof(Type) });
+            RegisterCLRMethodRedirectionNeo(mi, CLRRedirections.MethodInfoCreateDelegateNeo);
+            mi = typeof(MethodInfo).GetMethod("CreateDelegate", new[] { typeof(Type), typeof(object) });
+            RegisterCLRMethodRedirectionNeo(mi, CLRRedirections.MethodInfoCreateBoundDelegateNeo);
+#endif
             dMgr = new DelegateManager(this);
             dMgr.RegisterDelegateConvertor<Action>((dele) =>
             {

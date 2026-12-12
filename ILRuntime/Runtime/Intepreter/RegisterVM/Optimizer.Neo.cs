@@ -327,7 +327,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             short r1 = op.Register1;
                             int size = localInfos[r1].Size;
                             int off1 = localInfos[r1].Offset;
-                            op.Operand2 = size;
+                            var type = frame.LocalTypes[r1];
+                            op.Operand2 = type != null && !type.IsValueType && !type.IsByRef && !type.IsPrimitive ? -1 : size;
                             op.DstOffset = (ushort)off1;
                         }
                         break;
@@ -432,7 +433,13 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         break;
                     case OpCodeREnum.Ldtoken:
                         op.Operand3 = localInfos[op.Register1].RefOffset;
-                        op.Operand2 = (int)op.OperandLong;
+                        LowerR1(ref op, localInfos);
+                        break;
+                    case OpCodeREnum.Ldftn:
+                    case OpCodeREnum.Ldvirtftn:
+                        op.Operand3 = localInfos[op.Register1].RefOffset;
+                        if (op.Code == OpCodeREnum.Ldvirtftn)
+                            op.SrcOffset = (ushort)localInfos[op.Register2].Offset;
                         LowerR1(ref op, localInfos);
                         break;
                     case OpCodeREnum.Box:
@@ -822,6 +829,20 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             if (foundPushes != pushCnt)
                                 throw new Exception("Neo lowering could not find expected Push instructions for Call/Newobj.");
 
+                            if (targetMethod is ILMethod eventAccessor && (eventAccessor.IsEventAdd || eventAccessor.IsEventRemove))
+                            {
+                                // Use the same backing-field operation as Legacy for field-like events.
+                                op.Code = eventAccessor.IsEventAdd ? OpCodeREnum.EventAdd : OpCodeREnum.EventRemove;
+                                var eventType = (ILType)eventAccessor.DeclearingType;
+                                var slot = eventAccessor.IsStatic ? eventType.GetStaticFieldOffset(eventAccessor.EventFieldIndex) :
+                                    eventType.GetFieldOffset(eventAccessor.EventFieldIndex);
+                                op.Operand3 = slot.ReferenceOffset;
+                                if (eventAccessor.HasThis)
+                                    op.DstOffset = (ushort)localInfos[srcRegs[0]].Offset;
+                                op.SrcOffset = (ushort)localInfos[srcRegs[pCnt - 1]].Offset;
+                                break;
+                            }
+
                              StackSlotInfo[] paramInfos = null;
                             if (targetMethod is ILRuntime.CLR.Method.ILMethod ilm)
                             {
@@ -869,6 +890,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                     else
                                         paramType = targetMethod.Parameters[p - ((targetMethod.HasThis && op.Code != OpCodeREnum.Newobj) ? 1 : 0)];
 
+                                    if ((isNewobj && constructedType.IsDelegate && p == 1) ||
+                                        clrMethod.MethodInfo?.DeclaringType == typeof(System.Reflection.MethodBase) &&
+                                        clrMethod.Name == "GetMethodFromHandle")
+                                        paramType = domain.ObjectType;
                                     paramInfos[dstIndex] = AllocateNeoCallParamSlot(paramType, ref curPrim, ref curRef, domain);
                                 }
                                 if (isValueNewobj)
@@ -926,7 +951,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
                                 NeoCallParamMap map = new NeoCallParamMap();
                                 map.ValueArguments = valueArguments?.ToArray();
-                                if (hasNullableArguments || targetMethod is CLRMethod bound && bound.NullableBinding != null)
+                                if (targetMethod.IsDelegateInvoke || hasNullableArguments ||
+                                    targetMethod is CLRMethod bound && bound.NullableBinding != null)
                                     map.ManagedArgumentCount = managedArgumentCount;
                                 if (primSrc.Count > 0)
                                 {
@@ -1220,6 +1246,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 else
                     paramType = ilm.Parameters[p - ((ilm.HasThis && !isNewobj) ? 1 : 0)];
 
+                if (isNewobj && ilm.DeclearingType.IsDelegate && p == 1)
+                    paramType = domain.ObjectType;
                 infos[dstIndex] = AllocateNeoCallParamSlot(paramType, ref curPrim, ref curRef, domain);
             }
             return infos;

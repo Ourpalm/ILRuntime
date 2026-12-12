@@ -1027,196 +1027,25 @@ namespace ILRuntime.Runtime.Enviorment
 
         public unsafe static StackObject* DelegateCombine(ILIntepreter intp, StackObject* esp, AutoList mStack, CLRMethod method, bool isNewObj)
         {
-            //Don't ask me why not esp -2, unity won't return the right result
             var ret = esp - 2;
-            AppDomain domain = intp.AppDomain;
-            var param = esp - 1;
-            object dele2 = StackObject.ToObject(param, domain, mStack);
-            intp.Free(param);
-
-            param = esp - 2;
-            object dele1 = StackObject.ToObject(param, domain, mStack);
-            intp.Free(param);
-
-            if (dele1 != null)
-            {
-                if (dele2 != null)
-                {
-                    if (dele1 is IDelegateAdapter)
-                    {
-                        if (dele2 is IDelegateAdapter)
-                        {
-                            var dele = ((IDelegateAdapter)dele1);
-                            //This means it's the original delegate which should be untouch
-                            if (!dele.IsClone)
-                            {
-                                dele = dele.Clone();
-                            }
-                            if (!((IDelegateAdapter)dele2).IsClone)
-                            {
-                                dele2 = ((IDelegateAdapter)dele2).Clone();
-                            }
-                            dele.Combine((IDelegateAdapter)dele2);
-                            return ILIntepreter.PushObject(ret, mStack, dele);
-                        }
-                        else
-                        {
-                            if (!((IDelegateAdapter)dele1).IsClone)
-                            {
-                                dele1 = ((IDelegateAdapter)dele1).Clone();
-                            }
-                            ((IDelegateAdapter)dele1).Combine((Delegate)dele2);
-                            return ILIntepreter.PushObject(ret, mStack, dele1);
-                        }
-                    }
-                    else
-                    {
-                        if (dele2 is IDelegateAdapter)
-                            return ILIntepreter.PushObject(ret, mStack, Delegate.Combine((Delegate)dele1, ((IDelegateAdapter)dele2).GetConvertor(dele1.GetType())));
-                        else
-                            return ILIntepreter.PushObject(ret, mStack, Delegate.Combine((Delegate)dele1, (Delegate)dele2));
-                    }
-                }
-                else
-                    return ILIntepreter.PushObject(ret, mStack, dele1);
-            }
-            else
-                return ILIntepreter.PushObject(ret, mStack, dele2);
+            var right = StackObject.ToObject(esp - 1, intp.AppDomain, mStack);
+            intp.Free(esp - 1);
+            var left = StackObject.ToObject(ret, intp.AppDomain, mStack);
+            intp.Free(ret);
+            return ILIntepreter.PushObject(ret, mStack, DelegateAdapter.CombineDelegates(left, right), true);
         }
 
-        /*public unsafe static object DelegateCombine(ILContext ctx, object instance, object[] param, IType[] genericArguments)
-        {
-            var esp = ctx.ESP;
-            var mStack = ctx.ManagedStack;
-            var domain = ctx.AppDomain;
-
-            //Don't ask me why not esp -2, unity won't return the right result
-            var dele1 = StackObject.ToObject((esp - 2), domain, mStack);
-            var dele2 = StackObject.ToObject((esp - 1), domain, mStack);
-
-            if (dele1 != null)
-            {
-                if (dele2 != null)
-                {
-                    if (dele1 is IDelegateAdapter)
-                    {
-                        if (dele2 is IDelegateAdapter)
-                        {
-                            var dele = ((IDelegateAdapter)dele1);
-                            //This means it's the default delegate which should be singleton to support == operator
-                            if (dele.Next == null)
-                            {
-                                dele = dele.Instantiate(domain, dele.Instance, dele.Method);
-                            }
-                            dele.Combine((IDelegateAdapter)dele2);
-                            return dele;
-                        }
-                        else
-                        {
-                            ((IDelegateAdapter)dele1).Combine((Delegate)dele2);
-                            return dele1;
-                        }
-                    }
-                    else
-                    {
-                        if (dele2 is IDelegateAdapter)
-                            return Delegate.Combine((Delegate)dele1, ((IDelegateAdapter)dele2).GetConvertor(dele1.GetType()));
-                        else
-                            return Delegate.Combine((Delegate)dele1, (Delegate)dele2);
-                    }
-                }
-                else
-                    return dele1;
-            }
-            else
-                return dele2;
-        }*/
 
         public unsafe static StackObject* DelegateRemove(ILIntepreter intp, StackObject* esp, AutoList mStack, CLRMethod method, bool isNewObj)
         {
-            //Don't ask me why not esp -2, unity won't return the right result
             var ret = esp - 2;
-            AppDomain domain = intp.AppDomain;
-            var param = esp - 1;
-            object dele2 = StackObject.ToObject(param, domain, mStack);
-            intp.Free(param);
-
-            param = esp - 2;
-            object dele1 = StackObject.ToObject(param, domain, mStack);
-            intp.Free(param);
-
-            if (dele1 != null)
-            {
-                if (dele2 != null)
-                {
-                    if (dele1 is IDelegateAdapter)
-                    {
-                        if (dele2 is IDelegateAdapter)
-                        {
-                            if (((IDelegateAdapter)dele1).Equals((IDelegateAdapter)dele2))
-                                return ILIntepreter.PushObject(ret, mStack, ((IDelegateAdapter)dele1).Next);
-                            else
-                                ((IDelegateAdapter)dele1).Remove((IDelegateAdapter)dele2);
-                        }
-                        else
-                            ((IDelegateAdapter)dele1).Remove((Delegate)dele2);
-                        return ILIntepreter.PushObject(ret, mStack, dele1);
-                    }
-                    else
-                    {
-                        if (dele2 is IDelegateAdapter)
-                            return ILIntepreter.PushObject(ret, mStack, Delegate.Remove((Delegate)dele1, ((IDelegateAdapter)dele2).GetConvertor(dele1.GetType())));
-                        else
-                            return ILIntepreter.PushObject(ret, mStack, Delegate.Remove((Delegate)dele1, (Delegate)dele2));
-                    }
-                }
-                else
-                    return ILIntepreter.PushObject(ret, mStack, dele1);
-            }
-            else
-                return ILIntepreter.PushNull(ret);
+            var right = StackObject.ToObject(esp - 1, intp.AppDomain, mStack);
+            intp.Free(esp - 1);
+            var left = StackObject.ToObject(ret, intp.AppDomain, mStack);
+            intp.Free(ret);
+            return ILIntepreter.PushObject(ret, mStack, DelegateAdapter.RemoveDelegates(left, right), true);
         }
 
-        /*public unsafe static object DelegateRemove(ILContext ctx, object instance, object[] param, IType[] genericArguments)
-        {
-            var esp = ctx.ESP;
-            var mStack = ctx.ManagedStack;
-            var domain = ctx.AppDomain;
-
-            var dele1 = StackObject.ToObject((esp - 2), domain, mStack);
-            var dele2 = StackObject.ToObject((esp - 1), domain, mStack);
-
-            if (dele1 != null)
-            {
-                if (dele2 != null)
-                {
-                    if (dele1 is IDelegateAdapter)
-                    {
-                        if (dele2 is IDelegateAdapter)
-                        {
-                            if (dele1 == dele2)
-                                return ((IDelegateAdapter)dele1).Next;
-                            else
-                                ((IDelegateAdapter)dele1).Remove((IDelegateAdapter)dele2);
-                        }
-                        else
-                            ((IDelegateAdapter)dele1).Remove((Delegate)dele2);
-                        return dele1;
-                    }
-                    else
-                    {
-                        if (dele2 is IDelegateAdapter)
-                            return Delegate.Remove((Delegate)dele1, ((IDelegateAdapter)dele2).GetConvertor(dele1.GetType()));
-                        else
-                            return Delegate.Remove((Delegate)dele1, (Delegate)dele2);
-                    }
-                }
-                else
-                    return dele1;
-            }
-            else
-                return null;
-        }*/
         public unsafe static StackObject* DelegateGetTarget(ILIntepreter intp, StackObject* esp, AutoList mStack, CLRMethod method, bool isNewObj)
         {
             var ret = esp - 1;
@@ -1241,168 +1070,25 @@ namespace ILRuntime.Runtime.Enviorment
 
         public unsafe static StackObject* DelegateEqulity(ILIntepreter intp, StackObject* esp, AutoList mStack, CLRMethod method, bool isNewObj)
         {
-            //Don't ask me why not esp -2, unity won't return the right result
             var ret = esp - 2;
-            AppDomain domain = intp.AppDomain;
-            var param = esp - 1;
-            object dele2 = StackObject.ToObject(param, domain, mStack);
-            intp.Free(param);
-
-            param = esp - 2;
-            object dele1 = StackObject.ToObject(param, domain, mStack);
-            intp.Free(param);
-
-            bool res = false;
-            if (dele1 != null)
-            {
-                if (dele2 != null)
-                {
-                    if (dele1 is IDelegateAdapter)
-                    {
-                        if (dele2 is IDelegateAdapter)
-                            res = ((IDelegateAdapter)dele1).Equals((IDelegateAdapter)dele2);
-                        else
-                            res = ((IDelegateAdapter)dele1).Equals((Delegate)dele2);
-                    }
-                    else
-                    {
-                        if (dele2 is IDelegateAdapter)
-                        {
-                            res = (Delegate)dele1 == ((IDelegateAdapter)dele2).GetConvertor(dele1.GetType());
-                        }
-                        else
-                            res = (Delegate)dele1 == (Delegate)dele2;
-                    }
-                }
-                else
-                    res = dele1 == null;
-            }
-            else
-                res = dele2 == null;
-
-            if (res)
-                return ILIntepreter.PushOne(ret);
-            else
-                return ILIntepreter.PushZero(ret);
+            var right = StackObject.ToObject(esp - 1, intp.AppDomain, mStack);
+            intp.Free(esp - 1);
+            var left = StackObject.ToObject(ret, intp.AppDomain, mStack);
+            intp.Free(ret);
+            return DelegateAdapter.DelegatesEqual(left, right) ? ILIntepreter.PushOne(ret) : ILIntepreter.PushZero(ret);
         }
 
-        /*public unsafe static object DelegateEqulity(ILContext ctx, object instance, object[] param, IType[] genericArguments)
-        {
-            //op_Equality,op_Inequality
-            var esp = ctx.ESP;
-            var mStack = ctx.ManagedStack;
-            var domain = ctx.AppDomain;
-
-            var dele1 = StackObject.ToObject((esp - 2), domain, mStack);
-            var dele2 = StackObject.ToObject((esp - 1), domain, mStack);
-
-            if (dele1 != null)
-            {
-                if (dele2 != null)
-                {
-                    if (dele1 is IDelegateAdapter)
-                    {
-                        if (dele2 is IDelegateAdapter)
-                            return ((IDelegateAdapter)dele1).Equals((IDelegateAdapter)dele2);
-                        else
-                            return ((IDelegateAdapter)dele1).Equals((Delegate)dele2);
-                    }
-                    else
-                    {
-                        if (dele2 is IDelegateAdapter)
-                        {
-                            return (Delegate)dele1 == ((IDelegateAdapter)dele2).GetConvertor(dele1.GetType());
-                        }
-                        else
-                            return (Delegate)dele1 == (Delegate)dele2;
-                    }
-                }
-                else
-                    return dele1 == null;
-            }
-            else
-                return dele2 == null;
-        }*/
 
         public unsafe static StackObject* DelegateInequlity(ILIntepreter intp, StackObject* esp, AutoList mStack, CLRMethod method, bool isNewObj)
         {
-            //Don't ask me why not esp -2, unity won't return the right result
             var ret = esp - 2;
-            AppDomain domain = intp.AppDomain;
-            var param = esp - 1;
-            object dele2 = StackObject.ToObject(param, domain, mStack);
-            intp.Free(param);
-
-            param = esp - 2;
-            object dele1 = StackObject.ToObject(param, domain, mStack);
-            intp.Free(param);
-
-            bool res = false;
-            if (dele1 != null)
-            {
-                if (dele2 != null)
-                {
-                    if (dele1 is IDelegateAdapter)
-                    {
-                        if (dele2 is IDelegateAdapter)
-                            res = !((IDelegateAdapter)dele1).Equals((IDelegateAdapter)dele2);
-                        else
-                            res = !((IDelegateAdapter)dele1).Equals((Delegate)dele2);
-                    }
-                    else
-                    {
-                        if (dele2 is IDelegateAdapter)
-                            res = (Delegate)dele1 != ((IDelegateAdapter)dele2).GetConvertor(dele1.GetType());
-                        else
-                            res = (Delegate)dele1 != (Delegate)dele2;
-                    }
-                }
-                else
-                    res = dele1 != null;
-            }
-            else
-                res = dele2 != null;
-            if (res)
-                return ILIntepreter.PushOne(ret);
-            else
-                return ILIntepreter.PushZero(ret);
+            var right = StackObject.ToObject(esp - 1, intp.AppDomain, mStack);
+            intp.Free(esp - 1);
+            var left = StackObject.ToObject(ret, intp.AppDomain, mStack);
+            intp.Free(ret);
+            return !DelegateAdapter.DelegatesEqual(left, right) ? ILIntepreter.PushOne(ret) : ILIntepreter.PushZero(ret);
         }
 
-        /*public unsafe static object DelegateInequlity(ILContext ctx, object instance, object[] param, IType[] genericArguments)
-        {
-            //op_Equality,op_Inequality
-            var esp = ctx.ESP;
-            var mStack = ctx.ManagedStack;
-            var domain = ctx.AppDomain;
-
-            var dele1 = StackObject.ToObject((esp - 2), domain, mStack);
-            var dele2 = StackObject.ToObject((esp - 1), domain, mStack);
-
-            if (dele1 != null)
-            {
-                if (dele2 != null)
-                {
-                    if (dele1 is IDelegateAdapter)
-                    {
-                        if (dele2 is IDelegateAdapter)
-                            return !((IDelegateAdapter)dele1).Equals((IDelegateAdapter)dele2);
-                        else
-                            return !((IDelegateAdapter)dele1).Equals((Delegate)dele2);
-                    }
-                    else
-                    {
-                        if (dele2 is IDelegateAdapter)
-                            return (Delegate)dele1 != ((IDelegateAdapter)dele2).GetConvertor(dele1.GetType());
-                        else
-                            return (Delegate)dele1 != (Delegate)dele2;
-                    }
-                }
-                else
-                    return dele1 != null;
-            }
-            else
-                return dele2 != null;
-        }*/
 
         public static StackObject* GetTypeFromHandle(ILIntepreter intp, StackObject* esp, AutoList mStack, CLRMethod method, bool isNewObj)
         {
@@ -2083,6 +1769,235 @@ namespace ILRuntime.Runtime.Enviorment
             else
                 return ILIntepreter.PushObject(ret, mStack, Delegate.CreateDelegate(t, obj, mi), true);
         }
+
+#if ENABLE_NEO_MODE
+        static object BindNamedDelegate(AppDomain domain, Type type, object target, string name)
+        {
+            if (type == null)
+                throw new ArgumentNullException(nameof(type));
+            target = CheckCrossBindingAdapter(target);
+            var delegateType = ToIType(type, domain);
+            if (target is ILTypeInstance instance)
+            {
+                var invoke = delegateType.GetMethods().Find(candidate => candidate.IsDelegateInvoke) ??
+                    throw new ArgumentException("The supplied type is not a delegate type.", nameof(type));
+                var resolved = instance.Type.GetMethod(name, invoke.Parameters, null, invoke.ReturnType) ??
+                    instance.Type.GetMethod(name, invoke.ParameterCount);
+                return domain.DelegateManager.BindDelegate(delegateType, target, resolved);
+            }
+            return Delegate.CreateDelegate(delegateType.TypeForCLR, target, name);
+        }
+
+        static object BindReflectedDelegate(AppDomain domain, Type type, object target, MethodInfo method, bool hasTarget)
+        {
+            if (type == null)
+                throw new ArgumentNullException(nameof(type));
+            target = CheckCrossBindingAdapter(target);
+            var delegateType = ToIType(type, domain);
+            if (method is ILRuntimeMethodInfo ilMethod)
+            {
+                IMethod resolved = ilMethod.ILMethod;
+                if (resolved is ILMethod { IsVirtual: true } && target is ILTypeInstance instance)
+                    resolved = instance.Type.GetDelegateVirtualMethod(resolved);
+                return domain.DelegateManager.BindDelegate(delegateType, target, resolved);
+            }
+            return hasTarget ? Delegate.CreateDelegate(delegateType.TypeForCLR, target, method) :
+                Delegate.CreateDelegate(delegateType.TypeForCLR, method);
+        }
+
+        internal static void DelegateCombineNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
+        {
+            int offset = 0;
+            var left = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var right = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var result = DelegateAdapter.CombineDelegates(left, right);
+            if (destination != null)
+                ILIntepreter.CommitNeoReferenceResult(destination, refs, destinationRefBase, result);
+        }
+
+        internal static void DelegateRemoveNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
+        {
+            int offset = 0;
+            var left = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var right = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var result = DelegateAdapter.RemoveDelegates(left, right);
+            if (destination != null)
+                ILIntepreter.CommitNeoReferenceResult(destination, refs, destinationRefBase, result);
+        }
+
+        internal static void DelegateEqualityNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
+        {
+            int offset = 0;
+            var left = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var right = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var result = DelegateAdapter.DelegatesEqual(left, right);
+            if (destination != null)
+                *(int*)destination = result ? 1 : 0;
+        }
+
+        internal static void DelegateInequalityNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
+        {
+            int offset = 0;
+            var left = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var right = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var result = !DelegateAdapter.DelegatesEqual(left, right);
+            if (destination != null)
+                *(int*)destination = result ? 1 : 0;
+        }
+
+        internal static void DelegateObjectEqualsNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
+        {
+            int offset = 0;
+            var left = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var right = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var result = (right is IDelegateAdapter || right is Delegate) && DelegateAdapter.DelegatesEqual(left, right);
+            if (destination != null)
+                *(int*)destination = result ? 1 : 0;
+        }
+
+        internal static void DelegateGetTargetNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
+        {
+            int offset = 0;
+            var value = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var result = value is DelegateAdapter adapter ? adapter.Last.Instance : ((Delegate)value).Target;
+            if (destination != null)
+                ILIntepreter.CommitNeoReferenceResult(destination, refs, destinationRefBase, result);
+        }
+
+        internal static void DelegateGetMethodNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
+        {
+            int offset = 0;
+            var value = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var result = value is DelegateAdapter adapter ? adapter.Last.Method.ReflectionMethodInfo : ((Delegate)value).Method;
+            if (destination != null)
+                ILIntepreter.CommitNeoReferenceResult(destination, refs, destinationRefBase, result);
+        }
+
+        internal static void DelegateCreateDelegateNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
+        {
+            int offset = 0;
+            var type = (Type)ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var targetMethod = (MethodInfo)ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var result = BindReflectedDelegate(intp.AppDomain, type, null, targetMethod, false);
+            if (destination != null)
+                ILIntepreter.CommitNeoReferenceResult(destination, refs, destinationRefBase, result);
+        }
+
+        internal static void DelegateCreateDelegateByNameNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
+        {
+            int offset = 0;
+            var type = (Type)ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var target = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var name = (string)ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var result = BindNamedDelegate(intp.AppDomain, type, target, name);
+            if (destination != null)
+                ILIntepreter.CommitNeoReferenceResult(destination, refs, destinationRefBase, result);
+        }
+
+        internal static void DelegateCreateBoundDelegateNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
+        {
+            int offset = 0;
+            var type = (Type)ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var target = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var targetMethod = (MethodInfo)ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var result = BindReflectedDelegate(intp.AppDomain, type, target, targetMethod, true);
+            if (destination != null)
+                ILIntepreter.CommitNeoReferenceResult(destination, refs, destinationRefBase, result);
+        }
+
+        internal static void MethodInfoCreateDelegateNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
+        {
+            int offset = 0;
+            var targetMethod = (MethodInfo)ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var type = (Type)ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var result = BindReflectedDelegate(intp.AppDomain, type, null, targetMethod, false);
+            if (destination != null)
+                ILIntepreter.CommitNeoReferenceResult(destination, refs, destinationRefBase, result);
+        }
+
+        internal static void MethodInfoCreateBoundDelegateNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
+        {
+            int offset = 0;
+            var targetMethod = (MethodInfo)ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var type = (Type)ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var target = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var result = BindReflectedDelegate(intp.AppDomain, type, target, targetMethod, true);
+            if (destination != null)
+                ILIntepreter.CommitNeoReferenceResult(destination, refs, destinationRefBase, result);
+        }
+
+        internal static void GetMethodFromHandleNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
+        {
+            int offset = 0;
+            var token = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var interpreted = GetInterpretedMethod(token);
+            var declaringType = interpreted?.DeclearingType;
+            if (declaringType != null && (declaringType.IsGenericInstance || declaringType.HasGenericParameter))
+                throw new ArgumentException("A declaring type handle is required for a generic declaring type.");
+
+            var result = interpreted != null ? (MethodBase)token : MethodBase.GetMethodFromHandle(GetRuntimeMethodHandle(token));
+            if (destination != null)
+                ILIntepreter.CommitNeoReferenceResult(destination, refs, destinationRefBase, result);
+        }
+
+        internal static void GetMethodFromHandleWithDeclaringTypeNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
+        {
+            int offset = 0;
+            var token = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var owner = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var interpreted = GetInterpretedMethod(token);
+            MethodBase result;
+            if (interpreted != null)
+            {
+                if (!Equals(owner, interpreted.DeclearingType.ReflectionType))
+                    throw new ArgumentException("The declaring type handle does not match the method handle.");
+                result = (MethodBase)token;
+            }
+            else
+            {
+                var typeHandle = owner switch
+                {
+                    ILRuntimeWrapperType wrapper => wrapper.RealType.TypeHandle,
+                    Type ownerType => ownerType.TypeHandle,
+                    RuntimeTypeHandle realTypeHandle => realTypeHandle,
+                    _ => default
+                };
+                result = MethodBase.GetMethodFromHandle(GetRuntimeMethodHandle(token), typeHandle);
+            }
+            if (destination != null)
+                ILIntepreter.CommitNeoReferenceResult(destination, refs, destinationRefBase, result);
+        }
+
+        static ILMethod GetInterpretedMethod(object token)
+        {
+            return token switch
+            {
+                ILRuntimeMethodInfo method => method.ILMethod,
+                ILRuntimeConstructorInfo constructor => constructor.ILMethod,
+                _ => null
+            };
+        }
+
+        static RuntimeMethodHandle GetRuntimeMethodHandle(object token)
+        {
+            return token is MethodBase member ? member.MethodHandle :
+                token is RuntimeMethodHandle handle ? handle : default;
+        }
+#endif
 
         public static StackObject* TypeMakeGenericType(ILIntepreter intp, StackObject* esp, AutoList mStack, CLRMethod method, bool isNewObj)
         {

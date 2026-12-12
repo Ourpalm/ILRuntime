@@ -898,30 +898,11 @@ Neo 用内部类型和帧内布局执行 `Nullable<T>`。构造、属性、转�
 
 ## Step 19: 委托 (Delegate)
 
-**目标**: 在 Neo 模式下完整支持委托创建和调用。
+Neo 支持常规委托构造、IL 与 CLR 双向调用、多播以及从 IL 侧通过方法令牌创建和调用委托。方法指针由现有 `IMethod` 表示，运行时沿用 Legacy 的委托适配器、原生 CLR 委托和调用链。Neo 在 VM 边界使用 `InvocationFrame`。
 
-**内容**:
-1. `ldftn` / `ldvirtftn`：IMethod 引用存入 mStack
-2. Delegate 创建：DelegateManager 创建 DelegateAdapter，绑定 instance + method
-3. `DelegateAdapter.InvokeILMethod` 适配 Neo calling convention：
-   - CLR → IL 方向：将 CLR 参数写入 byte* 帧 → ExecuteNeo → 读返回值
-4. 多播委托：沿用 next 链表
+两种模式共用委托合并、移除和比较逻辑。移除选择末次出现的匹配子链，适配器相等按顺序比较完整调用链的目标和方法。验收覆盖事件订阅、签名方差、原调用链保留、末项返回值和异常中断。
 
-**依赖**: Step 8（Call 约定）, Step 9（CLR 互调）, Step 10（虚方法用于 ldvirtftn）, Step 14.5（newobj 分派和事务提交框架）
-
-**验证方式**:
-- `Action a = Foo; a();`
-- `Func<int,int> f = Bar; int r = f(42);`
-- 多播：`a += Baz; a();`
-- 实例方法委托
-- 虚方法委托
-
-**ECMA-335 合规检查项**:
-- [ ] **II.13.6 委托类型语义**:委托必须继承自 `System.MulticastDelegate`,`Invoke` 方法签名与目标方法匹配。Newobj `Delegate(instance, methodPtr)` 是 CLR 特殊 fastcall,不能按普通 newobj + ctor 处理
-- [ ] **III.3.24 `ldftn` / III.3.25 `ldvirtftn`**:产生 IntPtr 类型的 method pointer。当前 Neo 用 IMethod 引用存 mStack 满足需要,但要确认与 CLR 委托创建时的 CLR MethodInfo 兼容(委托目标是 CLR 方法时需要拿到真实的 IntPtr)
-- [ ] **委托合并/移除(Delegate.Combine / Remove)**:多播委托是 CLR 语义,MulticastDelegate 内部的 `_invocationList` 由 CLR 管理,Neo 通过 DelegateAdapter 的 next 链表模拟。合并/移除的等价性检查(Equals + Method + Target)必须严格,否则 `-=` 会失败
-- [ ] **异步委托 `BeginInvoke/EndInvoke`**:.NET Core 不支持(抛 PlatformNotSupportedException),Neo 遵循此行为即可
-- [ ] **Delegate variance(泛型委托协变/逆变)**:`Action<Base> = derivedAction` 场景,创建时 CLR 会做类型检查,DelegateAdapter 必须支持接受协变类型的目标方法
+实现细节、验证结果和适用范围见 [Step 19 交接](../specs/implement-neo-step19/handoff.md)。
 
 ---
 

@@ -360,6 +360,8 @@ namespace ILRuntime.Runtime.Enviorment
             return ReadResultInternal<T>(GetInvocationType<T>());
         }
 
+        internal object ReadDelegateArgument(int index) => frame.ReadArgument(index);
+
         public T ReadResult<T>(int index)
         {
             CheckInvoked();

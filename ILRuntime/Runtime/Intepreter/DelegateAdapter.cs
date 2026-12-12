@@ -60,15 +60,8 @@ namespace ILRuntime.Runtime.Intepreter
             try
             {
 #if ENABLE_NEO_MODE
-                if (method.HasThis && instance != null)
+                if ((method.HasThis || method.IsExtend) && instance != null)
                     ctx.PushObject(instance);
-                if (method.HasThis && !method.IsExtend)
-                {
-                    // Delegate `this` needs to be prepended for instance methods.
-                    // But callers have already pushed only visible parameters, so we
-                    // begin a fresh context that includes `this`.
-                    // See NeoInvoke for multicast handling.
-                }
                 return NeoInvokeAndRead<TResult>(ref ctx, pTypes[0]);
 #else
                 var esp = ILInvoke(ctx.Intepreter, ctx.ESP, ctx.ManagedStack);
@@ -149,19 +142,12 @@ namespace ILRuntime.Runtime.Intepreter
             try
             {
 #if ENABLE_NEO_MODE
-                if (method.HasThis && instance != null)
+                if ((method.HasThis || method.IsExtend) && instance != null)
                     ctx.PushObject(instance);
 #endif
                 ctx.PushParameter(pTypes[0], p1);
 
 #if ENABLE_NEO_MODE
-                if (method.HasThis && !method.IsExtend)
-                {
-                    // Delegate `this` needs to be prepended for instance methods.
-                    // But callers have already pushed only visible parameters, so we
-                    // begin a fresh context that includes `this`.
-                    // See NeoInvoke for multicast handling.
-                }
                 return NeoInvokeAndRead<TResult>(ref ctx, pTypes[1]);
 #else
                 var esp = ILInvoke(ctx.Intepreter, ctx.ESP, ctx.ManagedStack);
@@ -243,20 +229,13 @@ namespace ILRuntime.Runtime.Intepreter
             try
             {
 #if ENABLE_NEO_MODE
-                if (method.HasThis && instance != null)
+                if ((method.HasThis || method.IsExtend) && instance != null)
                     ctx.PushObject(instance);
 #endif
                 ctx.PushParameter(pTypes[0], p1);
                 ctx.PushParameter(pTypes[1], p2);
 
 #if ENABLE_NEO_MODE
-                if (method.HasThis && !method.IsExtend)
-                {
-                    // Delegate `this` needs to be prepended for instance methods.
-                    // But callers have already pushed only visible parameters, so we
-                    // begin a fresh context that includes `this`.
-                    // See NeoInvoke for multicast handling.
-                }
                 return NeoInvokeAndRead<TResult>(ref ctx, pTypes[2]);
 #else
                 var esp = ILInvoke(ctx.Intepreter, ctx.ESP, ctx.ManagedStack);
@@ -340,7 +319,7 @@ namespace ILRuntime.Runtime.Intepreter
             try
             {
 #if ENABLE_NEO_MODE
-                if (method.HasThis && instance != null)
+                if ((method.HasThis || method.IsExtend) && instance != null)
                     ctx.PushObject(instance);
 #endif
                 ctx.PushParameter(pTypes[0], p1);
@@ -348,13 +327,6 @@ namespace ILRuntime.Runtime.Intepreter
                 ctx.PushParameter(pTypes[2], p3);
 
 #if ENABLE_NEO_MODE
-                if (method.HasThis && !method.IsExtend)
-                {
-                    // Delegate `this` needs to be prepended for instance methods.
-                    // But callers have already pushed only visible parameters, so we
-                    // begin a fresh context that includes `this`.
-                    // See NeoInvoke for multicast handling.
-                }
                 return NeoInvokeAndRead<TResult>(ref ctx, pTypes[3]);
 #else
                 var esp = ILInvoke(ctx.Intepreter, ctx.ESP, ctx.ManagedStack);
@@ -438,7 +410,7 @@ namespace ILRuntime.Runtime.Intepreter
             try
             {
 #if ENABLE_NEO_MODE
-                if (method.HasThis && instance != null)
+                if ((method.HasThis || method.IsExtend) && instance != null)
                     ctx.PushObject(instance);
 #endif
                 ctx.PushParameter(pTypes[0], p1);
@@ -447,13 +419,6 @@ namespace ILRuntime.Runtime.Intepreter
                 ctx.PushParameter(pTypes[3], p4);
 
 #if ENABLE_NEO_MODE
-                if (method.HasThis && !method.IsExtend)
-                {
-                    // Delegate `this` needs to be prepended for instance methods.
-                    // But callers have already pushed only visible parameters, so we
-                    // begin a fresh context that includes `this`.
-                    // See NeoInvoke for multicast handling.
-                }
                 return NeoInvokeAndRead<TResult>(ref ctx, pTypes[4]);
 #else
                 var esp = ILInvoke(ctx.Intepreter, ctx.ESP, ctx.ManagedStack);
@@ -534,7 +499,7 @@ namespace ILRuntime.Runtime.Intepreter
             try
             {
 #if ENABLE_NEO_MODE
-                if (method.HasThis && instance != null)
+                if ((method.HasThis || method.IsExtend) && instance != null)
                     ctx.PushObject(instance);
 #endif
                 ctx.PushParameter(pType, p1);
@@ -618,7 +583,7 @@ namespace ILRuntime.Runtime.Intepreter
             try
             {
 #if ENABLE_NEO_MODE
-                if (method.HasThis && instance != null)
+                if ((method.HasThis || method.IsExtend) && instance != null)
                     ctx.PushObject(instance);
 #endif
                 ctx.PushParameter(pTypes[0], p1);
@@ -704,7 +669,7 @@ namespace ILRuntime.Runtime.Intepreter
             try
             {
 #if ENABLE_NEO_MODE
-                if (method.HasThis && instance != null)
+                if ((method.HasThis || method.IsExtend) && instance != null)
                     ctx.PushObject(instance);
 #endif
                 ctx.PushParameter(pTypes[0], p1);
@@ -792,7 +757,7 @@ namespace ILRuntime.Runtime.Intepreter
             try
             {
 #if ENABLE_NEO_MODE
-                if (method.HasThis && instance != null)
+                if ((method.HasThis || method.IsExtend) && instance != null)
                     ctx.PushObject(instance);
 #endif
                 ctx.PushParameter(pTypes[0], p1);
@@ -883,7 +848,7 @@ namespace ILRuntime.Runtime.Intepreter
             try
             {
 #if ENABLE_NEO_MODE
-                if (method.HasThis && instance != null)
+                if ((method.HasThis || method.IsExtend) && instance != null)
                     ctx.PushObject(instance);
 #endif
                 ctx.PushParameter(pTypes[0], p1);
@@ -962,7 +927,7 @@ namespace ILRuntime.Runtime.Intepreter
             try
             {
 #if ENABLE_NEO_MODE
-                if (method.HasThis && instance != null)
+                if ((method.HasThis || method.IsExtend) && instance != null)
                     ctx.PushObject(instance);
                 NeoInvoke(ref ctx);
 #else
@@ -1066,6 +1031,8 @@ namespace ILRuntime.Runtime.Intepreter
         protected Enviorment.AppDomain appdomain;
         Dictionary<Type, Delegate> converters;
         IDelegateAdapter next;
+        DelegateAdapter original;
+
         protected bool isClone;
 
         public abstract Delegate Delegate { get; }
@@ -1077,6 +1044,17 @@ namespace ILRuntime.Runtime.Intepreter
         public ILTypeInstance Instance { get { return instance; } }
 
         public ILMethod Method { get { return method; } }
+
+        internal DelegateAdapter Last
+        {
+            get
+            {
+                var entry = this;
+                while (entry.next != null)
+                    entry = (DelegateAdapter)entry.next;
+                return entry;
+            }
+        }
 
         protected DelegateAdapter() { }
 
@@ -1107,68 +1085,49 @@ namespace ILRuntime.Runtime.Intepreter
         }
 
 #if ENABLE_NEO_MODE
-        // Neo-mode dispatch: parameters have already been pushed into ctx (the InvocationFrame).
-        // For instance methods, prepend `this` before invocation because InvokeILMethod
-        // callers push only the delegate-visible parameters. Multicast: each delegate
-        // gets a fresh InvocationContext so their frames don't overlap; only the last
-        // return value is preserved.
-        internal unsafe void NeoInvoke(ref InvocationContext ctx)
+        internal void NeoInvoke(ref InvocationContext ctx)
         {
-            InsertThisAndInvoke(ref ctx);
-
-            // Multicast: for delegates chained via `next`, replay the same argument list
-            // to each additional target. Since arguments were pushed into `ctx` by the
-            // caller (typed as T1, T2, ...) and the InvocationContext for the head is
-            // now consumed, we need the caller to re-push into a new context. To keep
-            // the API stable, we instead walk the chain here by reading the args back
-            // from the head frame and forwarding them. Simpler: rely on the fact that
-            // delegate action variables in CLR already fan out via CLR multicast, and
-            // ILRuntime's `next` chain is only used when a single IDelegateAdapter
-            // wraps multiple IL targets. In that rare case we forward args one by one.
-            DelegateAdapter n = (DelegateAdapter)next;
-            while (n != null)
-            {
-                using (var ctxNext = appdomain.BeginInvoke(n.method))
-                {
-                    // Copy pushed arguments from the completed head frame into the new one.
-                    // ParameterCount and slot indices are identical because the delegate
-                    // signature is shared across the chain.
-                    int firstArg = method.HasThis ? 1 : 0;
-                    for (int i = 0; i < method.ParameterCount; i++)
-                    {
-                        // Reads back a boxed CLR representation of the head frame's arg,
-                        // then pushes it into the new frame. This is a rare multicast path;
-                        // per-call boxing here is acceptable.
-                        var argObj = ctx.ReadResult<object>(firstArg + i);
-                        ctxNext.PushObject(argObj);
-                    }
-                    var ctxRef = ctxNext;
-                    n.InsertThisAndInvoke(ref ctxRef);
-                }
-                n = (DelegateAdapter)n.next;
-            }
+            InvokeNeoChain<object>(ref ctx, false, default);
         }
 
-        internal unsafe TResult NeoInvokeAndRead<TResult>(ref InvocationContext ctx, InvocationTypes retType)
+        internal TResult NeoInvokeAndRead<TResult>(ref InvocationContext ctx, InvocationTypes retType)
         {
-            NeoInvoke(ref ctx);
-            return ctx.ReadResult<TResult>(retType);
+            return InvokeNeoChain<TResult>(ref ctx, true, retType);
         }
 
-        void InsertThisAndInvoke(ref InvocationContext ctx)
+        TResult InvokeNeoChain<TResult>(ref InvocationContext ctx, bool hasResult, InvocationTypes retType)
         {
-            // Delegate CLR-side push order is (p1, p2, ...); for instance methods the IL
-            // frame expects (this, p1, p2, ...). We can't "insert" `this` retroactively into
-            // the frame, so instance/HasThis invocations require callers to have pushed
-            // `this` themselves. Extension methods behave the same: the extension `this`
-            // is the first CLR-visible parameter and is already pushed by the caller.
-            if (method.HasThis && !method.IsExtend)
+            if (next == null)
             {
-                // Should have been pushed by delegate wrapper — see MethodDelegateAdapter*
-                // in Neo #if branches below. If not, that's a caller bug and Invoke() will
-                // report argument count mismatch.
+                ctx.Invoke();
+                return hasResult ? ctx.ReadResult<TResult>(retType) : default;
             }
+
+            int firstArgument = method.HasThis || method.IsExtend && instance != null ? 1 : 0;
+            var arguments = new object[method.ParameterCount - (method.HasThis ? 0 : firstArgument)];
+            for (int i = 0; i < arguments.Length; i++)
+                arguments[i] = ctx.ReadDelegateArgument(firstArgument + i);
             ctx.Invoke();
+            TResult result = default;
+            for (var entry = (DelegateAdapter)next; entry != null; entry = (DelegateAdapter)entry.next)
+            {
+                var invocation = entry.BeginInvoke();
+                try
+                {
+                    if (entry.method.HasThis || entry.method.IsExtend && entry.instance != null)
+                        invocation.PushObject(entry.instance);
+                    foreach (var argument in arguments)
+                        invocation.PushObject(argument);
+                    invocation.Invoke();
+                    if (hasResult && entry.next == null)
+                        result = invocation.ReadResult<TResult>(retType);
+                }
+                finally
+                {
+                    invocation.Dispose();
+                }
+            }
+            return result;
         }
 #endif
 
@@ -1306,35 +1265,141 @@ namespace ILRuntime.Runtime.Intepreter
 
         public abstract void Remove(Delegate dele);
 
+        bool SameEntry(DelegateAdapter other)
+        {
+            return ReferenceEquals(instance, other.instance) && method == other.method;
+        }
+
+        static DelegateAdapter CopyEntries(DelegateAdapter first, DelegateAdapter skip, DelegateAdapter resume,
+            DelegateAdapter append)
+        {
+            DelegateAdapter head = null, tail = null;
+            for (var entry = first; entry != null || append != null;)
+            {
+                if (entry == null)
+                {
+                    entry = append;
+                    append = null;
+                }
+                if (skip != null && entry == skip)
+                {
+                    entry = resume;
+                    continue;
+                }
+                var copy = (DelegateAdapter)entry.Clone();
+                copy.original = entry.original ?? entry;
+                if (tail == null)
+                    head = copy;
+                else
+                    tail.next = copy;
+                tail = copy;
+                entry = (DelegateAdapter)entry.next;
+            }
+            return head;
+        }
+
+        Delegate ToNativeInvocationList(Type type)
+        {
+            Delegate result = null;
+            for (var entry = this; entry != null; entry = (DelegateAdapter)entry.next)
+                result = System.Delegate.Combine(result, (entry.original ?? entry).GetConvertor(type));
+            return result;
+        }
+
+        internal static object CombineDelegates(object left, object right)
+        {
+            if (left == null || right == null)
+                return left ?? right;
+            if (left is DelegateAdapter first && right is DelegateAdapter second)
+                return CopyEntries(first, null, null, second);
+            if (left is DelegateAdapter adapter)
+                left = adapter.ToNativeInvocationList(right.GetType());
+            if (right is DelegateAdapter rightAdapter)
+                right = rightAdapter.ToNativeInvocationList(left.GetType());
+            return System.Delegate.Combine((Delegate)left, (Delegate)right);
+        }
+
+        internal static object RemoveDelegates(object left, object right)
+        {
+            if (left == null || right == null)
+                return left;
+            if (left is DelegateAdapter first && right is DelegateAdapter second)
+            {
+                DelegateAdapter match = null, resume = null;
+                for (var start = first; start != null; start = (DelegateAdapter)start.next)
+                {
+                    var source = start;
+                    var value = second;
+                    while (source != null && value != null && source.SameEntry(value))
+                    {
+                        source = (DelegateAdapter)source.next;
+                        value = (DelegateAdapter)value.next;
+                    }
+                    if (value == null)
+                    {
+                        match = start;
+                        resume = source;
+                    }
+                }
+                return match == null ? left : CopyEntries(first, match, resume, null);
+            }
+            var nativeLeft = left is DelegateAdapter adapter ? adapter.ToNativeInvocationList(right.GetType()) : (Delegate)left;
+            var nativeRight = right is DelegateAdapter rightAdapter ? rightAdapter.ToNativeInvocationList(nativeLeft.GetType()) : (Delegate)right;
+            var result = System.Delegate.Remove(nativeLeft, nativeRight);
+            return ReferenceEquals(result, nativeLeft) ? left : result;
+        }
+
+        internal static bool DelegatesEqual(object left, object right)
+        {
+            if (ReferenceEquals(left, right))
+                return true;
+            if (left is DelegateAdapter adapter)
+                return right is DelegateAdapter other ? adapter.Equals(other) : adapter.Equals(right as Delegate);
+            if (right is DelegateAdapter rightAdapter)
+                return rightAdapter.Equals(left as Delegate);
+            return (Delegate)left == (Delegate)right;
+        }
+
         public virtual bool Equals(IDelegateAdapter adapter)
         {
-            if (adapter is DelegateAdapter)
-            {
-                DelegateAdapter b = (DelegateAdapter)adapter;
-                return instance == b.instance && method == b.method;
-            }
-            else
+            if (!(adapter is DelegateAdapter other))
                 return false;
+            var left = this;
+            var right = other;
+            while (left != null && right != null && left.SameEntry(right))
+            {
+                left = (DelegateAdapter)left.next;
+                right = (DelegateAdapter)right.next;
+            }
+            return left == null && right == null;
         }
 
         public override bool Equals(object obj)
         {
-            if (obj is DelegateAdapter)
-            {
-                DelegateAdapter b = (DelegateAdapter)obj;
-                return instance == b.instance && method == b.method;
-            }
-            return false;
+            return Equals(obj as IDelegateAdapter);
         }
 
         public virtual bool Equals(Delegate dele)
         {
-            return Delegate == dele;
+            if (dele == null)
+                return false;
+            var type = dele.GetType();
+            var single = original ?? this;
+            return type == NativeDelegateType || single.converters?.ContainsKey(type) == true
+                ? ToNativeInvocationList(type) == dele
+                : Delegate == dele;
         }
 
         public override int GetHashCode()
         {
-            return base.GetHashCode();
+            unchecked
+            {
+                int hash = 0;
+                for (var entry = this; entry != null; entry = (DelegateAdapter)entry.next)
+                    hash = (hash * 397) ^ entry.method.GetHashCode() ^
+                        (entry.instance == null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(entry.instance));
+                return hash;
+            }
         }
 
         public override string ToString()

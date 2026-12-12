@@ -1214,7 +1214,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 op.Register1 = -1;
                             if (m is CLRMethod cm &&
 #if ENABLE_NEO_MODE
-                                !cm.IsConstructor && cm.NullableBinding == null &&
+                                !cm.IsConstructor && cm.NullableBinding == null && cm.RedirectionNeo == null &&
 #endif
                                 cm.Redirection != null && op.Code != OpCodeREnum.Callvirt &&
                                 op.Code != OpCodeREnum.Callvirt_IL &&
@@ -1794,6 +1794,16 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         op.Operand = 1;
                         op.OperandLong = method.GetTypeTokenHashCode(token);
                     }
+#if ENABLE_NEO_MODE
+                    else if (token is MethodReference)
+                    {
+                        bool hasReturn, canInline, isILMethod;
+                        ILMethod toInline;
+                        IMethod target;
+                        InitializeFunctionParam(ref op, token, out hasReturn, out canInline, out target, out toInline, out isILMethod);
+                        op.Operand = 2;
+                    }
+#endif
                     else
                         throw new NotImplementedException();
                     break;

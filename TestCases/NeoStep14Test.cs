@@ -654,15 +654,6 @@ namespace TestCases
             }
         }
 
-        internal static Action Unsupported()
-        {
-            // A static method-group conversion emits ldftn, which Neo still rejects.
-            return new Action(UnsupportedTarget);
-        }
-
-        private static void UnsupportedTarget()
-        {
-        }
     }
 
     public class NeoStep14Box

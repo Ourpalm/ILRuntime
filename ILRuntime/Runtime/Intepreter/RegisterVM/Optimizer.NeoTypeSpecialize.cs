@@ -437,7 +437,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         break;
                     case OpCodeREnum.Ldftn:
                     case OpCodeREnum.Ldvirtftn:
-                        resultType = appdomain.IntType;
+                        resultType = appdomain.ObjectType;
                         hasResult = true;
                         break;
                     case OpCodeREnum.Ldelem_I1:

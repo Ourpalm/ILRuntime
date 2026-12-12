@@ -229,7 +229,23 @@ namespace ILRuntime.Runtime.Enviorment
             }
         }
 
-        internal IDelegateAdapter FindDelegateAdapter(CLRType type, ILTypeInstance ins, ILMethod ilMethod)
+#if ENABLE_NEO_MODE
+        internal object BindDelegate(IType type, object target, IMethod method)
+        {
+            if (method is ILMethod interpreted)
+            {
+                if (target is CrossBindingAdaptorType adaptor)
+                    target = adaptor.ILInstance;
+                return FindDelegateAdapter(type, (ILTypeInstance)target, interpreted);
+            }
+
+            if (target is ILTypeInstance instance)
+                target = instance.CLRInstance;
+            return Delegate.CreateDelegate(type.TypeForCLR, target, ((CLRMethod)method).MethodInfo);
+        }
+#endif
+
+        internal IDelegateAdapter FindDelegateAdapter(IType type, ILTypeInstance ins, ILMethod ilMethod)
         {
             IDelegateAdapter dele;
             if (ins != null)

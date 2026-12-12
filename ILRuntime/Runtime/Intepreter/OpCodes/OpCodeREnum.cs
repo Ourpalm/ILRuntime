@@ -1016,5 +1016,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
         Cgt_Un_Ref,
         Move_Value,
         Unbox_NullableFrame,
+        EventAdd,
+        EventRemove,
     }
 }

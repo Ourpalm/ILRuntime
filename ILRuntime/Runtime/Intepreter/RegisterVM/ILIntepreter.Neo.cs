@@ -287,6 +287,13 @@ namespace ILRuntime.Runtime.Intepreter
             return idx < 0 ? null : mStack[idx];
         }
 
+        static bool ReadNeoBranchCondition(byte* source, int size)
+        {
+            if (size == -1)
+                return *(int*)source >= 0;
+            return size == 8 ? *(long*)source != 0 : *(int*)source != 0;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static void CopyNeoCallArguments(ref NeoCallParamMap map, byte* frameBase, byte* targetBase)
         {
@@ -325,7 +332,7 @@ namespace ILRuntime.Runtime.Intepreter
             int callerRefBase, IMethod targetMethod)
         {
             CopyNeoCallArguments(ref map, frameBase, targetBase);
-            if (targetMethod is ILMethod ilm)
+            if (targetMethod is ILMethod ilm && !ilm.IsDelegateInvoke)
             {
                 int calleeRefBase = mStack.Count;
                 mStack.ExpandBySize(ilm.CompiledFrame.TotalRefSize);
@@ -339,6 +346,16 @@ namespace ILRuntime.Runtime.Intepreter
         bool InvokeNeoPreparedCall(IMethod method, ref NeoCallParamMap map, byte* targetBase, AutoList refs,
             int callerRefBase, byte* destination, int destinationRefBase, out bool unhandledException, int calleeRefBase)
         {
+            if (method.IsDelegateInvoke)
+            {
+                int receiverIndex = *(int*)targetBase;
+                object target = receiverIndex < 0 ? null : refs[receiverIndex];
+                if (target == null)
+                    throw new NullReferenceException();
+                if (target is DelegateAdapter adapter && !(method is CLRMethod { IsDelegateDynamicInvoke: true }))
+                    return InvokeNeoDelegate(adapter, method, ref map, targetBase, refs, callerRefBase,
+                        destination, destinationRefBase, out unhandledException);
+            }
             var receiver = map.RedirectReceiverScratch;
             if (!(method is CLRMethod clr) || map.ManagedArgumentCount == 0 && receiver.Size == 0)
                 return InvokeNeoCallTarget(method, false, targetBase, refs, destination, destinationRefBase,
@@ -391,6 +408,60 @@ namespace ILRuntime.Runtime.Intepreter
         {
             stack[referenceIndex] = value;
             *(int*)destination = value == null ? -1 : referenceIndex;
+        }
+
+        bool InvokeNeoDelegate(DelegateAdapter adapter, IMethod signature, ref NeoCallParamMap map,
+            byte* arguments, AutoList refs, int callerRefBase, byte* destination, int destinationRefBase,
+            out bool unhandledException)
+        {
+            int argumentBytes = sizeof(int), argumentRefs = 1;
+            foreach (var type in signature.Parameters)
+                Optimizer.AllocateNeoCallParamSlot(type, ref argumentBytes, ref argumentRefs, AppDomain);
+
+            int argumentRefBase = refs.Count;
+            refs.ExpandBySize(argumentRefs);
+            try
+            {
+                CopyNeoCallRefs(ref map, refs, callerRefBase, argumentRefBase);
+                if (map.ValueArguments != null)
+                    CopyNeoCallValues(ref map, arguments, refs, callerRefBase, argumentRefBase, copyBoxes: false);
+
+                int frameStart = (int)(arguments - (byte*)stack.StackBase) + argumentBytes;
+                for (DelegateAdapter entry = adapter; entry != null; entry = (DelegateAdapter)entry.Next)
+                {
+                    var target = entry.Method;
+                    using (var invocation = InvocationFrame.Begin(this, target, frameStart))
+                    {
+                        int index = 0;
+                        if (target.HasThis || target.IsExtend && entry.Instance != null)
+                            invocation.WriteObject(index++, entry.Instance);
+
+                        int offset = sizeof(int), referenceOffset = 1;
+                        foreach (var type in signature.Parameters)
+                        {
+                            var slot = Optimizer.AllocateNeoCallParamSlot(type, ref offset, ref referenceOffset, AppDomain);
+                            if (!type.IsValueType && !type.IsByRef)
+                            {
+                                int refIndex = *(int*)(arguments + slot.Offset);
+                                invocation.WriteObject(index++, refIndex < 0 ? null : refs[refIndex]);
+                            }
+                            else
+                                invocation.WriteValue(index++, arguments + slot.Offset, refs, argumentRefBase + slot.RefOffset);
+                        }
+
+                        bool last = entry.Next == null;
+                        if (!invocation.ExecuteTo(last ? destination : null, destinationRefBase, out unhandledException))
+                            return false;
+                    }
+                }
+
+                unhandledException = false;
+                return true;
+            }
+            finally
+            {
+                refs.RemoveRange(argumentRefBase, refs.Count - argumentRefBase);
+            }
         }
 
         void InvokeNeoClrConstructor(CLRMethod constructor, ref NeoCallParamMap map,
@@ -671,6 +742,9 @@ namespace ILRuntime.Runtime.Intepreter
             object thisObj = ReadNeoCallThis(ip, targetBase, mStack);
             if (thisObj is ILTypeInstance instance)
             {
+                // Delegate adapters carry a CLR-facing target and have no IL vtable.
+                if (declaredMethod is CLRMethod && instance.Type == null)
+                    return declaredMethod;
                 // 接口方法快路径：Operand4 低 16 = 接口内 slot；DeclearingType 提供接口 identity
                 if (declaredMethod.DeclearingType is ILType declaringIL && declaringIL.IsInterface)
                 {
@@ -2012,10 +2086,36 @@ namespace ILRuntime.Runtime.Intepreter
                                 *(int*)(frameBase + ip->DstOffset) = dstIdx;
                                 break;
                             case OpCodeREnum.Ldtoken:
-                                if (ip->Operand != 1)
-                                    throw new NotSupportedException("Neo ldtoken currently supports type tokens.");
+                                object token;
+                                if (ip->Operand == 1)
+                                    token = AppDomain.GetType(ip->Operand2).ReflectionType;
+                                else if (ip->Operand == 2)
+                                    token = AppDomain.GetMethod(ip->Operand2) switch
+                                    {
+                                        ILMethod il => il.IsConstructor ? (System.Reflection.MethodBase)il.ReflectionConstructorInfo : il.ReflectionMethodInfo,
+                                        CLRMethod clr => clr.IsConstructor ? (System.Reflection.MethodBase)clr.ConstructorInfo : clr.MethodInfo,
+                                        _ => throw new MissingMethodException()
+                                    };
+                                else
+                                    throw new NotSupportedException("Neo ldtoken supports type and method tokens.");
                                 CommitNeoReferenceResult(frameBase + ip->DstOffset, mStack, frameRefBase + ip->Operand3,
-                                    AppDomain.GetType(ip->Operand2).ReflectionType);
+                                    token);
+                                break;
+                            case OpCodeREnum.Ldftn:
+                            case OpCodeREnum.Ldvirtftn:
+                                var function = AppDomain.GetMethod(ip->Operand2) ?? throw new MissingMethodException();
+                                if (code == OpCodeREnum.Ldvirtftn)
+                                {
+                                    int receiver = *(int*)(frameBase + ip->SrcOffset);
+                                    object instance = receiver < 0 ? null : mStack[receiver];
+                                    if (instance == null)
+                                        throw new NullReferenceException();
+                                    if (instance is CrossBindingAdaptorType crossBinding)
+                                        instance = crossBinding.ILInstance;
+                                    if (instance is ILTypeInstance ilInstance)
+                                        function = ilInstance.Type.GetDelegateVirtualMethod(function) ?? throw new MissingMethodException();
+                                }
+                                CommitNeoReferenceResult(frameBase + ip->DstOffset, mStack, frameRefBase + ip->Operand3, function);
                                 break;
                             case OpCodeREnum.Move_Value:
                                 CopyNeoValue(nf.NeoValueLayouts[ip->Operand2], frameBase + ip->SrcOffset,
@@ -2250,7 +2350,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 continue;
                             case OpCodeREnum.Brtrue:
                             case OpCodeREnum.Brtrue_S:
-                                if (ip->Operand2 == 8 ? *(long*)(frameBase + ip->DstOffset) != 0 : *(int*)(frameBase + ip->DstOffset) != 0)
+                                if (ReadNeoBranchCondition(frameBase + ip->DstOffset, ip->Operand2))
                                 {
                                     ip = ptr + ip->Operand;
                                     continue;
@@ -2258,7 +2358,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 break;
                             case OpCodeREnum.Brfalse:
                             case OpCodeREnum.Brfalse_S:
-                                if (ip->Operand2 == 8 ? *(long*)(frameBase + ip->DstOffset) == 0 : *(int*)(frameBase + ip->DstOffset) == 0)
+                                if (!ReadNeoBranchCondition(frameBase + ip->DstOffset, ip->Operand2))
                                 {
                                     ip = ptr + ip->Operand;
                                     continue;
@@ -2918,6 +3018,29 @@ namespace ILRuntime.Runtime.Intepreter
                             case OpCodeREnum.Conv_R8:
                                 *(double*)(frameBase + ip->DstOffset) = ReadConvR8(frameBase, ip->SrcOffset, (NeoPrimitiveTypeTag)ip->Operand2);
                                 break;
+                            case OpCodeREnum.EventAdd:
+                            case OpCodeREnum.EventRemove:
+                                {
+                                    var accessor = (ILMethod)AppDomain.GetMethod(ip->Operand2);
+                                    int handlerOffset = ip->SrcOffset;
+                                    var handler = ReadNeoReference(frameBase, ref handlerOffset, mStack);
+                                    ILTypeInstance target;
+                                    if (accessor.HasThis)
+                                    {
+                                        int receiverOffset = ip->DstOffset;
+                                        target = (ILTypeInstance)ReadNeoReference(frameBase, ref receiverOffset, mStack)
+                                            ?? throw new NullReferenceException();
+                                    }
+                                    else
+                                        target = ((ILType)accessor.DeclearingType).StaticInstance;
+
+                                    int field = ip->Operand3;
+                                    var current = target.ManagedObjects[field];
+                                    target.ManagedObjects[field] = code == OpCodeREnum.EventAdd
+                                        ? DelegateAdapter.CombineDelegates(current, handler)
+                                        : DelegateAdapter.RemoveDelegates(current, handler);
+                                }
+                                break;
                             case OpCodeREnum.Call:
                                 {
                                     var targetMethod = AppDomain.GetMethod(ip->Operand2);
@@ -2958,7 +3081,17 @@ namespace ILRuntime.Runtime.Intepreter
                                     }
 
                                     if (targetMethod.DeclearingType.IsDelegate)
-                                        throw new NotImplementedException("Neo delegate Newobj: Step 19");
+                                    {
+                                        ref var delegateArguments = ref nf.NeoCallParams[ip->Operand];
+                                        CopyNeoCallArguments(ref delegateArguments, frameBase, newEsp);
+                                        int offset = sizeof(int);
+                                        var instance = ReadNeoReference(newEsp, ref offset, mStack);
+                                        var target = (IMethod)ReadNeoReference(newEsp, ref offset, mStack);
+                                        var result = AppDomain.DelegateManager.BindDelegate(targetMethod.DeclearingType, instance, target);
+                                        CommitNeoReferenceResult(frameBase + ip->DstOffset, mStack, frameRefBase + ip->Operand3, result);
+                                        ip++;
+                                        continue;
+                                    }
                                     if (targetMethod.DeclearingType.IsValueType)
                                     {
                                         ref var valueMap = ref nf.NeoCallParams[ip->Operand];
@@ -3043,12 +3176,13 @@ namespace ILRuntime.Runtime.Intepreter
 
                                     byte* retDstPtr = ip->Register1 >= 0 ? frameBase + ip->DstOffset : null;
                                     int targetRetRefBase = ip->Register1 >= 0 ? frameRefBase + ip->Operand3 : -1;
-                                    IMethod actualMethod = ResolveNeoCallvirtILTarget(ip, targetMethod, targetBase, mStack);
+                                    IMethod actualMethod = targetMethod.IsDelegateInvoke ? targetMethod :
+                                        ResolveNeoCallvirtILTarget(ip, targetMethod, targetBase, mStack);
 
                                     // Ref allocation is deferred until after virtual dispatch since
                                     // the actual callee's TotalRefSize can differ from targetMethod's.
                                     int calleeRefBase = -1;
-                                    if (actualMethod is ILMethod ilmCallvirt)
+                                    if (actualMethod is ILMethod ilmCallvirt && !ilmCallvirt.IsDelegateInvoke)
                                     {
                                         calleeRefBase = mStack.Count;
                                         mStack.ExpandBySize(ilmCallvirt.CompiledFrame.TotalRefSize);
@@ -3102,12 +3236,13 @@ namespace ILRuntime.Runtime.Intepreter
 
                                     byte* retDstPtr = ip->Register1 >= 0 ? frameBase + ip->DstOffset : null;
                                     int targetRetRefBase = ip->Register1 >= 0 ? frameRefBase + ip->Operand3 : -1;
-                                    IMethod actualMethod = ResolveNeoGenericCallvirtTarget(ip, targetMethod, targetBase, mStack);
+                                    IMethod actualMethod = targetMethod.IsDelegateInvoke ? targetMethod :
+                                        ResolveNeoGenericCallvirtTarget(ip, targetMethod, targetBase, mStack);
 
                                     // Ref allocation is deferred until after virtual dispatch since
                                     // the actual callee's TotalRefSize can differ from targetMethod's.
                                     int calleeRefBase = -1;
-                                    if (actualMethod is ILMethod ilmGeneric)
+                                    if (actualMethod is ILMethod ilmGeneric && !ilmGeneric.IsDelegateInvoke)
                                     {
                                         calleeRefBase = mStack.Count;
                                         mStack.ExpandBySize(ilmGeneric.CompiledFrame.TotalRefSize);

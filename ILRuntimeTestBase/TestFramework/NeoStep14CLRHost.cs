@@ -133,7 +133,8 @@ namespace ILRuntimeTest.TestFramework
 
         private static void TestReuse(AppDomain app, Exception original)
         {
-            var unsupported = Method(app, "Unsupported", 0);
+            using var assembly = new MemoryStream();
+            var unsupported = LoadUnsupportedFieldToken(app, assembly);
             var intp = new ILIntepreter(app);
             object stack = StackOf(intp);
             try
@@ -148,7 +149,7 @@ namespace ILRuntimeTest.TestFramework
                     Equal(0, Count(stack, "ManagedStack"));
 
                     var failure = Capture(() => intp.Run(unsupported, null, null));
-                    if (!(failure is NotImplementedException) || !failure.Message.Contains("Neo: opcode Ldftn"))
+                    if (!(failure is NotSupportedException) || !failure.Message.Contains("Neo ldtoken"))
                         throw new Exception("Step14 fail-fast changed type", failure);
                     Equal(0, Count(stack, "Frames"));
                     Equal(0, Count(stack, "ManagedStack"));
@@ -165,6 +166,28 @@ namespace ILRuntimeTest.TestFramework
             finally
             {
                 ((IDisposable)stack).Dispose();
+            }
+        }
+
+        private static ILMethod LoadUnsupportedFieldToken(AppDomain app, MemoryStream bytes)
+        {
+            using (var module = Cecil.ModuleDefinition.CreateModule("NeoStep14FieldToken", Cecil.ModuleKind.Dll))
+            {
+                var type = new Cecil.TypeDefinition("Tests", "FieldToken", Cecil.TypeAttributes.Public,
+                    module.TypeSystem.Object);
+                module.Types.Add(type);
+                var field = new Cecil.FieldDefinition("Value", Cecil.FieldAttributes.Static, module.TypeSystem.Int32);
+                type.Fields.Add(field);
+                var method = new Cecil.MethodDefinition("Unsupported", Cecil.MethodAttributes.Static, module.TypeSystem.Void);
+                type.Methods.Add(method);
+                var il = method.Body.GetILProcessor();
+                il.Emit(Cil.OpCodes.Ldtoken, field);
+                il.Emit(Cil.OpCodes.Pop);
+                il.Emit(Cil.OpCodes.Ret);
+                module.Write(bytes);
+                bytes.Position = 0;
+                app.LoadAssembly(bytes);
+                return (ILMethod)app.LoadedTypes[type.FullName].GetMethod(method.Name, 0);
             }
         }
 

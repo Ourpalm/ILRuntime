@@ -229,8 +229,14 @@ namespace ILRuntime.Runtime.Intepreter
 
             public void Execute(out bool unhandledException)
             {
-                intp.ExecuteNeo(method, frameBase, retDst, retRefBase, out unhandledException, calleeRefBase);
+                ExecuteTo(retDst, retRefBase, out unhandledException);
+            }
+
+            internal bool ExecuteTo(byte* destination, int destinationRefBase, out bool unhandledException)
+            {
+                intp.ExecuteNeo(method, frameBase, destination, destinationRefBase, out unhandledException, calleeRefBase);
                 executed = true;
+                return !unhandledException;
             }
 
             public object ReadObject()
@@ -359,10 +365,17 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 if (!executed)
                     throw new InvalidOperationException("Execute must be called before reading parameter values.");
+                return ReadArgument(paramIndex);
+            }
+
+            internal object ReadArgument(int paramIndex)
+            {
                 var slot = method.CompiledFrame.ParamInfos[paramIndex];
                 IType paramType = GetParamType(paramIndex);
                 byte* pSrc = frameBase + slot.Offset;
 
+                if (paramType is CLRType { IsNeoNullable: true } nullable)
+                    return intp.ReadNullable(pSrc, nullable, mStack, calleeRefBase + slot.RefOffset);
                 if (paramType.IsPrimitive || paramType.IsEnum)
                     return ReadNeoPrimitive(pSrc, paramType);
 

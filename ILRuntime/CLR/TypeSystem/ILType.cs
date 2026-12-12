@@ -547,7 +547,7 @@ namespace ILRuntime.CLR.TypeSystem
                                 for (int i = 0; i < ifaceVT.Length; i++)
                                 {
                                     IMethod ifaceMethod = ifaceVT[i];
-                                    IMethod impl = ResolveNeoInterfaceImplementation(ifaceMethod, ilIface);
+                                    IMethod impl = ResolveInterfaceImplementation(ifaceMethod, ilIface);
                                     if (impl == null || ReferenceEquals(impl, ifaceMethod) ||
                                         (impl.DeclearingType != null && impl.DeclearingType.IsInterface))
                                         continue;  // 保持基类 slot 已有值
@@ -579,7 +579,7 @@ namespace ILRuntime.CLR.TypeSystem
                                 for (int i = 0; i < ifaceVTable.Length; i++)
                                 {
                                     IMethod ifaceMethod = ifaceVTable[i];
-                                    IMethod impl = ResolveNeoInterfaceImplementation(ifaceMethod, ilIface);
+                                    IMethod impl = ResolveInterfaceImplementation(ifaceMethod, ilIface);
                                     if (impl == null || ReferenceEquals(impl, ifaceMethod) ||
                                         (impl.DeclearingType != null && impl.DeclearingType.IsInterface))
                                     {
@@ -702,30 +702,6 @@ namespace ILRuntime.CLR.TypeSystem
                 interfaceOffsets[parentIface] = parentBaseSlot;
                 RegisterParentInterfaceOffsets(parentIface, parentBaseSlot, interfaceOffsets);
             }
-        }
-
-        IMethod ResolveNeoInterfaceImplementation(IMethod ifaceMethod, ILType ilIface)
-        {
-            // 显式接口实现优先（C# 规范：接口调用应走显式实现，即使存在同名隐式实现）。
-            // Legacy GetVirtualMethod 在 GetMethod(name,...) 命中隐式实现后不再查显式命名 fallback，
-            // 这里显式重试 "{Iface.FullNameForNested}.{Name}" 命名 lookup。
-            if (ifaceMethod != null)
-            {
-                string explicitName = string.Format("{0}.{1}", ilIface.FullNameForNested, ifaceMethod.Name);
-                IType[] genericArgs = null;
-                if (ifaceMethod.IsGenericInstance)
-                {
-                    if (ifaceMethod is ILMethod ilm)
-                        genericArgs = ilm.GenericArugmentsArray;
-                    else if (ifaceMethod is CLRMethod clrm)
-                        genericArgs = clrm.GenericArguments;
-                }
-                var explicitImpl = GetMethod(explicitName, ifaceMethod.Parameters, genericArgs, ifaceMethod.ReturnType, true);
-                if (explicitImpl != null)
-                    return explicitImpl;
-            }
-
-            return this.GetVirtualMethod(ifaceMethod);
         }
 
         int FindNeoOverrideSlot(ILMethod method, List<IMethod> slots, Dictionary<IMethod, int> slotMap)
@@ -1352,10 +1328,9 @@ namespace ILRuntime.CLR.TypeSystem
             {
                 int fieldIdx = -1;
                 InitializeFields();
-                if(i.AddMethod.IsStatic)
-                    staticFieldMapping.TryGetValue(i.Name,out fieldIdx);
-                else
-                    fieldMapping.TryGetValue(i.Name, out fieldIdx);
+                var eventFields = i.AddMethod.IsStatic ? staticFieldMapping : fieldMapping;
+                if (eventFields == null || !eventFields.TryGetValue(i.Name, out fieldIdx))
+                    continue;
                 if (methods.TryGetValue(i.AddMethod.Name, out var lst))
                 {
                     lst[0].SetEventAddOrRemove(true, false, fieldIdx);
@@ -1376,6 +1351,36 @@ namespace ILRuntime.CLR.TypeSystem
                 }
             }
 #endif
+        }
+
+        internal IMethod GetDelegateVirtualMethod(IMethod method)
+        {
+            return method.DeclearingType is ILType iface && iface.IsInterface
+                ? ResolveInterfaceImplementation(method, iface) : GetVirtualMethod(method);
+        }
+
+        IMethod ResolveInterfaceImplementation(IMethod ifaceMethod, ILType ilIface)
+        {
+            // 显式接口实现优先（C# 规范：接口调用应走显式实现，即使存在同名隐式实现）。
+            // Legacy GetVirtualMethod 在 GetMethod(name,...) 命中隐式实现后不再查显式命名 fallback，
+            // 这里显式重试 "{Iface.FullNameForNested}.{Name}" 命名 lookup。
+            if (ifaceMethod != null)
+            {
+                string explicitName = string.Format("{0}.{1}", ilIface.FullNameForNested, ifaceMethod.Name);
+                IType[] genericArgs = null;
+                if (ifaceMethod.IsGenericInstance)
+                {
+                    if (ifaceMethod is ILMethod ilm)
+                        genericArgs = ilm.GenericArugmentsArray;
+                    else if (ifaceMethod is CLRMethod clrm)
+                        genericArgs = clrm.GenericArguments;
+                }
+                var explicitImpl = GetMethod(explicitName, ifaceMethod.Parameters, genericArgs, ifaceMethod.ReturnType, true);
+                if (explicitImpl != null)
+                    return explicitImpl;
+            }
+
+            return GetVirtualMethod(ifaceMethod);
         }
 
         public IMethod GetVirtualMethod ( IMethod method )

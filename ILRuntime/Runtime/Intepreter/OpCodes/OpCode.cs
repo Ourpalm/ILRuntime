@@ -810,6 +810,11 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                         {
                             case 0:
                                 {
+                                    if (isNeoMode)
+                                    {
+                                        param = string.Format("r{0},field token", Register1);
+                                        break;
+                                    }
                                     var type = domain.GetType((int)(OperandLong >> 32));
                                     int fieldIdx = (int)OperandLong;
                                     param = string.Format("r{0},{1}.{2}", Register1, type.FullName, (type is CLR.TypeSystem.ILType) ? ((CLR.TypeSystem.ILType)type).TypeDefinition.Fields[fieldIdx].Name : ((CLR.TypeSystem.CLRType)type).Fields[fieldIdx].Name);                                    
@@ -820,6 +825,9 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                                     var type = domain.GetType((int)OperandLong);
                                     param = string.Format("r{0},\"{1}\"", Register1, type);
                                 }
+                                break;
+                            case 2:
+                                param = string.Format("r{0},{1}", Register1, domain.GetMethod(Operand2));
                                 break;
                             default:
                                 throw new NotImplementedException();

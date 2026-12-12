@@ -9,7 +9,6 @@ namespace TestCases
     // host in `NeoStep13cCLRHost` that actually exercises the three migrated entry points:
     //   * app.BeginInvoke → InvocationContext.Invoke  → InvocationFrame primitive/enum/ref
     //   * MethodInfo.Invoke → CLRRedirections.MethodInfoInvoke Neo branch
-    //   * (Delegate coverage is deferred until Step 19 supplies IL-side ldftn/ldvirtftn)
     //
     // The IL wrapper does not carry the test payload itself — the CLR-side host performs
     // the actual assertions and throws a descriptive Exception on failure. Test framework

@@ -103,16 +103,11 @@ Neo 分支下:
 - `NeoStep13cInvocationContextFloatReturn` — float 4B slot
 - `NeoStep13cInvocationContextDoubleReturn` — double 8B slot
 
-**未加入本 step 的用例(挂账)**:
-
-| 用例 | 阻塞依赖 |
+| 原计划补充的覆盖 | 对应用例 |
 |---|---|
-| Delegate single-cast (`Func<int,int>` bound to IL method) | 需要 IL-side `ldftn` (**Step 19**) |
-| Delegate multi-cast | 同上 (**Step 19**) |
-| MethodInfo.Invoke → IL method | 需要 IL-side `ldtoken` / `GetMethod` |
-| PushReference / ref-out 参数 | 需要 CLR-side test host(CLI 只跑 IL 静态方法) |
-
-这些用例的**运行时路径**已在本 step 实现,单元覆盖等后续 step 完成对应 IL opcode / 引入 CLR-side test host 后回补即可。
+| CLR 回调 IL 单播和多播 | `NeoStep19SharedCLRCallback` |
+| 从 IL 侧使用方法令牌、反射调用和构造委托 | `NeoStep19MethodTokens`、`NeoStep19Reflection` |
+| CLR 宿主通过 `PushReference` 调用 IL | `NeoStep13cPushReferenceIncrement` |
 
 ## 7. Step 12 handoff §7 审计
 
@@ -130,14 +125,9 @@ Neo 分支下:
 - 1 处 [CLRMethod.cs L364](file:///f:/SVN/ILRuntime/ILRuntime/CLR/Method/CLRMethod.cs#L364) → 归 **Step 15**(反射 fallback)
 - 1 处 [Optimizer.Neo.cs L319](file:///f:/SVN/ILRuntime/ILRuntime/Runtime/Intepreter/RegisterVM/Optimizer.Neo.cs#L319) → 仅是历史注释
 
-## 8. 挂账(转移到下游 step)
+## 8. Step 19 衔接
 
-| 挂账项 | 目标 step |
-|---|---|
-| Delegate `ldftn`/`ldvirtftn` + `DelegateAdapter.ILInvoke` StackObject 侧改造 | **Step 19** |
-| IL-side `ldtoken` / `MethodBase.GetMethod` 实现 | **Step 19**(委托相关) |
-| PushReference / ref-out 参数的 IL-side 端到端测试 | CLR-side test host(测试基础设施改造) |
-| NeoStep13cTest 的 Delegate / MethodInfo.Invoke / ref 用例回补 | Step 19 完成后 |
+Step 19 接入方法指针、方法令牌和委托构造。Legacy 委托入口继续使用 `StackObject`，Neo 从调用帧进入相同的适配器调用链。验证记录见 [Step 19 交接](../implement-neo-step19/handoff.md)。
 
 ## 9. 关键代码变更清单
 
@@ -152,4 +142,4 @@ Neo 分支下:
 
 ## 10. 交给下一位的三行结论
 
-Step 13c 完成 CLR ↔ IL 外部入口统一到 `InvocationFrame`:`InvocationContext` 变为 `ref struct` 内嵌 `InvocationFrame`,`DelegateAdapter.InvokeILMethod` 通过 `NeoInvoke` / `NeoInvokeAndRead` 走 zero-boxing 直连 frame,`CLRRedirections.MethodInfoInvoke` 通过 `AppDomain.BeginInvoke` 复用同一路径。`PushReference` 正式定义为 Step 12b Ref Slot `(-1, offset)` emit。Delegate 和 MethodInfo 的**端到端 IL 侧测试**依赖 Step 19 的 `ldftn` / `ldtoken`,已挂账。Neo/Legacy 双配置 0 错误,NeoStep6-13c 无本 step 引入的回归。
+Step 13c 将 Neo 的 CLR ↔ IL 外部入口统一到 `InvocationFrame`。`InvocationContext` 封装调用帧，`PushReference` 写入 Step 12b 定义的 `(-1, offset)` Ref Slot。委托和反射的 IL 端覆盖见 Step 19。
