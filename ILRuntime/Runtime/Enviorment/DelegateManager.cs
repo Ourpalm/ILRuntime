@@ -18,6 +18,28 @@ namespace ILRuntime.Runtime.Enviorment
         IDelegateAdapter dummyAdapter = new DummyDelegateAdapter();
         Dictionary<Type, Func<Delegate, Delegate>> clrDelegates = new Dictionary<Type, Func<Delegate, Delegate>>(new ByReferenceKeyComparer<Type>());
         Func<Delegate, Delegate> defaultConverter;
+#if ENABLE_NEO_MODE
+        readonly Dictionary<Type, NeoNativeInvoker> nativeInvokers = new Dictionary<Type, NeoNativeInvoker>
+        {
+            [typeof(Action)] = (target, call) => ((Action)target)()
+        };
+
+        internal NeoNativeInvoker GetNativeInvoker(CLRMethod method)
+        {
+            if (method.IsDelegateDynamicInvoke || method.RedirectionNeo != null)
+                return null;
+            var type = method.DeclearingType.TypeForCLR;
+            // Only primitive, enum and reference slots have a directly readable CLR ABI.
+            foreach (var arg in method.Parameters)
+                if (arg.IsByRef || arg.IsDelegate || arg.IsValueType && !arg.IsPrimitive && !arg.IsEnum)
+                    return null;
+            var result = method.ReturnType;
+            if (result.IsByRef || result != appdomain.VoidType && result.IsValueType &&
+                !result.IsPrimitive && !result.IsEnum)
+                return null;
+            return nativeInvokers.TryGetValue(type, out var invoker) ? invoker : null;
+        }
+#endif
         Enviorment.AppDomain appdomain;
         public DelegateManager(Enviorment.AppDomain appdomain)
         {
@@ -48,6 +70,10 @@ namespace ILRuntime.Runtime.Enviorment
             node.ParameterTypes = new Type[] { typeof(T1) };
             methods.Add(node);
             RegisterDelegateConvertor<Action<T1>>(defaultConverter);
+#if ENABLE_NEO_MODE
+            nativeInvokers[typeof(Action<T1>)] = (target, call) =>
+                ((Action<T1>)target)(call.Read<T1>(1));
+#endif
         }
 
         public void RegisterMethodDelegate<T1, T2>()
@@ -57,6 +83,10 @@ namespace ILRuntime.Runtime.Enviorment
             node.ParameterTypes = new Type[] { typeof(T1), typeof(T2) };
             methods.Add(node);
             RegisterDelegateConvertor<Action<T1, T2>>(defaultConverter);
+#if ENABLE_NEO_MODE
+            nativeInvokers[typeof(Action<T1, T2>)] = (target, call) =>
+                ((Action<T1, T2>)target)(call.Read<T1>(1), call.Read<T2>(2));
+#endif
         }
 
         public void RegisterMethodDelegate<T1, T2, T3>()
@@ -66,6 +96,10 @@ namespace ILRuntime.Runtime.Enviorment
             node.ParameterTypes = new Type[] { typeof(T1), typeof(T2), typeof(T3) };
             methods.Add(node);
             RegisterDelegateConvertor<Action<T1, T2, T3>>(defaultConverter);
+#if ENABLE_NEO_MODE
+            nativeInvokers[typeof(Action<T1, T2, T3>)] = (target, call) =>
+                ((Action<T1, T2, T3>)target)(call.Read<T1>(1), call.Read<T2>(2), call.Read<T3>(3));
+#endif
         }
 
         public void RegisterMethodDelegate<T1, T2, T3, T4>()
@@ -75,6 +109,10 @@ namespace ILRuntime.Runtime.Enviorment
             node.ParameterTypes = new Type[] { typeof(T1), typeof(T2), typeof(T3), typeof(T4) };
             methods.Add(node);
             RegisterDelegateConvertor<Action<T1, T2, T3, T4>>(defaultConverter);
+#if ENABLE_NEO_MODE
+            nativeInvokers[typeof(Action<T1, T2, T3, T4>)] = (target, call) =>
+                ((Action<T1, T2, T3, T4>)target)(call.Read<T1>(1), call.Read<T2>(2), call.Read<T3>(3), call.Read<T4>(4));
+#endif
         }
 
 #if NET_4_6 || NET_STANDARD_2_0
@@ -85,6 +123,10 @@ namespace ILRuntime.Runtime.Enviorment
             node.ParameterTypes = new Type[] { typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(T5) };
             methods.Add(node);
             RegisterDelegateConvertor<Action<T1, T2, T3, T4, T5>>(defaultConverter);
+#if ENABLE_NEO_MODE
+            nativeInvokers[typeof(Action<T1, T2, T3, T4, T5>)] = (target, call) =>
+                ((Action<T1, T2, T3, T4, T5>)target)(call.Read<T1>(1), call.Read<T2>(2), call.Read<T3>(3), call.Read<T4>(4), call.Read<T5>(5));
+#endif
         }
 #endif
 
@@ -95,6 +137,10 @@ namespace ILRuntime.Runtime.Enviorment
             node.ParameterTypes = new Type[] { typeof(TResult) };
             functions.Add(node);
             RegisterDelegateConvertor<Func<TResult>>(defaultConverter);
+#if ENABLE_NEO_MODE
+            nativeInvokers[typeof(Func<TResult>)] = (target, call) =>
+                call.Write(((Func<TResult>)target)());
+#endif
         }
 
         public void RegisterFunctionDelegate<T1, TResult>()
@@ -104,6 +150,10 @@ namespace ILRuntime.Runtime.Enviorment
             node.ParameterTypes = new Type[] { typeof(T1), typeof(TResult) };
             functions.Add(node);
             RegisterDelegateConvertor<Func<T1, TResult>>(defaultConverter);
+#if ENABLE_NEO_MODE
+            nativeInvokers[typeof(Func<T1, TResult>)] = (target, call) =>
+                call.Write(((Func<T1, TResult>)target)(call.Read<T1>(1)));
+#endif
         }
 
         public void RegisterFunctionDelegate<T1, T2, TResult>()
@@ -113,6 +163,10 @@ namespace ILRuntime.Runtime.Enviorment
             node.ParameterTypes = new Type[] { typeof(T1), typeof(T2), typeof(TResult) };
             functions.Add(node);
             RegisterDelegateConvertor<Func<T1, T2, TResult>>(defaultConverter);
+#if ENABLE_NEO_MODE
+            nativeInvokers[typeof(Func<T1, T2, TResult>)] = (target, call) =>
+                call.Write(((Func<T1, T2, TResult>)target)(call.Read<T1>(1), call.Read<T2>(2)));
+#endif
         }
 
         public void RegisterFunctionDelegate<T1, T2, T3, TResult>()
@@ -122,6 +176,10 @@ namespace ILRuntime.Runtime.Enviorment
             node.ParameterTypes = new Type[] { typeof(T1), typeof(T2), typeof(T3), typeof(TResult) };
             functions.Add(node);
             RegisterDelegateConvertor<Func<T1, T2, T3, TResult>>(defaultConverter);
+#if ENABLE_NEO_MODE
+            nativeInvokers[typeof(Func<T1, T2, T3, TResult>)] = (target, call) =>
+                call.Write(((Func<T1, T2, T3, TResult>)target)(call.Read<T1>(1), call.Read<T2>(2), call.Read<T3>(3)));
+#endif
         }
 
         public void RegisterFunctionDelegate<T1, T2, T3, T4, TResult>()
@@ -131,6 +189,10 @@ namespace ILRuntime.Runtime.Enviorment
             node.ParameterTypes = new Type[] { typeof(T1), typeof(T2), typeof(T3), typeof(T4), typeof(TResult) };
             functions.Add(node);
             RegisterDelegateConvertor<Func<T1, T2, T3, T4, TResult>>(defaultConverter);
+#if ENABLE_NEO_MODE
+            nativeInvokers[typeof(Func<T1, T2, T3, T4, TResult>)] = (target, call) =>
+                call.Write(((Func<T1, T2, T3, T4, TResult>)target)(call.Read<T1>(1), call.Read<T2>(2), call.Read<T3>(3), call.Read<T4>(4)));
+#endif
         }
 
         internal Delegate ConvertToDelegate(Type clrDelegateType, IDelegateAdapter adapter)

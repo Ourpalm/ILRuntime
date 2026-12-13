@@ -30,6 +30,7 @@
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release_Neo|AnyCPU'">
+    <Optimize>true</Optimize>
     <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
     <OutputPath>bin\Release_Neo\</OutputPath>
     <DefineConstants>TRACE;NET_4_6;ENABLE_NEO_MODE</DefineConstants>

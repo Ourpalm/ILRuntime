@@ -950,6 +950,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 }
 
                                 NeoCallParamMap map = new NeoCallParamMap();
+                                if (targetMethod.IsDelegateInvoke && targetMethod.HasThis && !isNewobj)
+                                    map.DelegateLayout = new NeoDelegateLayout(targetMethod, paramInfos, domain);
                                 map.ValueArguments = valueArguments?.ToArray();
                                 if (targetMethod.IsDelegateInvoke || hasNullableArguments ||
                                     targetMethod is CLRMethod bound && bound.NullableBinding != null)

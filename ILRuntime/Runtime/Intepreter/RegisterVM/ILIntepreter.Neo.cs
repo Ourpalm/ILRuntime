@@ -353,8 +353,25 @@ namespace ILRuntime.Runtime.Intepreter
                 if (target == null)
                     throw new NullReferenceException();
                 if (target is DelegateAdapter adapter && !(method is CLRMethod { IsDelegateDynamicInvoke: true }))
-                    return InvokeNeoDelegate(adapter, method, ref map, targetBase, refs, callerRefBase,
+                    return InvokeNeoDelegate(adapter, ref map, targetBase, refs, callerRefBase,
                         destination, destinationRefBase, out unhandledException);
+                var native = map.DelegateLayout?.Native;
+                if (native != null && target is Delegate callback && ((CLRMethod)method).RedirectionNeo == null)
+                {
+                    native.Invoke(callback, new NeoNativeCall(map.DelegateLayout.Slots, targetBase, refs,
+                        destination, destinationRefBase));
+                    unhandledException = false;
+                    return true;
+                }
+                // When the receiver is the only managed slot, the caller already
+                // holds the complete reference region needed by the CLR call.
+                if (map.ManagedArgumentCount == 1 && map.DelegateLayout?.Slots[0].RefCount == 1 &&
+                    map.RedirectReceiverScratch.Size == 0 && method is CLRMethod callbackMethod)
+                {
+                    InvokeNeoClrMethod(callbackMethod, false, targetBase, refs, destination, destinationRefBase, receiverIndex);
+                    unhandledException = false;
+                    return true;
+                }
             }
             var receiver = map.RedirectReceiverScratch;
             if (!(method is CLRMethod clr) || map.ManagedArgumentCount == 0 && receiver.Size == 0)
@@ -410,13 +427,52 @@ namespace ILRuntime.Runtime.Intepreter
             *(int*)destination = value == null ? -1 : referenceIndex;
         }
 
-        bool InvokeNeoDelegate(DelegateAdapter adapter, IMethod signature, ref NeoCallParamMap map,
+        bool InvokeNeoDelegate(DelegateAdapter adapter, ref NeoCallParamMap map,
             byte* arguments, AutoList refs, int callerRefBase, byte* destination, int destinationRefBase,
             out bool unhandledException)
         {
-            int argumentBytes = sizeof(int), argumentRefs = 1;
-            foreach (var type in signature.Parameters)
-                Optimizer.AllocateNeoCallParamSlot(type, ref argumentBytes, ref argumentRefs, AppDomain);
+            var layout = map.DelegateLayout;
+            if (!layout.RequiresMarshalling)
+            {
+                // Keep the original argument area intact across starg and nested calls.
+                // ExecuteNeo releases each callee's refs on both ret and unwind.
+                byte* calleeBase = (byte*)stack.StackBase + MemoryLayoutHelpers.AlignUp(
+                    (int)(arguments - (byte*)stack.StackBase) + layout.ArgumentBytes, 8);
+                int refBase = refs.Count;
+                while (true)
+                {
+                    var target = adapter.Method;
+                    ref readonly var callee = ref target.CompiledFrame;
+                    bool bound = target.HasThis || adapter.Instance != null && target.IsExtend;
+                    // Binding enforces invariant value parameters. Equal packed size
+                    // proves that the static target has no alignment holes either.
+                    bool packed = !bound && layout.PackedBytes == callee.ParamPrimitiveSize &&
+                        callee.ParamReferenceCount == 0 && callee.ParamInfos.Length == layout.Slots.Length - 1;
+                    if (!packed && !CanCopyDelegateArguments(layout, callee.ParamInfos, bound))
+                        break; // Marshal only the unexecuted suffix.
+                    var next = (DelegateAdapter)adapter.Next;
+                    if (callee.TotalRefSize != 0)
+                        refs.ExpandBySize(callee.TotalRefSize);
+                    if (!packed)
+                        CopyDelegateArguments(layout, arguments, adapter, bound, callee.ParamInfos, calleeBase, refs, refBase);
+                    else if (layout.PackedBytes > 0)
+                        Unsafe.CopyBlockUnaligned(calleeBase, arguments + layout.Slots[1].Offset, (uint)layout.PackedBytes);
+                    ExecuteNeo(target, calleeBase, next == null ? destination : null,
+                        destinationRefBase, out unhandledException, refBase);
+                    if (unhandledException) return false;
+                    if (next == null) return true;
+                    adapter = next;
+                }
+            }
+            return InvokeMarshalledDelegate(adapter, ref map, arguments, refs, callerRefBase,
+                destination, destinationRefBase, out unhandledException);
+        }
+
+        bool InvokeMarshalledDelegate(DelegateAdapter adapter, ref NeoCallParamMap map, byte* arguments,
+            AutoList refs, int callerRefBase, byte* destination, int destinationRefBase, out bool unhandledException)
+        {
+            var layout = map.DelegateLayout;
+            int argumentBytes = layout.ArgumentBytes, argumentRefs = map.ManagedArgumentCount;
 
             int argumentRefBase = refs.Count;
             refs.ExpandBySize(argumentRefs);
@@ -436,11 +492,10 @@ namespace ILRuntime.Runtime.Intepreter
                         if (target.HasThis || target.IsExtend && entry.Instance != null)
                             invocation.WriteObject(index++, entry.Instance);
 
-                        int offset = sizeof(int), referenceOffset = 1;
-                        foreach (var type in signature.Parameters)
+                        for (int i = 1; i < layout.Slots.Length; i++)
                         {
-                            var slot = Optimizer.AllocateNeoCallParamSlot(type, ref offset, ref referenceOffset, AppDomain);
-                            if (!type.IsValueType && !type.IsByRef)
+                            ref readonly var slot = ref layout.Slots[i];
+                            if (layout.References[i])
                             {
                                 int refIndex = *(int*)(arguments + slot.Offset);
                                 invocation.WriteObject(index++, refIndex < 0 ? null : refs[refIndex]);
@@ -461,6 +516,52 @@ namespace ILRuntime.Runtime.Intepreter
             finally
             {
                 refs.RemoveRange(argumentRefBase, refs.Count - argumentRefBase);
+            }
+        }
+
+        static bool CanCopyDelegateArguments(NeoDelegateLayout layout, StackSlotInfo[] parameters, bool bound)
+        {
+            int first = bound ? 1 : 0;
+            if (parameters == null || parameters.Length != layout.Slots.Length - 1 + first)
+                return false;
+            if (bound && (parameters[0].Size != sizeof(int) || parameters[0].RefCount != 1))
+                return false;
+            for (int i = 1; i < layout.Slots.Length; i++)
+            {
+                ref readonly var src = ref layout.Slots[i];
+                ref readonly var dst = ref parameters[i - 1 + first];
+                if (src.Size != dst.Size || src.IsRef != dst.IsRef || src.RefCount != dst.RefCount)
+                    return false;
+            }
+            return true;
+        }
+
+        static void CopyDelegateArguments(NeoDelegateLayout layout, byte* arguments, DelegateAdapter entry,
+            bool bound, StackSlotInfo[] parameters, byte* target, AutoList refs, int refBase)
+        {
+            int first = bound ? 1 : 0;
+            if (bound)
+                CommitNeoReferenceResult(target, refs, refBase, entry.Instance);
+            for (int i = 1; i < layout.Slots.Length; i++)
+            {
+                ref readonly var source = ref layout.Slots[i];
+                ref readonly var slot = ref parameters[i - 1 + first];
+                byte* src = arguments + source.Offset;
+                byte* dst = target + slot.Offset;
+                if (layout.References[i])
+                {
+                    int index = *(int*)src;
+                    CommitNeoReferenceResult(dst, refs, refBase + slot.RefOffset, index < 0 ? null : refs[index]);
+                }
+                else
+                {
+                    int size = slot.Size;
+                    while (i + 1 < layout.Slots.Length && !layout.References[i + 1] &&
+                        layout.Slots[i + 1].Offset == source.Offset + size &&
+                        parameters[i + first].Offset == slot.Offset + size)
+                        size += layout.Slots[++i].Size;
+                    Unsafe.CopyBlockUnaligned(dst, src, (uint)size);
+                }
             }
         }
 
@@ -1017,9 +1118,9 @@ namespace ILRuntime.Runtime.Intepreter
 #endif
             unhandledException = false;
 
-            OpCodeR[] body = method.CompiledFrame.NeoExecuteBody;
-            AutoList mStack = stack.ManagedStack;
             ref readonly var nf = ref method.CompiledFrame;
+            OpCodeR[] body = nf.NeoExecuteBody;
+            AutoList mStack = stack.ManagedStack;
             int frameSize = nf.TotalStructSize;
             int totalRefSize = nf.TotalRefSize;
             int returnPrimitiveSize = nf.ReturnPrimitiveSize;
@@ -1065,7 +1166,7 @@ namespace ILRuntime.Runtime.Intepreter
             // Frames stack placeholder: keep existing StackFrame plumbing alive.
             // BasePointer is interpreted as byte* via reinterpret cast; full debugger
             // adaptation is deferred to Step 14/26.
-            StackFrame frame = new StackFrame();
+            ref StackFrame frame = ref stack.Frames.PushSlot();
             frame.LocalVarPointer = (StackObject*)frameBase;
             frame.BasePointer = (StackObject*)frameBase;
             frame.Method = method;
@@ -1073,9 +1174,10 @@ namespace ILRuntime.Runtime.Intepreter
             frame.ManagedStackBase = frameRefBase;
             frame.ValueTypeBasePointer = stack.ValueTypeStackPointer;
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
-            frame.Address = new IntegerReference();
+            var debugAddress = new IntegerReference();
+            frame.Address = debugAddress;
 #endif
-            stack.PushFrame(ref frame);
+            // Nested pushes can resize Frames. Do not access frame after this point.
 
             int frameDepth = stack.Frames.Count;
             NeoExceptionState exceptionState = null;
@@ -1085,7 +1187,6 @@ namespace ILRuntime.Runtime.Intepreter
             fixed (OpCodeR* ptr = body)
             {
                 OpCodeR* ip = ptr;
-                bool returned = false;
                 // Shared locals across case blocks. Declared at method scope so
                 // IL2CPP / non-O3 builds reuse the same stack slot for every case.
                 IType t;
@@ -1102,15 +1203,18 @@ namespace ILRuntime.Runtime.Intepreter
                 // ldfld/stfld cases. Declared here (not per-case) for iOS/non-O3
                 // stack safety (spec core principle 1).
                 int objIndex = -1;
-                while (!returned)
+                // Keep the dispatch back edge inside one protected region. Only a
+                // handled exception resumes at a new instruction from outside it.
+            Resume:
+                try
                 {
-                    try
+                    while (true)
                     {
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
                         if (ShouldBreak)
                             Break();
                         var insOffset = (int)(ip - ptr);
-                        frame.Address.Value = insOffset;
+                        debugAddress.Value = insOffset;
                         AppDomain.DebugService.CheckShouldBreak(method, this, insOffset);
 #endif
                         OpCodeREnum code = ip->Code;
@@ -2123,7 +2227,17 @@ namespace ILRuntime.Runtime.Intepreter
                                     mStack, frameRefBase + ip->Operand3);
                                 break;
                             case OpCodeREnum.Move:
-                                Unsafe.CopyBlock(frameBase + ip->DstOffset, frameBase + ip->SrcOffset, (uint)ip->Operand2);
+                            {
+                                // Constant-width copies become a load/store even on runtimes
+                                // that lower variable-sized cpblk to a helper call.
+                                byte* to = frameBase + ip->DstOffset;
+                                byte* from = frameBase + ip->SrcOffset;
+                                int width = ip->Operand2;
+                                if (width == 4) Unsafe.CopyBlockUnaligned(to, from, 4);
+                                else if (width == 8) Unsafe.CopyBlockUnaligned(to, from, 8);
+                                else if (width == 2) Unsafe.CopyBlockUnaligned(to, from, 2);
+                                else if (width == 1) *to = *from;
+                                else Unsafe.CopyBlockUnaligned(to, from, (uint)width);
                                 refCnt = ip->Operand;
                                 if (refCnt > 0)
                                 {
@@ -2152,6 +2266,7 @@ namespace ILRuntime.Runtime.Intepreter
                                     }
                                 }
                                 break;
+                            }
                             case OpCodeREnum.Add:
                                 *(int*)(frameBase + ip->DstOffset) = *(int*)(frameBase + ip->SrcOffset) + *(int*)(frameBase + ip->OperandOffset);
                                 break;
@@ -2666,13 +2781,14 @@ namespace ILRuntime.Runtime.Intepreter
                                 *(long*)(frameBase + ip->DstOffset) = *(long*)(frameBase + ip->SrcOffset) ^ ip->OperandLong;
                                 break;
                             case OpCodeREnum.Shli_I8:
-                                *(long*)(frameBase + ip->DstOffset) = *(long*)(frameBase + ip->SrcOffset) << (int)ip->OperandLong;
+                                // Only the shifted value is I8. Constant folding stores the I4 count in Operand.
+                                *(long*)(frameBase + ip->DstOffset) = *(long*)(frameBase + ip->SrcOffset) << ip->Operand;
                                 break;
                             case OpCodeREnum.Shri_I8:
-                                *(long*)(frameBase + ip->DstOffset) = *(long*)(frameBase + ip->SrcOffset) >> (int)ip->OperandLong;
+                                *(long*)(frameBase + ip->DstOffset) = *(long*)(frameBase + ip->SrcOffset) >> ip->Operand;
                                 break;
                             case OpCodeREnum.Shri_Un_I8:
-                                *(long*)(frameBase + ip->DstOffset) = (long)(*(ulong*)(frameBase + ip->SrcOffset) >> (int)ip->OperandLong);
+                                *(long*)(frameBase + ip->DstOffset) = (long)(*(ulong*)(frameBase + ip->SrcOffset) >> ip->Operand);
                                 break;
                             case OpCodeREnum.Addi_R4:
                                 *(float*)(frameBase + ip->DstOffset) = *(float*)(frameBase + ip->SrcOffset) + ip->OperandFloat;
@@ -3258,7 +3374,7 @@ namespace ILRuntime.Runtime.Intepreter
                                     continue;
                                 }
                             case OpCodeREnum.Ret:
-                                if (method.ReturnType.IsByRef)
+                                if (nf.ReturnsByRef)
                                 {
                                     int refIndex = *(int*)(frameBase + ip->DstOffset);
                                     int refOffset = *(int*)(frameBase + ip->DstOffset + 4);
@@ -3309,9 +3425,7 @@ namespace ILRuntime.Runtime.Intepreter
                                         }
                                     }
                                 }
-                                mStack.RemoveRange(frameRefBase, mStack.Count - frameRefBase);
-                                returned = true;
-                                continue;
+                                goto Return;
                             case OpCodeREnum.Initobj:
                                 if (ip->Operand2 >= 0)
                                 {
@@ -4323,32 +4437,31 @@ namespace ILRuntime.Runtime.Intepreter
                         }
                         ip++;
                     }
-                    catch (Exception ex)
+                }
+                catch (Exception ex)
+                {
+                    // An Endfinally propagation has already exhausted this method's clauses.
+                    if (propagatingException) throw;
+                    RecordNeoException(ex, method, (int)(ip - ptr));
+                    if (exceptionState == null) exceptionState = new NeoExceptionState(this, ehs);
+                    int target = exceptionState.Raise(ExceptionDispatchInfo.Capture(ex), (int)(ip - ptr));
+                    if (target < 0)
                     {
-                        // An Endfinally propagation has already exhausted this method's clauses.
-                        if (propagatingException) throw;
-                        RecordNeoException(ex, method, (int)(ip - ptr));
-                        if (exceptionState == null) exceptionState = new NeoExceptionState(this, ehs);
-                        int target = exceptionState.Raise(ExceptionDispatchInfo.Capture(ex), (int)(ip - ptr));
-                        if (target < 0)
-                        {
-                            unhandledException = true;
-                            throw;
-                        }
-                        unhandledException = false;
-                        EnterNeoExceptionTarget(exceptionState, frameDepth, frameBase, frameRefBase, totalRefSize, mStack);
-                        ip = ptr + target;
-                        continue;
+                        unhandledException = true;
+                        throw;
                     }
+                    unhandledException = false;
+                    EnterNeoExceptionTarget(exceptionState, frameDepth, frameBase, frameRefBase, totalRefSize, mStack);
+                    ip = ptr + target;
+                    goto Resume;
                 }
             }
 
+        Return:
             // Unwind: pop frame, truncate mStack back to entry baseline.
-            // Frames stack popping: best-effort (BasePointer compares by pointer).
-            if (stack.Frames.Count > 0 && stack.Frames.Peek().BasePointer == frame.BasePointer)
-            {
-                stack.Frames.Pop();
-            }
+            if (stack.Frames.Count != frameDepth)
+                throw new InvalidOperationException("Neo stack depth changed before return.");
+            stack.Frames.DropTop();
             if (mStack.Count > frameRefBase)
             {
                 mStack.RemoveRange(frameRefBase, mStack.Count - frameRefBase);

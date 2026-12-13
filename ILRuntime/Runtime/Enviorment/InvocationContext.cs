@@ -175,7 +175,7 @@ namespace ILRuntime.Runtime.Enviorment
 #if ENABLE_NEO_MODE
     // Neo mode: InvocationContext is a `ref struct` wrapping an `InvocationFrame`.
     //
-    // Why ref struct: BeginInvoke pins the interpreter to a single ILMethod for the
+    // Why ref struct: BeginInvoke rents one interpreter for the
     // lifetime of the context; the frame's flat-byte region lives on the interpreter's
     // stack. Making the context a ref struct enforces short-lived stack-only ownership
     // (no field storage, no async/await capture, no lambda capture), which matches the
@@ -340,6 +340,19 @@ namespace ILRuntime.Runtime.Enviorment
             frame.Execute(out bool unhandledException);
         }
 
+        // A synchronous multicast callback owns the interpreter until its final
+        // entry returns. Retire just the previous frame, keeping the lease.
+        internal void AdvanceDelegate(ILMethod target)
+        {
+            if (!invocated || refArgCursor != 0)
+                throw new InvalidOperationException("Cannot advance an unfinished or byref invocation.");
+            frame.AdvanceDelegate(target);
+            method = target;
+            paramCnt = 0;
+            invocated = false;
+            hasReturn = target.ReturnType != null && target.ReturnType != domain.VoidType;
+        }
+
         void CheckReturnValue()
         {
             if (!invocated)
@@ -359,8 +372,6 @@ namespace ILRuntime.Runtime.Enviorment
             CheckReturnValue();
             return ReadResultInternal<T>(GetInvocationType<T>());
         }
-
-        internal object ReadDelegateArgument(int index) => frame.ReadArgument(index);
 
         public T ReadResult<T>(int index)
         {

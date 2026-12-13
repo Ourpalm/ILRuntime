@@ -17,6 +17,54 @@ namespace ILRuntimeTest.TestFramework
         public static int Trace() => trace;
         public static int Call(Func<int, int> callback, int argument) => callback(argument);
 
+        public static void CallByRef(Func<int, int> callback, ref int value, out int result)
+        {
+            result = callback(value);
+            value += result;
+        }
+
+        public static void CheckDelegateReuse(AppDomain domain)
+        {
+#if ENABLE_NEO_MODE
+            var interpreter = new ILRuntime.Runtime.Intepreter.ILIntepreter(domain);
+            var target = (ILRuntime.CLR.Method.ILMethod)domain.LoadedTypes["TestCases.NeoStep19Test"]
+                .GetMethod("ReuseTarget", 1);
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            var call = domain.GetType(typeof(NeoStep19CLRHost)).GetMethod(nameof(Call), 2);
+            var cache = call.GetType().GetField("invocationParam", fields);
+            object[] previous = null;
+            var stack = interpreter.GetType().GetProperty("Stack", fields).GetValue(interpreter);
+            using ((IDisposable)stack)
+            {
+                for (int i = 0; i < 8; i++)
+                {
+                    try
+                    {
+                        object result = interpreter.Run(target, null, new object[] { i });
+                        if (i % 2 == 0 || (int)result != i * 10 + 2)
+                            throw new Exception("Incorrect result after delegate reentry");
+                    }
+                    catch (InvalidOperationException e) when (i % 2 == 0 && e.Message == "callback failure")
+                    {
+                        // This exception must have crossed both the IL and reflection boundaries.
+                    }
+                    foreach (string property in new[] { "Frames", "ManagedStack" })
+                    {
+                        object items = stack.GetType().GetProperty(property).GetValue(stack);
+                        if ((int)items.GetType().GetProperty("Count").GetValue(items) != 0)
+                            throw new Exception("Unbalanced delegate stack " + property);
+                    }
+                    var parameters = (object[])cache.GetValue(call);
+                    if (parameters.Length != 2 || Array.Exists(parameters, x => x != null))
+                        throw new Exception("Reflection parameters retained after callback");
+                    if (i != 0 && !ReferenceEquals(previous, parameters))
+                        throw new Exception("CLRMethod did not reuse its reflection parameters");
+                    previous = parameters;
+                }
+            }
+#endif
+        }
+
         public static void CheckMethodTokens(AppDomain domain)
         {
             using (var module = Cecil.ModuleDefinition.CreateModule("NeoStep19Tokens", Cecil.ModuleKind.Dll))

@@ -8,6 +8,7 @@ namespace TestCases
     {
         private delegate int OtherFunction(int value);
         private delegate void Change(ref int value);
+        private delegate void Alias(ref int left, ref int right, out int snapshot);
         private delegate Payload Transform(Payload value);
 
         private struct Payload
@@ -59,6 +60,161 @@ namespace TestCases
         private static void RecordSecond() => NeoStep19CLRHost.Record(2);
         private static void Increment(ref int value) => value++;
         private static void Double(ref int value) => value *= 2;
+        private static void Mutate(ref int left, ref int right, out int snapshot)
+        {
+            left += 3;
+            right *= 2;
+            snapshot = left;
+        }
+        private static int Overwrite(int value)
+        {
+            value = 900;
+            trace = value;
+            return value;
+        }
+        private static int Recursive(int value)
+        {
+            if (value == 0) return 1;
+            Func<int, int> recurse = new Func<int, int>(Recursive);
+            return value + NeoStep19CLRHost.Call(recurse, value - 1);
+        }
+
+        public static void NeoStep191AliasAndReuse()
+        {
+            Alias alias = new Alias(Mutate) + new Alias(Mutate);
+            int shared = 2;
+            alias(ref shared, ref shared, out int seen);
+            Check(shared == 26 && seen == 26);
+            Func<int, int> chain = new Func<int, int>(A) + Overwrite + new Receiver().Apply;
+            trace = 0;
+            Check(chain(40) == 42 && trace == 900);
+            Check(NeoStep19CLRHost.Call(chain, 40) == 42);
+            Check(Recursive(5) == 16);
+        }
+
+        public static void NeoStep191SwitchTargets()
+        {
+            Func<int, int> a = new Func<int, int>(A);
+            Func<int, int> b = a + new Receiver().Apply;
+            Func<int, int> native = new Func<int, int>(Math.Abs);
+            for (int i = 0; i < 12; i++)
+            {
+                Func<int, int> current = i % 3 == 0 ? a : i % 3 == 1 ? b : native;
+                Check(current(-4) == (i % 3 == 0 ? -39 : i % 3 == 1 ? -2 : 4));
+            }
+        }
+
+        public static void NeoStep191NativeSignatures()
+        {
+            IntDelegate2 a = new IntDelegate2(Math.Abs);
+            IntDelegate2 b = new IntDelegate2(Math.Sign);
+            IntDelegate2 chain = a + b;
+            Check(a(-42) == 42 && chain(-42) == -1);
+            IntDelegate record = new IntDelegate(NeoStep19CLRHost.Record);
+            NeoStep19CLRHost.Reset();
+            record(7);
+            Check(NeoStep19CLRHost.Trace() == 7);
+            Func<int, int> typed = new Func<int, int>(Math.Abs);
+            Check(typed(-41) == (int)typed.DynamicInvoke(new object[] { -41 }));
+        }
+
+        private static int MaybeThrow(int value)
+        {
+            if (value % 2 == 0) throw new InvalidOperationException("callback failure");
+            return value;
+        }
+
+        public static int ReuseTarget(int value)
+        {
+            Func<int, int> chain = new Func<int, int>(A) + MaybeThrow + B;
+            return NeoStep19CLRHost.Call(chain, value);
+        }
+
+        public static void NeoStep191InterpreterReuse()
+            => NeoStep19CLRHost.CheckDelegateReuse(TestSession.LastSession.Appdomain);
+
+        private static int ReenterByRef(int input)
+        {
+            int inner = 3;
+            NeoStep19CLRHost.CallByRef(new Func<int, int>(A), ref inner, out int result);
+            Check(inner == 34 && result == 31);
+            if (input < 0) throw new InvalidOperationException("outer callback");
+            return inner;
+        }
+
+        public static void NeoStep191ReflectionReentry()
+        {
+            Func<int, int> callback = new Func<int, int>(ReenterByRef);
+            int value = -1;
+            try
+            {
+                NeoStep19CLRHost.CallByRef(callback, ref value, out _);
+                throw new Exception("Lost outer callback exception");
+            }
+            catch (InvalidOperationException)
+            {
+                Check(value == -1);
+            }
+            value = 8;
+            NeoStep19CLRHost.CallByRef(callback, ref value, out int result);
+            Check(value == 42 && result == 34);
+        }
+
+        private static int UpdateLocal(int seed, int divisor)
+        {
+            int x = seed;
+            int previous = x++;
+            int copied = x *= 3;
+            x = 100 - x;
+            x ^= previous;
+            try
+            {
+                x /= divisor;
+            }
+            catch (DivideByZeroException)
+            {
+                return x + copied;
+            }
+            return x - copied;
+        }
+
+        public static void NeoStep191ScalarCopies()
+        {
+            // For seed 4 the pre-division value is (100 - 15) ^ 4 = 81.
+            Check(UpdateLocal(4, 3) == 12);
+            Check(UpdateLocal(4, 0) == 96);
+            long total = 1L << 36;
+            for (int i = 0; i < 5; i++)
+            {
+                total += i;
+                total <<= 1;
+            }
+            Check(total == (1L << 41) + 52);
+            Check((-total >> 2) == -(1L << 39) - 13);
+            Check(((ulong)(-total) >> 2) == (1UL << 62) - (1UL << 39) - 13);
+        }
+
+        public static void NeoStep191ExceptionPositions()
+        {
+            Action fail = new Action(Throw);
+            Action mark = new Action(First);
+            for (int i = 0; i < 3; i++)
+            {
+                trace = 0;
+                Action chain = i == 0 ? fail + mark + mark : i == 1 ? mark + fail + mark : mark + mark + fail;
+                try
+                {
+                    chain();
+                    throw new Exception("Delegate exception was lost");
+                }
+                catch (InvalidOperationException)
+                {
+                    Check(trace == (i == 0 ? 0 : i == 1 ? 1 : 11));
+                }
+                mark();
+                Check(trace == (i == 0 ? 1 : i == 1 ? 11 : 111));
+            }
+        }
         private static void Throw() => throw new InvalidOperationException("Step 19");
 
         private static void Check(bool success, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)

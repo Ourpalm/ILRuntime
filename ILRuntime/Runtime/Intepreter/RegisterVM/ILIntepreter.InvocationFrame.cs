@@ -79,14 +79,30 @@ namespace ILRuntime.Runtime.Intepreter
                 // Return refs come first so ExecuteNeo's Ret can RemoveRange the callee
                 // block without wiping them.
                 f.retRefBase = mStack.Count;
-                mStack.ExpandBySize(nf.ReturnRefCount);
-
-                f.calleeRefBase = mStack.Count;
-                mStack.ExpandBySize(nf.TotalRefSize);
+                f.calleeRefBase = f.retRefBase + nf.ReturnRefCount;
+                mStack.ExpandBySize(nf.ReturnRefCount + nf.TotalRefSize);
 
                 f.nextParamIdx = 0;
                 f.executed = false;
                 return f;
+            }
+
+            // Only for completed by-value callbacks on the same interpreter.
+            // The lease, caller boundary and aligned frame base stay unchanged.
+            internal void AdvanceDelegate(ILMethod target)
+            {
+                ref readonly var nf = ref target.CompiledFrame;
+                if (!executed || mStack.Count != calleeRefBase || intp.Stack.Frames.Count != frameDepth)
+                    throw new InvalidOperationException("Unbalanced callback frame.");
+                if (calleeRefBase != mStackBase)
+                    mStack.RemoveRange(mStackBase, calleeRefBase - mStackBase);
+                method = target;
+                retDst = nf.ReturnPrimitiveSize > 0 || nf.ReturnRefCount > 0
+                    ? frameBase + nf.TotalStructSize : null;
+                calleeRefBase = retRefBase + nf.ReturnRefCount;
+                mStack.ExpandBySize(nf.ReturnRefCount + nf.TotalRefSize);
+                nextParamIdx = 0;
+                executed = false;
             }
 
             // ---------------------------------------------------------------

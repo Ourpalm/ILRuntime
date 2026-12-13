@@ -40,8 +40,40 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         Value = 12,
     }
 
+    // One immutable description per Invoke site. Slot zero holds the delegate itself.
+    sealed class NeoDelegateLayout
+    {
+        internal readonly StackSlotInfo[] Slots;
+        internal readonly bool[] References;
+        internal readonly int ArgumentBytes;
+        internal readonly int PackedBytes;
+        internal readonly NeoNativeInvoker Native;
+        internal readonly bool RequiresMarshalling;
+
+        internal NeoDelegateLayout(IMethod signature, StackSlotInfo[] slots, Enviorment.AppDomain domain)
+        {
+            Slots = slots;
+            if (signature is CLRMethod clr) Native = domain.DelegateManager.GetNativeInvoker(clr);
+            References = new bool[slots.Length];
+            int bytes = 0;
+            bool packed = true;
+            for (int i = 1; i < slots.Length; i++)
+            {
+                var type = signature.Parameters[i - 1];
+                packed &= slots[i].RefCount == 0 && slots[i].Offset == slots[1].Offset + bytes;
+                bytes += slots[i].Size;
+                References[i] = !type.IsValueType && !type.IsByRef;
+                RequiresMarshalling |= !References[i] && slots[i].RefCount != 0;
+            }
+            PackedBytes = packed ? bytes : -1;
+            var last = slots[slots.Length - 1];
+            ArgumentBytes = last.Offset + last.Size;
+        }
+    }
+
     struct NeoCallParamMap
     {
+        public NeoDelegateLayout DelegateLayout;
         public ushort[] PrimitiveSrc;
         public ushort[] PrimitiveDst;
         public ushort[] PrimitiveSize;
@@ -84,6 +116,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         public NeoCallParamMap[] NeoCallParams;
         public NeoValueLayout[] NeoValueLayouts;
         public NeoValueLayout NeoReturnLayout;
+        public bool ReturnsByRef;
         public CLR.Method.ExceptionHandler[] NeoExceptionHandlers;
         public StackSlotInfo[] ParamInfos;
         public int ParamPrimitiveSize;
@@ -707,6 +740,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             // 3) Return value
             int retPrim = 0, retRef = 0;
             var retType = method.ReturnType;
+            frame.ReturnsByRef = retType != null && retType.IsByRef;
             if (retType != null && retType != appdomain.VoidType)
             {
                 int dummyOffset = 0, dummyRef = 0;

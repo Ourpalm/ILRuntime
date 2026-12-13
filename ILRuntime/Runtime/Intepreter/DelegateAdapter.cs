@@ -62,7 +62,7 @@ namespace ILRuntime.Runtime.Intepreter
 #if ENABLE_NEO_MODE
                 if ((method.HasThis || method.IsExtend) && instance != null)
                     ctx.PushObject(instance);
-                return NeoInvokeAndRead<TResult>(ref ctx, pTypes[0]);
+                return InvokeNeoChain<TResult, ValueTuple>(ref ctx, true, pTypes[0], default, null);
 #else
                 var esp = ILInvoke(ctx.Intepreter, ctx.ESP, ctx.ManagedStack);
                 ctx.SetInvoked(esp); 
@@ -148,7 +148,7 @@ namespace ILRuntime.Runtime.Intepreter
                 ctx.PushParameter(pTypes[0], p1);
 
 #if ENABLE_NEO_MODE
-                return NeoInvokeAndRead<TResult>(ref ctx, pTypes[1]);
+                return InvokeNeoChain<TResult, T1>(ref ctx, true, pTypes[1], p1, PushOne);
 #else
                 var esp = ILInvoke(ctx.Intepreter, ctx.ESP, ctx.ManagedStack);
                 ctx.SetInvoked(esp);
@@ -236,7 +236,7 @@ namespace ILRuntime.Runtime.Intepreter
                 ctx.PushParameter(pTypes[1], p2);
 
 #if ENABLE_NEO_MODE
-                return NeoInvokeAndRead<TResult>(ref ctx, pTypes[2]);
+                return InvokeNeoChain<TResult, (T1, T2)>(ref ctx, true, pTypes[2], (p1, p2), PushTwo);
 #else
                 var esp = ILInvoke(ctx.Intepreter, ctx.ESP, ctx.ManagedStack);
                 ctx.SetInvoked(esp);
@@ -327,7 +327,7 @@ namespace ILRuntime.Runtime.Intepreter
                 ctx.PushParameter(pTypes[2], p3);
 
 #if ENABLE_NEO_MODE
-                return NeoInvokeAndRead<TResult>(ref ctx, pTypes[3]);
+                return InvokeNeoChain<TResult, (T1, T2, T3)>(ref ctx, true, pTypes[3], (p1, p2, p3), PushThree);
 #else
                 var esp = ILInvoke(ctx.Intepreter, ctx.ESP, ctx.ManagedStack);
                 ctx.SetInvoked(esp);
@@ -419,7 +419,7 @@ namespace ILRuntime.Runtime.Intepreter
                 ctx.PushParameter(pTypes[3], p4);
 
 #if ENABLE_NEO_MODE
-                return NeoInvokeAndRead<TResult>(ref ctx, pTypes[4]);
+                return InvokeNeoChain<TResult, (T1, T2, T3, T4)>(ref ctx, true, pTypes[4], (p1, p2, p3, p4), PushFour);
 #else
                 var esp = ILInvoke(ctx.Intepreter, ctx.ESP, ctx.ManagedStack);
                 ctx.SetInvoked(esp);
@@ -504,7 +504,7 @@ namespace ILRuntime.Runtime.Intepreter
 #endif
                 ctx.PushParameter(pType, p1);
 #if ENABLE_NEO_MODE
-                NeoInvoke(ref ctx);
+                InvokeNeoChain<object, T1>(ref ctx, false, default, p1, PushOne);
 #else
                 ILInvoke(ctx.Intepreter, ctx.ESP, ctx.ManagedStack);
 #endif
@@ -589,7 +589,7 @@ namespace ILRuntime.Runtime.Intepreter
                 ctx.PushParameter(pTypes[0], p1);
                 ctx.PushParameter(pTypes[1], p2);
 #if ENABLE_NEO_MODE
-                NeoInvoke(ref ctx);
+                InvokeNeoChain<object, (T1, T2)>(ref ctx, false, default, (p1, p2), PushTwo);
 #else
                 ILInvoke(ctx.Intepreter, ctx.ESP, ctx.ManagedStack);
 #endif
@@ -676,7 +676,7 @@ namespace ILRuntime.Runtime.Intepreter
                 ctx.PushParameter(pTypes[1], p2);
                 ctx.PushParameter(pTypes[2], p3);
 #if ENABLE_NEO_MODE
-                NeoInvoke(ref ctx);
+                InvokeNeoChain<object, (T1, T2, T3)>(ref ctx, false, default, (p1, p2, p3), PushThree);
 #else
                 ILInvoke(ctx.Intepreter, ctx.ESP, ctx.ManagedStack);
 #endif
@@ -765,7 +765,7 @@ namespace ILRuntime.Runtime.Intepreter
                 ctx.PushParameter(pTypes[2], p3);
                 ctx.PushParameter(pTypes[3], p4);
 #if ENABLE_NEO_MODE
-                NeoInvoke(ref ctx);
+                InvokeNeoChain<object, (T1, T2, T3, T4)>(ref ctx, false, default, (p1, p2, p3, p4), PushFour);
 #else
                 ILInvoke(ctx.Intepreter, ctx.ESP, ctx.ManagedStack);
 #endif
@@ -857,7 +857,7 @@ namespace ILRuntime.Runtime.Intepreter
                 ctx.PushParameter(pTypes[3], p4);
                 ctx.PushParameter(pTypes[4], p5);
 #if ENABLE_NEO_MODE
-                NeoInvoke(ref ctx);
+                InvokeNeoChain<object, (T1, T2, T3, T4, T5)>(ref ctx, false, default, (p1, p2, p3, p4, p5), PushFive);
 #else
                 ILInvoke(ctx.Intepreter, ctx.ESP, ctx.ManagedStack);
 #endif
@@ -929,7 +929,7 @@ namespace ILRuntime.Runtime.Intepreter
 #if ENABLE_NEO_MODE
                 if ((method.HasThis || method.IsExtend) && instance != null)
                     ctx.PushObject(instance);
-                NeoInvoke(ref ctx);
+                InvokeNeoChain<object, ValueTuple>(ref ctx, false, default, default, null);
 #else
                 ILInvoke(ctx.Intepreter, ctx.ESP, ctx.ManagedStack);
 #endif
@@ -1085,49 +1085,55 @@ namespace ILRuntime.Runtime.Intepreter
         }
 
 #if ENABLE_NEO_MODE
-        internal void NeoInvoke(ref InvocationContext ctx)
+        protected delegate void PushArguments<T>(ref InvocationContext ctx, T args);
+
+        protected static void PushOne<T>(ref InvocationContext ctx, T value)
+            => ctx.PushParameter(InvocationContext.GetInvocationType<T>(), value);
+
+        protected static void PushTwo<A, B>(ref InvocationContext ctx, (A, B) args)
         {
-            InvokeNeoChain<object>(ref ctx, false, default);
+            PushOne(ref ctx, args.Item1);
+            PushOne(ref ctx, args.Item2);
         }
 
-        internal TResult NeoInvokeAndRead<TResult>(ref InvocationContext ctx, InvocationTypes retType)
+        protected static void PushThree<A, B, C>(ref InvocationContext ctx, (A, B, C) args)
         {
-            return InvokeNeoChain<TResult>(ref ctx, true, retType);
+            PushTwo(ref ctx, (args.Item1, args.Item2));
+            PushOne(ref ctx, args.Item3);
         }
 
-        TResult InvokeNeoChain<TResult>(ref InvocationContext ctx, bool hasResult, InvocationTypes retType)
+        protected static void PushFour<A, B, C, D>(ref InvocationContext ctx, (A, B, C, D) args)
         {
-            if (next == null)
-            {
-                ctx.Invoke();
-                return hasResult ? ctx.ReadResult<TResult>(retType) : default;
-            }
+            PushThree(ref ctx, (args.Item1, args.Item2, args.Item3));
+            PushOne(ref ctx, args.Item4);
+        }
 
-            int firstArgument = method.HasThis || method.IsExtend && instance != null ? 1 : 0;
-            var arguments = new object[method.ParameterCount - (method.HasThis ? 0 : firstArgument)];
-            for (int i = 0; i < arguments.Length; i++)
-                arguments[i] = ctx.ReadDelegateArgument(firstArgument + i);
+        protected static void PushFive<A, B, C, D, E>(ref InvocationContext ctx, (A, B, C, D, E) args)
+        {
+            PushFour(ref ctx, (args.Item1, args.Item2, args.Item3, args.Item4));
+            PushOne(ref ctx, args.Item5);
+        }
+
+        protected TResult InvokeNeoChain<TResult, TArgs>(ref InvocationContext ctx, bool hasResult,
+            InvocationTypes retType, TArgs arguments, PushArguments<TArgs> push)
+        {
+            // Keep the CLR arguments in their original types across all entries.
             ctx.Invoke();
-            TResult result = default;
             for (var entry = (DelegateAdapter)next; entry != null; entry = (DelegateAdapter)entry.next)
             {
-                var invocation = entry.BeginInvoke();
-                try
+                if (ctx.Domain == entry.appdomain)
+                    ctx.AdvanceDelegate(entry.method);
+                else
                 {
-                    if (entry.method.HasThis || entry.method.IsExtend && entry.instance != null)
-                        invocation.PushObject(entry.instance);
-                    foreach (var argument in arguments)
-                        invocation.PushObject(argument);
-                    invocation.Invoke();
-                    if (hasResult && entry.next == null)
-                        result = invocation.ReadResult<TResult>(retType);
+                    ctx.Dispose();
+                    ctx = entry.BeginInvoke();
                 }
-                finally
-                {
-                    invocation.Dispose();
-                }
+                if (entry.method.HasThis || entry.instance != null && entry.method.IsExtend)
+                    ctx.PushObject(entry.instance);
+                push?.Invoke(ref ctx, arguments);
+                ctx.Invoke();
             }
-            return result;
+            return hasResult ? ctx.ReadResult<TResult>(retType) : default;
         }
 #endif
 
@@ -1141,9 +1147,9 @@ namespace ILRuntime.Runtime.Intepreter
         unsafe StackObject* ILInvokeSub(ILIntepreter intp, StackObject* esp, AutoList mStack)
         {
 #if ENABLE_NEO_MODE
-            // Neo delegates dispatch through NeoInvoke on InvokeILMethod call sites, so
+            // Neo delegates dispatch through InvokeNeoChain on InvokeILMethod call sites, so
             // this StackObject-based path is unreachable in Neo mode.
-            throw new NotSupportedException("Neo mode: DelegateAdapter.ILInvokeSub is not used; delegate dispatch goes through InvocationFrame via NeoInvoke.");
+            throw new NotSupportedException("Neo mode: DelegateAdapter.ILInvokeSub is not used; delegate dispatch goes through InvokeNeoChain.");
 #else
             var ebp = esp;
             bool unhandled;
@@ -1354,7 +1360,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (ReferenceEquals(left, right))
                 return true;
             if (left is DelegateAdapter adapter)
-                return right is DelegateAdapter other ? adapter.Equals(other) : adapter.Equals(right as Delegate);
+                return right is DelegateAdapter other ? SameChain(adapter, other) : adapter.Equals(right as Delegate);
             if (right is DelegateAdapter rightAdapter)
                 return rightAdapter.Equals(left as Delegate);
             return (Delegate)left == (Delegate)right;
@@ -1362,16 +1368,19 @@ namespace ILRuntime.Runtime.Intepreter
 
         public virtual bool Equals(IDelegateAdapter adapter)
         {
-            if (!(adapter is DelegateAdapter other))
-                return false;
-            var left = this;
-            var right = other;
-            while (left != null && right != null && left.SameEntry(right))
+            return adapter is DelegateAdapter other && SameChain(this, other);
+        }
+
+        static bool SameChain(DelegateAdapter left, DelegateAdapter right)
+        {
+            while (!ReferenceEquals(left, right))
             {
+                if (left == null || right == null || !left.SameEntry(right))
+                    return false;
                 left = (DelegateAdapter)left.next;
                 right = (DelegateAdapter)right.next;
             }
-            return left == null && right == null;
+            return true;
         }
 
         public override bool Equals(object obj)

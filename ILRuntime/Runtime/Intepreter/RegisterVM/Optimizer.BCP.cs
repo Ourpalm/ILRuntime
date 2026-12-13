@@ -14,6 +14,50 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 {
     partial class Optimizer
     {
+#if ENABLE_NEO_MODE
+        // A scalar operation reads its operands before the store. When its only
+        // consumer moves the result back to an input, write that local directly.
+        // Keep the usual read barrier for calls, conversions, references and
+        // non-adjacent instructions (including inline boundaries).
+        static bool CanUpdateLocal(OpCodeR producer, short temporary, CodeBasicBlock block, int move, bool hasReturn)
+        {
+            if (producer.Register1 != temporary)
+                return false;
+            switch (producer.Code)
+            {
+                case OpCodeREnum.Add:
+                case OpCodeREnum.Sub:
+                case OpCodeREnum.Mul:
+                case OpCodeREnum.Div:
+                case OpCodeREnum.Div_Un:
+                case OpCodeREnum.Rem:
+                case OpCodeREnum.Rem_Un:
+                case OpCodeREnum.And:
+                case OpCodeREnum.Or:
+                case OpCodeREnum.Xor:
+                case OpCodeREnum.Shl:
+                case OpCodeREnum.Shr:
+                case OpCodeREnum.Shr_Un:
+                case OpCodeREnum.Neg:
+                case OpCodeREnum.Not:
+                    break;
+                default:
+                    return false;
+            }
+            for (int k = move + 1; k < block.FinalInstructions.Count; k++)
+            {
+                if (block.CanRemove.Contains(k)) continue;
+                var op = block.FinalInstructions[k];
+                if (GetOpcodeSourceRegister(ref op, hasReturn, out var a, out var b, out var c) &&
+                    (a == temporary || b == temporary || c == temporary))
+                    return false;
+                if (GetOpcodeDestRegister(ref op, out var dst) && dst == temporary)
+                    break;
+            }
+            return true;
+        }
+#endif
+
         public static void BackwardsCopyPropagation(List<CodeBasicBlock> blocks, bool hasReturn,short stackRegisterBegin)
         {
             foreach (var b in blocks)
@@ -71,7 +115,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             }
 
                             short ySrc, ySrc2, ySrc3;
-                            if (GetOpcodeSourceRegister(ref Y, hasReturn, out ySrc, out ySrc2, out ySrc3))
+                            if (GetOpcodeSourceRegister(ref Y, hasReturn, out ySrc, out ySrc2, out ySrc3)
+#if ENABLE_NEO_MODE
+                                && !(j == i - 1 && (ySrc == xDst || ySrc2 == xDst || ySrc3 == xDst)
+                                    && CanUpdateLocal(Y, xSrc, b, i, hasReturn))
+#endif
+                                )
                             {
                                 if (ySrc >= 0 && ySrc == xDst)
                                 {

@@ -230,6 +230,18 @@ public void TrimExcess()
 		}
 	}
 
+#if ENABLE_NEO_MODE
+    // Initialize large interpreter frames in place, without retaining a ref across a push.
+    internal ref T PushSlot()
+    {
+        if (_size == _array.Length)
+            Array.Resize(ref _array, _size == 0 ? 4 : 2 * _size);
+        return ref _array[_size++];
+    }
+
+    internal void DropTop() => _size--;
+#endif
+
 	public T Peek()
 	{
 		return _array[_size - 1];

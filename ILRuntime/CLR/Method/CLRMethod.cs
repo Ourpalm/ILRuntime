@@ -6,6 +6,10 @@ using ILRuntime.Runtime.Stack;
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+#if ENABLE_NEO_MODE
+using System.Threading;
+using ILRuntime.Runtime.Intepreter.RegisterVM;
+#endif
 using System.Text;
 
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
@@ -37,6 +41,29 @@ namespace ILRuntime.CLR.Method
         internal NeoNullableBinding NullableBinding { get; }
         Type deferredNullableReturn;
         bool neoSignatureValidated;
+        NeoReflectionLayout callLayout, constructorLayout;
+
+        sealed class NeoReflectionLayout
+        {
+            internal readonly StackSlotInfo[] Slots;
+            internal readonly int[] ByRef;
+
+            internal NeoReflectionLayout(CLRMethod method, bool newObject)
+            {
+                int offset = newObject ? 4 : !method.HasThis ? 0 : method.declaringType.IsValueType ? 8 : 4;
+                int refs = !newObject && method.HasThis && method.IsDelegateInvoke ? 1 : 0;
+                Slots = new StackSlotInfo[method.ParameterCount];
+                List<int> byRef = null;
+                for (int i = 0; i < Slots.Length; i++)
+                {
+                    var type = method.Parameters[i];
+                    Slots[i] = Optimizer.AllocateNeoCallParamSlot(type, ref offset, ref refs, method.appdomain);
+                    if (type.IsByRef)
+                        (byRef ??= new List<int>()).Add(i);
+                }
+                ByRef = byRef?.ToArray() ?? Array.Empty<int>();
+            }
+        }
 
         internal CLRMethod(MethodBase member, CLRType definition, IType returnType, List<IType> parameterTypes,
             NeoNullableBinding binding, CLRRedirectionDelegateNeo neoRedirection)
@@ -429,33 +456,32 @@ namespace ILRuntime.CLR.Method
             if (ReturnType.IsByRef)
                 throw new NotSupportedException("Neo CLR ref returns require a managed-pointer redirection; reflection cannot preserve their identity.");
             int paramCount = ParameterCount;
-            // Reflection can reenter the same CLRMethod through an IL callback.
-            object[] param = new object[paramCount];
-            int[] byrefOffsets = new int[paramCount];
+            var layout = isNewObj ? (constructorLayout ??= new NeoReflectionLayout(this, true))
+                                  : (callLayout ??= new NeoReflectionLayout(this, false));
+            // Keep one idle array per method. An overlapping invocation must not
+            // overwrite this call's arguments during marshalling or ref/out writeback.
+            object[] param = paramCount == 0 ? Array.Empty<object>() :
+                Interlocked.Exchange(ref invocationParam, null) ?? new object[paramCount];
             object instance = null;
             bool invoked = false;
             try
             {
-                int curPrim = isNewObj ? 4 : 0, curRef = 0;
                 if (!isNewObj && HasThis)
                 {
                     if (declaringType.IsValueType)
                     {
                         instance = interpreter.ReadAddress(*(int*)targetBase, *(int*)(targetBase + 4), declaringType, mStack);
-                        curPrim = 8;
                     }
                     else
                     {
-                        instance = ILIntepreter.ReadNeoReference(targetBase, ref curPrim, mStack);
-                        if (IsDelegateInvoke)
-                            curRef++;
+                        int offset = 0;
+                        instance = ILIntepreter.ReadNeoReference(targetBase, ref offset, mStack);
                     }
                 }
                 for (int i = 0; i < paramCount; i++)
                 {
                     var pt = Parameters[i];
-                    var slot = ILRuntime.Runtime.Intepreter.RegisterVM.Optimizer.AllocateNeoCallParamSlot(pt, ref curPrim, ref curRef, appdomain);
-                    byrefOffsets[i] = pt.IsByRef ? slot.Offset : -1;
+                    ref readonly var slot = ref layout.Slots[i];
                     byte* source = targetBase + slot.Offset;
                     param[i] = pt.IsByRef
                         ? interpreter.ReadAddress(*(int*)source, *(int*)(source + 4), pt.ElementType, mStack)
@@ -512,18 +538,27 @@ namespace ILRuntime.CLR.Method
             }
             finally
             {
-                if (invoked)
+                try
                 {
-                    for (int i = 0; i < paramCount; i++)
-                        if (byrefOffsets[i] >= 0)
+                    if (invoked)
+                    {
+                        foreach (int i in layout.ByRef)
                         {
-                            byte* address = targetBase + byrefOffsets[i];
+                            byte* address = targetBase + layout.Slots[i].Offset;
                             interpreter.WriteAddress(*(int*)address, *(int*)(address + 4), Parameters[i].ElementType, param[i], mStack);
                         }
-                    if (!isNewObj && HasThis && declaringType.IsValueType)
-                        interpreter.WriteAddress(*(int*)targetBase, *(int*)(targetBase + 4), declaringType, instance, mStack);
+                        if (!isNewObj && HasThis && declaringType.IsValueType)
+                            interpreter.WriteAddress(*(int*)targetBase, *(int*)(targetBase + 4), declaringType, instance, mStack);
+                    }
                 }
-                Array.Clear(param, 0, param.Length);
+                finally
+                {
+                    if (paramCount != 0)
+                    {
+                        Array.Clear(param, 0, paramCount);
+                        Volatile.Write(ref invocationParam, param);
+                    }
+                }
             }
         }
 #endif
