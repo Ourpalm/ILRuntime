@@ -745,6 +745,8 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                 case OpCodeREnum.Bgt_Un_I8:
                 case OpCodeREnum.Bge_I8:
                 case OpCodeREnum.Bge_Un_I8:
+                case OpCodeREnum.Beq_Ref:
+                case OpCodeREnum.Bne_Un_Ref:
                 case OpCodeREnum.Beq_I8:
                 case OpCodeREnum.Bne_Un_I8:
                 case OpCodeREnum.Blt_R4:

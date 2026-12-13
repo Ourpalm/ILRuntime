@@ -42,6 +42,9 @@ namespace ILRuntime.Runtime.Enviorment
         internal IType RuntimeType { get { return type; } set { type = value; } }
 
         #region IType Members
+#if ENABLE_NEO_MODE
+        public NeoValueLayout NeoValueLayout => RuntimeType.NeoValueLayout;
+#endif
 
         public IMethod GetMethod(string name, int paramCount, bool declaredOnly = false)
         {

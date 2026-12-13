@@ -4,7 +4,7 @@ using System.Collections.Generic;
 
 namespace ILRuntime.CLR.TypeSystem
 {
-    internal sealed class NeoValueLayout
+    public sealed class NeoValueLayout
     {
         internal readonly struct Reference
         {
@@ -19,12 +19,22 @@ namespace ILRuntime.CLR.TypeSystem
             }
         }
 
+        internal static NeoValueLayout GetOrCreate(IType type, ref NeoValueLayout storage)
+        {
+            var cached = System.Threading.Volatile.Read(ref storage);
+            if (cached != null) return cached;
+            var layout = new NeoValueLayout(type);
+            return System.Threading.Interlocked.CompareExchange(ref storage, layout, null) ?? layout;
+        }
+
+        internal readonly IType Type;
         internal readonly int Size, Alignment, ReferenceCount;
         internal readonly Reference[] References;
         internal readonly bool IsNullable;
 
         internal NeoValueLayout(IType type)
         {
+            Type = type;
             if (type.IsPrimitive || type.IsEnum)
             {
                 var storage = type is ILType ilEnum && ilEnum.IsEnum ? ilEnum.FieldTypes[0].TypeForCLR : type.TypeForCLR;
@@ -60,7 +70,7 @@ namespace ILRuntime.CLR.TypeSystem
                     for (int i = 0; i < fields.Length; i++)
                     {
                         var field = il.GetFieldOffset(il.FieldStartIndex + i);
-                        foreach (var reference in type.AppDomain.GetNeoValueLayout(fields[i]).References)
+                        foreach (var reference in fields[i].NeoValueLayout.References)
                             references.Add(new Reference(field.PrimitiveOffset + reference.Offset,
                                 field.ReferenceOffset + reference.Slot, reference.CopyBox));
                     }

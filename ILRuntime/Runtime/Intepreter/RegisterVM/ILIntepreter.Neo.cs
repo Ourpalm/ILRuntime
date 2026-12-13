@@ -24,20 +24,7 @@ namespace ILRuntime.Runtime.Intepreter
 {
     public unsafe partial class ILIntepreter
     {
-        sealed class NeoArrayElementType
-        {
-            internal IType Type;
-        }
-
-        static readonly ConditionalWeakTable<Array, NeoArrayElementType> neoArrayTypes =
-            new ConditionalWeakTable<Array, NeoArrayElementType>();
-
-        IType GetNeoArrayElementType(Array array)
-        {
-            if (neoArrayTypes.TryGetValue(array, out NeoArrayElementType entry))
-                return entry.Type;
-            return AppDomain.GetType(array.GetType().GetElementType());
-        }
+        IType GetClrArrayElementType(Array array) => AppDomain.GetType(array.GetType().GetElementType());
 
         static Array GetNeoArray(AutoList mStack, int index)
         {
@@ -85,10 +72,9 @@ namespace ILRuntime.Runtime.Intepreter
             Array array = GetNeoArray(mStack, objectIndex);
             CheckNeoArrayIndex(array, index);
             object value = array.GetValue(index);
-            IType elementType = GetNeoArrayElementType(array);
-            if (elementType is ILType enumType && enumType.IsEnum)
+            if (value is ILTypeInstance enumValue && enumValue.Type.IsEnum)
             {
-                var enumValue = (ILTypeInstance)value;
+                var enumType = enumValue.Type;
                 int enumSize = AppDomain.GetPrimitiveSize(enumType.FieldTypes[0]);
                 *(int*)dst = 0;
                 ref byte enumBytes = ref MemoryMarshal.GetReference(enumValue.Primitives.AsSpan());
@@ -106,7 +92,7 @@ namespace ILRuntime.Runtime.Intepreter
                     case OpCodeREnum.Ldelem_U1: *(int*)dst = unchecked((byte)Convert.ToInt32(value)); break;
                     case OpCodeREnum.Ldelem_I2: *(int*)dst = unchecked((short)Convert.ToInt32(value)); break;
                     case OpCodeREnum.Ldelem_U2: *(int*)dst = unchecked((ushort)Convert.ToInt32(value)); break;
-                    default: WriteNeoPrimitive(dst, elementType, value); break;
+                    default: WriteNeoPrimitive(dst, GetClrArrayElementType(array), value); break;
                 }
             }
         }
@@ -116,16 +102,16 @@ namespace ILRuntime.Runtime.Intepreter
         {
             Array array = GetNeoArray(mStack, objectIndex);
             CheckNeoArrayIndex(array, index);
-            IType elementType = GetNeoArrayElementType(array);
-            if (elementType is ILType ilType && ilType.IsValueType)
+            if (array is ILTypeInstance[] elements)
             {
-                var element = (ILTypeInstance)array.GetValue(index);
+                var element = elements[index];
+                var ilType = element.Type;
                 CopyFrameToIL(frameBase, ip->OperandOffset, ip->Operand3,
                     ilType.TotalPrimitiveSize, ilType.TotalReferenceCount,
                     mStack, frameRefBase, element);
             }
             else
-                array.SetValue(ReadNeoPrimitive(frameBase + ip->OperandOffset, elementType), index);
+                array.SetValue(ReadNeoPrimitive(frameBase + ip->OperandOffset, GetClrArrayElementType(array)), index);
         }
 
         void LoadNeoArrayIndirect(Array array, int index, OpCodeREnum code,
@@ -139,7 +125,7 @@ namespace ILRuntime.Runtime.Intepreter
                 case OpCodeREnum.Ldind_I2: *(int*)dst = unchecked((short)Convert.ToInt32(value)); return;
                 case OpCodeREnum.Ldind_U2: *(int*)dst = unchecked((ushort)Convert.ToInt32(value)); return;
                 case OpCodeREnum.Ldind_I:
-                    WriteNeoPrimitive(dst, GetNeoArrayElementType(array), value);
+                    WriteNeoPrimitive(dst, GetClrArrayElementType(array), value);
                     return;
                 case OpCodeREnum.Ldind_I4: *(int*)dst = Convert.ToInt32(value); return;
                 case OpCodeREnum.Ldind_U4: *(uint*)dst = Convert.ToUInt32(value); return;
@@ -157,18 +143,14 @@ namespace ILRuntime.Runtime.Intepreter
         void StoreNeoArrayIndirect(Array array, int index, OpCodeREnum code,
             byte* src, AutoList mStack)
         {
-            IType elementType = GetNeoArrayElementType(array);
             object value;
             if (code == OpCodeREnum.Stind_Ref)
             {
                 int sourceIndex = *(int*)src;
                 value = sourceIndex < 0 ? null : mStack[sourceIndex];
-                if (elementType is ILType ilElement && value != null &&
-                    (!(value is ILTypeInstance candidate) || !candidate.CanAssignTo(ilElement)))
-                    throw new ArrayTypeMismatchException();
             }
             else
-                value = ReadNeoPrimitive(src, elementType);
+                value = ReadNeoPrimitive(src, GetClrArrayElementType(array));
             try { array.SetValue(value, index); }
             catch (InvalidCastException) { throw new ArrayTypeMismatchException(); }
         }
@@ -344,8 +326,21 @@ namespace ILRuntime.Runtime.Intepreter
         }
 
         bool InvokeNeoPreparedCall(IMethod method, ref NeoCallParamMap map, byte* targetBase, AutoList refs,
-            int callerRefBase, byte* destination, int destinationRefBase, out bool unhandledException, int calleeRefBase)
+            int callerRefBase, byte* destination, int destinationRefBase, out bool unhandledException, int calleeRefBase,
+            int temporaryReturn = -1)
         {
+            if (map.TemporaryResult || map.ForwardResult && temporaryReturn >= 0)
+            {
+                // A forwarded result belongs to the caller's slot, not the retiring callee's slot.
+                var previous = stack.TemporaryResult;
+                stack.TemporaryResult = (destinationRefBase, map.ForwardResult ? temporaryReturn : destinationRefBase);
+                try
+                {
+                    return InvokeNeoCallTarget(method, false, targetBase, refs, destination, destinationRefBase,
+                        out unhandledException, calleeRefBase);
+                }
+                finally { stack.TemporaryResult = previous; }
+            }
             if (method.IsDelegateInvoke)
             {
                 int receiverIndex = *(int*)targetBase;
@@ -1122,6 +1117,7 @@ namespace ILRuntime.Runtime.Intepreter
             OpCodeR[] body = nf.NeoExecuteBody;
             AutoList mStack = stack.ManagedStack;
             int frameSize = nf.TotalStructSize;
+            int temporaryReturn = stack.TemporaryResult.Destination == retRefBase ? stack.TemporaryResult.Owner : -1;
             int totalRefSize = nf.TotalRefSize;
             int returnPrimitiveSize = nf.ReturnPrimitiveSize;
             int returnRefCount = nf.ReturnRefCount;
@@ -1234,7 +1230,15 @@ namespace ILRuntime.Runtime.Intepreter
                                 break;
                             case OpCodeREnum.Leave:
                             case OpCodeREnum.Leave_S:
-                                if (exceptionState == null) exceptionState = new NeoExceptionState(this, ehs);
+                                if (exceptionState == null)
+                                {
+                                    if (!NeoExceptionState.CrossesFinally(ehs, (int)(ip - ptr), ip->Operand))
+                                    {
+                                        ip = ptr + ip->Operand;
+                                        continue;
+                                    }
+                                    exceptionState = new NeoExceptionState(this, ehs);
+                                }
                                 ip = ptr + exceptionState.Leave((int)(ip - ptr), ip->Operand);
                                 EnterNeoExceptionTarget(exceptionState, frameDepth, frameBase, frameRefBase, totalRefSize, mStack);
                                 continue;
@@ -1835,7 +1839,6 @@ namespace ILRuntime.Runtime.Intepreter
                                         for (int i = 0; i < sz; i++)
                                             elements[i] = ilType.Instantiate(true);
                                     array = elements;
-                                    neoArrayTypes.Add(array, new NeoArrayElementType { Type = t });
                                 }
                                 else
                                     array = Array.CreateInstance(t.TypeForCLR, sz);
@@ -1950,11 +1953,20 @@ namespace ILRuntime.Runtime.Intepreter
                                 array = GetNeoArray(mStack, objIndex);
                                 sz = *(int*)(frameBase + ip->OperandOffset);
                                 CheckNeoArrayIndex(array, sz);
-                                t = AppDomain.GetType(ip->Operand2);
-                                if (t == null || GetNeoArrayElementType(array) != t)
-                                    throw new ArrayTypeMismatchException();
+                                t = nf.NeoValueLayouts[ip->Operand2].Type;
                                 dstIdx = frameRefBase + ip->Operand3;
-                                mStack[dstIdx] = array;
+                                if (t is ILType { IsValueType: true })
+                                {
+                                    // A struct element owns stable storage even across whole-element assignments.
+                                    mStack[dstIdx] = ((ILTypeInstance[])array)[sz];
+                                    sz = 0;
+                                }
+                                else
+                                {
+                                    if (!(array is ILTypeInstance[]) && array.GetType().GetElementType() != t.TypeForCLR)
+                                        throw new ArrayTypeMismatchException();
+                                    mStack[dstIdx] = array;
+                                }
                                 *(int*)(frameBase + ip->DstOffset) = dstIdx;
                                 *(int*)(frameBase + ip->DstOffset + 4) = sz;
                                 break;
@@ -1973,12 +1985,14 @@ namespace ILRuntime.Runtime.Intepreter
                                 sz = *(int*)(frameBase + ip->OperandOffset);
                                 CheckNeoArrayIndex(array, sz);
                                 otherObject = array.GetValue(sz);
-                                t = GetNeoArrayElementType(array);
-                                if (t is ILType valueType && valueType.IsValueType)
+                                var loadLayout = nf.NeoValueLayouts[ip->Operand2];
+                                t = loadLayout.Type;
+                                if (t is ILType { IsValueType: true })
                                 {
-                                    CopyILToFrame((ILTypeInstance)otherObject, frameBase, ip->DstOffset,
-                                        ip->Operand3, valueType.TotalPrimitiveSize,
-                                        valueType.TotalReferenceCount, mStack, frameRefBase);
+                                    var element = (ILTypeInstance)otherObject;
+                                    fixed (byte* bytes = element.Primitives)
+                                        CopyNeoValue(loadLayout, bytes, element.ManagedObjects, 0,
+                                            frameBase + ip->DstOffset, mStack, frameRefBase + ip->Operand3);
                                 }
                                 else if (!t.IsValueType)
                                 {
@@ -2081,31 +2095,20 @@ namespace ILRuntime.Runtime.Intepreter
                                         "Neo stelem.ref source index {0} exceeds mStack count {1}.",
                                         srcIdx, mStack.Count));
                                 otherObject = srcIdx < 0 ? null : mStack[srcIdx];
-                                if (mStack[objIndex] is ILTypeInstance[])
-                                {
-                                    array = GetNeoArray(mStack, objIndex);
-                                    CheckNeoArrayIndex(array, sz);
-                                    t = GetNeoArrayElementType(array);
-                                    if (t is ILType ilElement && otherObject != null &&
-                                        (!(otherObject is ILTypeInstance candidate) || !candidate.CanAssignTo(ilElement)))
-                                        throw new ArrayTypeMismatchException();
-                                    try { array.SetValue(otherObject, sz); }
-                                    catch (InvalidCastException) { throw new ArrayTypeMismatchException(); }
-                                }
-                                else
-                                    ((object[])mStack[objIndex])[sz] = otherObject;
+                                ((object[])mStack[objIndex])[sz] = otherObject;
                                 break;
                             case OpCodeREnum.Stelem_Any:
                                 array = GetNeoArray(mStack, *(int*)(frameBase + ip->DstOffset));
                                 sz = *(int*)(frameBase + ip->SrcOffset);
                                 CheckNeoArrayIndex(array, sz);
-                                t = GetNeoArrayElementType(array);
-                                if (t is ILType structType && structType.IsValueType)
+                                var storeLayout = nf.NeoValueLayouts[ip->Operand2];
+                                t = storeLayout.Type;
+                                if (t is ILType { IsValueType: true })
                                 {
-                                    var element = (ILTypeInstance)array.GetValue(sz);
-                                    CopyFrameToIL(frameBase, ip->OperandOffset, ip->Operand3,
-                                        structType.TotalPrimitiveSize, structType.TotalReferenceCount,
-                                        mStack, frameRefBase, element);
+                                    var element = ((ILTypeInstance[])array)[sz];
+                                    fixed (byte* bytes = element.Primitives)
+                                        CopyNeoValue(storeLayout, frameBase + ip->OperandOffset, mStack,
+                                            frameRefBase + ip->Operand3, bytes, element.ManagedObjects, 0);
                                 }
                                 else if (!t.IsValueType)
                                 {
@@ -2114,11 +2117,7 @@ namespace ILRuntime.Runtime.Intepreter
                                         throw new InvalidProgramException(string.Format(
                                             "Neo stelem.ref source index {0} exceeds mStack count {1}.", srcIdx, mStack.Count));
                                     otherObject = srcIdx < 0 ? null : mStack[srcIdx];
-                                    if (t is ILType ilElement && otherObject != null &&
-                                        (!(otherObject is ILTypeInstance candidate) || !candidate.CanAssignTo(ilElement)))
-                                        throw new ArrayTypeMismatchException();
-                                    try { array.SetValue(otherObject, sz); }
-                                    catch (InvalidCastException) { throw new ArrayTypeMismatchException(); }
+                                    ((object[])array)[sz] = otherObject;
                                 }
                                 else if (t.IsEnum)
                                     array.SetValue(ReadNeoPrimitive(frameBase + ip->OperandOffset, t), sz);
@@ -2474,6 +2473,18 @@ namespace ILRuntime.Runtime.Intepreter
                             case OpCodeREnum.Brfalse:
                             case OpCodeREnum.Brfalse_S:
                                 if (!ReadNeoBranchCondition(frameBase + ip->DstOffset, ip->Operand2))
+                                {
+                                    ip = ptr + ip->Operand;
+                                    continue;
+                                }
+                                break;
+                            case OpCodeREnum.Beq_Ref:
+                            case OpCodeREnum.Bne_Un_Ref:
+                                dstIdx = *(int*)(frameBase + ip->DstOffset);
+                                srcIdx = *(int*)(frameBase + ip->SrcOffset);
+                                obj = dstIdx >= 0 ? mStack[dstIdx] : null;
+                                otherObject = srcIdx >= 0 ? mStack[srcIdx] : null;
+                                if (ReferenceEquals(obj, otherObject) == (code == OpCodeREnum.Beq_Ref))
                                 {
                                     ip = ptr + ip->Operand;
                                     continue;
@@ -3181,7 +3192,7 @@ namespace ILRuntime.Runtime.Intepreter
                                     }
 
                                     if (!InvokeNeoPreparedCall(targetMethod, ref map, targetBase, mStack, frameRefBase,
-                                        retDstPtr, targetRetRefBase, out unhandledException, calleeRefBase))
+                                        retDstPtr, targetRetRefBase, out unhandledException, calleeRefBase, temporaryReturn))
                                         return null;
 
                                     ip++;
@@ -3354,6 +3365,26 @@ namespace ILRuntime.Runtime.Intepreter
                                     int targetRetRefBase = ip->Register1 >= 0 ? frameRefBase + ip->Operand3 : -1;
                                     IMethod actualMethod = targetMethod.IsDelegateInvoke ? targetMethod :
                                         ResolveNeoGenericCallvirtTarget(ip, targetMethod, targetBase, mStack);
+
+                                    if (map.InterfaceSources != null && actualMethod is ILMethod implementation)
+                                    {
+                                        // A boxed struct needs an 8-byte ref this, unlike the interface's object slot.
+                                        int receiver = *(int*)targetBase;
+                                        int start = (int)(newEsp - stackBase);
+                                        using (var call = InvocationFrame.Begin(this, implementation, start))
+                                        {
+                                            if (implementation.DeclearingType.IsValueType) call.PushByRefSlot(receiver, 0);
+                                            else call.PushObject(mStack[receiver]);
+                                            for (int p = 1; p < map.InterfaceSources.Length; p++)
+                                            {
+                                                ref readonly var source = ref map.InterfaceSources[p];
+                                                call.WriteValue(p, frameBase + source.Offset, mStack, frameRefBase + source.RefOffset);
+                                            }
+                                            if (!call.ExecuteTo(retDstPtr, targetRetRefBase, out unhandledException)) return null;
+                                        }
+                                        ip++;
+                                        continue;
+                                    }
 
                                     // Ref allocation is deferred until after virtual dispatch since
                                     // the actual callee's TotalRefSize can differ from targetMethod's.
@@ -4334,7 +4365,7 @@ namespace ILRuntime.Runtime.Intepreter
                                         WriteNullable(frameBase + ip->DstOffset, unboxedNullable, obj, mStack, frameRefBase + dstRefOffset);
                                     else
                                     {
-                                        var owner = new NeoValueOwner(unboxedNullable, AppDomain.GetNeoValueLayout(unboxedNullable));
+                                        var owner = new NeoValueOwner(unboxedNullable, unboxedNullable.NeoValueLayout);
                                         fixed (byte* bytes = owner.Bytes)
                                             WriteNullable(bytes, unboxedNullable, obj, owner.References, 0);
                                         int anchor = frameRefBase + dstRefOffset;

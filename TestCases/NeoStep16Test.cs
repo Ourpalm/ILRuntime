@@ -44,6 +44,37 @@ namespace TestCases
                 throw new Exception("IL struct array copy failed");
         }
 
+        static void ReplaceFirst<T>(T[] values, T value) => values[0] = value;
+        static T ReadFirst<T>(T[] values) => values[0];
+
+        public static void NeoStep16StableElementAddress()
+        {
+            var values = new NeoStep16Value[1];
+            ref var element = ref values[0];
+            ReplaceFirst(values, new NeoStep16Value { Number = 4, Text = "first" });
+            if (element.Number != 4 || element.Text != "first")
+                throw new Exception("Array replacement detached the element reference");
+            element = new NeoStep16Value { Number = 8, Text = "second" };
+            var copy = ReadFirst(values);
+            element.Number++;
+            if (copy.Number != 8 || copy.Text != "second" || values[0].Number != 9)
+                throw new Exception("Array address or value copy lost");
+        }
+
+        sealed class OtherReference { }
+
+        public static void NeoStep16ErasedReferenceArray()
+        {
+            object[] values = new NeoStep16Reference[1];
+            var other = new OtherReference();
+            values[0] = other;
+            if (values[0] != other) throw new Exception("Lost IL reference identity");
+            if (values[0] == new OtherReference()) throw new Exception("Distinct IL instances compared equal");
+            ref object element = ref values[0];
+            element = null;
+            if (values[0] != null) throw new Exception("Detached reference slot");
+        }
+
         public static void NeoStep16Bounds()
         {
             int[] values = new int[1];

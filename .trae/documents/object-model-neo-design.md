@@ -1259,7 +1259,7 @@ unsafe static void Enumerator_MoveNext_Neo(ILIntepreter intp, byte* frameBase, A
 | 数组类型 | 存储方式 |
 |---------|---------|
 | CLR 类型数组（int[], string[], Vector3[] 等） | CLR 原生数组 |
-| IL 引用类型数组（MyILClass[]） | `object[]`，元素为 ILTypeInstance |
+| IL 引用类型数组（MyILClass[]） | `ILTypeInstance[]`，元素为 IL 实例引用或 null |
 | IL 值类型数组（MyILStruct[]） | `ILTypeInstance[]`，元素为独立 ILTypeInstance 对象 |
 
 ### 22.2 IL 值类型数组选择 ILTypeInstance[] 的原因
@@ -1267,6 +1267,10 @@ unsafe static void Enumerator_MoveNext_Neo(ILIntepreter intp, byte* frameBase, A
 紧凑 byte[] 布局虽然缓存友好，但 ILArray 不是 CLR Array，无法直接传给期望 `Array`/`T[]` 参数的 CLR API。保持 `ILTypeInstance[]` 则天然兼容所有 CLR 数组操作。新 Object Model 下每个 ILTypeInstance 已使用紧凑 byte[] Primitives，单元素字段访问的性能提升已有保障。数组级紧凑优化可作为后续优化点。
 
 ### 22.3 元素访问语义
+
+JIT 将 `ldelem.any`、`stelem.any` 和 `ldelema` 的闭合元素布局写入 `CompiledFrame.NeoValueLayouts`。运行时不维护数组实例到 IL 类型的映射。IL 引用数组共享 CLR 表示，依赖编译器保证 IL 类型兼容性。通过 `object[]` 写入另一种 IL 实例时不会额外检查 `CanAssignTo`。CLR 原生数组仍遵循实际存储类型的限制。
+
+`ldelema` 对 IL 值类型直接引用预分配的元素实例，偏移为零。整值赋值通过 `CopyNeoValue` 更新该实例，已有引用继续指向同一存储。引用类型和 CLR 元素使用数组与索引定位。
 
 - `ldelem` 基本类型数组（int[] 等）：直接读值写到帧 byte 区域
 - `ldelem` 引用类型数组：返回元素的 mStack index
@@ -1364,129 +1368,15 @@ Legacy 用 `ObjectType` 枚举区分 FieldReference/ArrayReference，Neo 不需�
 
 ---
 
-## 26. Async/Await 与 ValueTask（已确定）
+## 26. Async/Await 与宿主异步库
 
-### 26.1 问题
+Neo 保留 IL 状态机的真实类型。接口分派先解析具体实现，值类型通过 Step 18.2 的 Ref Slot 原位执行。CLR 受约束泛型调用使用实现 IAsyncStateMachine 的原生表示。无需注册跨域继承适配器。
 
-C# 编译器为 async 方法生成 struct state machine + 实现 `IAsyncStateMachine` 接口。在 ILRuntime 中：
-- IL struct 实现 CLR 接口 → 正常路径触发 CrossBindingAdapter 查找 + boxing
-- `AsyncValueTaskMethodBuilder<T>.Start(ref TSM)` 等方法带泛型约束 `where TSM : IAsyncStateMachine` → 按接口传递 → 反复 box/unbox + writeback
-- ValueTask 的零分配优势完全丧失
+闭合 ILType 和 CLRType 通过 IType.NeoValueLayout 按需创建并持有各自的布局。状态机 ILType 另行持有 AsyncTargets，缓存 MoveNext 和 SetStateMachine 的调用目标。缓存生命周期与所属域的类型实例一致。
 
-### 26.2 核心方案：Builder 全量重定向 + Adapter 绕过
+同步 MoveNext 借用现有帧，首次挂起前通过 NeoValueLayout、CopyNeoValue 和 NeoValueOwner 保存 struct，后续回调通过 InvocationFrame 访问同一存储。class 直接持有原 ILTypeInstance。Builder 字段的原位修改须对调用者和恢复后的状态机同时可见。
 
-**原则**：通过 CLR Redirection 拦截 `AsyncValueTaskMethodBuilder<T>` / `AsyncTaskMethodBuilder<T>` / `AsyncTaskMethodBuilder` 的所有关键方法，使 state machine 永远不作为 `IAsyncStateMachine` 接口传给 CLR 侧，从而完全绕过 CrossBindingAdapter。
-
-State machine 始终作为帧上值类型存在（同步路径），或以 `initializeCLRInstance: false` 方式搬到堆上（异步路径），不触发 adapter 创建。
-
-### 26.3 执行流程
-
-```
-IL async method Bar() 被调用:
-  编译器生成的代码等价于:
-    SM sm = default;
-    sm.<>t__builder = AsyncValueTaskMethodBuilder<T>.Create();
-    sm.<>1__state = -1;
-    sm.<>t__builder.Start(ref sm);
-    return sm.<>t__builder.Task;
-
-Neo 执行时:
-  sm 在 Bar() 帧上作为普通值类型 slot（flat bytes）
-  所有 builder 方法被 CLR Redirection 拦截 ↓
-```
-
-### 26.4 Builder 方法重定向
-
-| Builder 方法 | 重定向行为 |
-|-------------|-----------|
-| `Create()` | 返回空 builder（无操作） |
-| `Start<TSM>(ref sm)` | 直接调用 sm.MoveNext()（通过 Ref Slot 传 this，ExecuteNeo），不经 CLR 泛型约束 |
-| `AwaitUnsafeOnCompleted<TA, TSM>(ref awaiter, ref sm)` | 首次挂起时：帧→堆拷贝 + 创建 ILAsyncContext（见 26.5） |
-| `AwaitOnCompleted<TA, TSM>(ref awaiter, ref sm)` | 同上（带 ExecutionContext capture） |
-| `SetResult(T)` | 同步：标记到帧上 builder 字段；异步：`context.core.SetResult(result)` |
-| `SetException(Exception)` | 同步：记录异常；异步：`context.core.SetException(ex)` |
-| `Task` getter | 同步完成：`new ValueTask<T>(result)`；异步：`new ValueTask<T>(context, token)` |
-| `SetStateMachine(IAsyncStateMachine)` | 空操作 |
-
-### 26.5 异步路径：帧→堆拷贝
-
-首次 `AwaitUnsafeOnCompleted` 被调用时（state machine 真正挂起）：
-
-```csharp
-// 在重定向 handler 中：
-// sm 当前在帧上（通过 Ref Slot 访问），帧还活着，数据安全
-var heapSM = new ILTypeInstance(smType, initializeCLRInstance: false);  // 不创建 adapter！
-CopyBlock(heapSM.Primitives, frameSMData, smPrimitiveSize);
-// 引用字段也拷贝到 heapSM.ManagedObjects
-for (int i = 0; i < smRefCount; i++)
-    heapSM.ManagedObjects[i] = mStack[smRefBase + i];
-
-// 创建 context
-var context = new ILAsyncContext<T>();
-context.stateMachine = heapSM;
-context.moveNextMethod = smType.GetMethod("MoveNext");
-
-// 注册 continuation
-awaiter.UnsafeOnCompleted(context.MoveNextDelegate);
-```
-
-关键：`initializeCLRInstance: false` 确保不触发 `CrossBindingAdaptor.CreateCLRInstance()`——heapSM 永远只被 ILAsyncContext 内部持有，不暴露给 CLR 侧。
-
-### 26.6 ILAsyncContext<T>
-
-```csharp
-class ILAsyncContext<T> : IValueTaskSource<T>, IAsyncStateMachine
-{
-    ILTypeInstance stateMachine;
-    ILMethod moveNextMethod;
-    ManualResetValueTaskSourceCore<T> core;
-
-    // CLR continuation 回调入口
-    void IAsyncStateMachine.MoveNext()
-    {
-        // 从 AppDomain 的 intp 池中获取（线程安全）
-        var intp = domain.GetOrCreateInterpreter();
-        intp.ExecuteNeo(moveNextMethod, /* 以 heapSM 为 this */...);
-        domain.ReleaseInterpreter(intp);
-    }
-
-    // IValueTaskSource<T>
-    T GetResult(short token) => core.GetResult(token);  // token 不匹配直接抛异常
-    ValueTaskSourceStatus GetStatus(short token) => core.GetStatus(token);
-    void OnCompleted(...) => core.OnCompleted(...);
-}
-```
-
-### 26.7 开销总结
-
-| 路径 | 分配 | 与 native C# 对比 |
-|------|------|------------------|
-| 同步完成（所有 awaited task 已完成） | **0** | 一致 |
-| 真正异步挂起 | 2（ILTypeInstance for heapSM + ILAsyncContext） | native C# 也是 1-2 次分配 |
-| ValueTask 在方法间传递 | 0（值类型 CopyBlock） | 一致 |
-| await ValueTask 取结果 | 0 | 一致 |
-
-### 26.8 线程安全
-
-- state machine（ILTypeInstance）字段无竞争：async 状态机不变量保证同一时刻只有一个 MoveNext 在跑
-- `ManualResetValueTaskSourceCore` 内部用 `Interlocked.CompareExchange` 处理 SetResult 与 OnCompleted 的竞争
-- ILIntepreter 获取：通过 AppDomain 的 intp 池（类似现有的 CLR→IL 回调路径：delegate、协程等）
-
-### 26.9 覆盖范围
-
-同一方案适用于所有 async 返回类型：
-
-| 返回类型 | Builder | ILAsyncContext 实现 |
-|---------|---------|-------------------|
-| `ValueTask<T>` | `AsyncValueTaskMethodBuilder<T>` | `IValueTaskSource<T>` |
-| `ValueTask` | `AsyncValueTaskMethodBuilder` | `IValueTaskSource` |
-| `Task<T>` | `AsyncTaskMethodBuilder<T>` | 内部持有 `TaskCompletionSource<T>` |
-| `Task` | `AsyncTaskMethodBuilder` | 内部持有 `TaskCompletionSource` |
-| 自定义 Builder | 用户注册对应的 Redirection | 按具体 builder API 适配 |
-
-### 26.10 不池化 ILAsyncContext 的原因
-
-`IValueTaskSource` 规范要求 GetResult 只调用一次，池化归还时机理论上正确。但实际存在竞争窗口：OnCompleted 注册的 ExecutionContext 回调可能延迟执行，归还后被新使用者覆盖。为避免复杂的线程安全问题，默认不池化——异步路径已经有 2 次堆分配，多少一次不影响大局。同步路径（主要性能关注点）始终零分配。
+宿主 Builder 负责 continuation、异常、完成通知及调度。系统 Task、ValueTask 与自定义库走同一调用模式。热更自定义 awaiter 和迭代器协议另行处理。
 
 ---
 

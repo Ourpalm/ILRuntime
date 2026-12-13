@@ -47,6 +47,15 @@ namespace ILRuntime.Runtime.Intepreter
                 this.handlers = handlers ?? new ExceptionHandler[0];
             }
 
+            internal static bool CrossesFinally(ExceptionHandler[] handlers, int address, int target)
+            {
+                if (handlers != null)
+                    foreach (var h in handlers)
+                        if (h.HandlerType == ExceptionHandlerType.Finally && InTry(h, address) && !InTry(h, target))
+                            return true;
+                return false;
+            }
+
             static bool InTry(ExceptionHandler h, int address)
                 => address >= h.TryStart && address <= h.TryEnd;
             static bool InHandler(ExceptionHandler h, int address)

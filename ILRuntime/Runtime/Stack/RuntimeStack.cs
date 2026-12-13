@@ -43,6 +43,47 @@ namespace ILRuntime.Runtime.Stack
             Dispose();
         }
 
+#if ENABLE_NEO_MODE
+        // Scratch boxes are private to this interpreter and indexed by the owning managed slot.
+        internal (int Destination, int Owner) TemporaryResult = (-1, -1);
+        (object Box, Action<object> Clear)[] ResultBoxes;
+
+        // A copied value may transfer its existing boxes to durable storage.
+        internal void DetachTemporaryResults(AutoList roots)
+        {
+            if (ResultBoxes == null) return;
+            for (int i = 0; i < ResultBoxes.Length; i++)
+            {
+                var box = ResultBoxes[i].Box;
+                if (box == null) continue;
+                for (int j = 0; j < roots.Count; j++)
+                    if (ReferenceEquals(box, roots[j]))
+                    {
+                        ResultBoxes[i] = default;
+                        break;
+                    }
+            }
+        }
+
+        internal object StoreTemporary<T>(int slot, T value) where T : struct
+        {
+            if (ResultBoxes == null || slot >= ResultBoxes.Length)
+                Array.Resize(ref ResultBoxes, Math.Max(16, 2 * slot + 1));
+            ref var entry = ref ResultBoxes[slot];
+            if (entry.Box is T)
+                System.Runtime.CompilerServices.Unsafe.Unbox<T>(entry.Box) = value;
+            else
+                entry = (value, box => System.Runtime.CompilerServices.Unsafe.Unbox<T>(box) = default);
+            return entry.Box;
+        }
+
+        internal void ClearTemporaryResults()
+        {
+            if (ResultBoxes == null) return;
+            foreach (var entry in ResultBoxes)
+                if (entry.Box != null) entry.Clear(entry.Box);
+        }
+#endif
         public StackObject* StackBase
         {
             get

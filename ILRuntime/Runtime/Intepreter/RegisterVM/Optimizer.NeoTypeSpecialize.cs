@@ -214,8 +214,13 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         {
                             // Register1 is a source for these branches; already remapped by the loop
                             // prologue via GetOpcodeSourceRegister/ReplaceOpcodeSource.
-                            short r1 = op.Register1;
-                            op.Code = GetTypedBranchOpcode(NormalizeBranchOpcode(op.Code), InferPrimTag(GetRegisterTypeFromList(currentTypes, r1), appdomain));
+                            var branch = NormalizeBranchOpcode(op.Code);
+                            var left = GetRegisterTypeFromList(currentTypes, op.Register1);
+                            if ((branch == OpCodeREnum.Beq || branch == OpCodeREnum.Bne_Un) &&
+                                (IsNeoReferenceType(left) || IsNeoReferenceType(GetRegisterTypeFromList(currentTypes, op.Register2))))
+                                op.Code = branch == OpCodeREnum.Beq ? OpCodeREnum.Beq_Ref : OpCodeREnum.Bne_Un_Ref;
+                            else
+                                op.Code = GetTypedBranchOpcode(branch, InferPrimTag(left, appdomain));
                         }
                         break;
                     case OpCodeREnum.Addi:
@@ -309,7 +314,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         hasResult = true;
                         break;
                     case OpCodeREnum.Ldfld_Ref:
-                        resultType = appdomain.ObjectType;
+                        resultType = op.Operand == 0 ? appdomain.ObjectType : appdomain.GetType(op.Operand);
                         hasResult = true;
                         break;
                     case OpCodeREnum.Ldind_I:

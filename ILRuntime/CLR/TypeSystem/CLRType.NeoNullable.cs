@@ -120,7 +120,7 @@ namespace ILRuntime.CLR.TypeSystem
 
             internal NullableLayout(IType type)
             {
-                Payload = type.AppDomain.GetNeoValueLayout(type);
+                Payload = type.NeoValueLayout;
                 Alignment = Payload.Alignment;
                 ResultSize = Payload.Size;
                 if (type.IsPrimitive || type.IsEnum)

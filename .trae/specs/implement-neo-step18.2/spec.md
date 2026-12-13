@@ -48,7 +48,7 @@ Nullable 和普通内联 IL struct 在 Neo 自有存储中共用赋值、`initob
 | `foreach` 的 struct enumerator | 值布局、原位接收者、类型化调用 | 具体枚举器与 CLR 接口分派和适配。C# `yield return` 的 class 状态机另行考虑 |
 | `Span<T>` / `ReadOnlySpan<T>` | Ref Slot、拥有者和借用生存期 | 区间、元素访问、只读传播及具体来源支持 |
 
-闭合共享布局由所属 AppDomain 按 IType 缓存。对含引用的值，在复制字节和托管根之后，使用布局中展平的字段字节偏移和引用槽偏移修补目标绝对索引。
+闭合共享布局由所属域内的 ILType 或 CLRType 实例持有，通过 IType.NeoValueLayout 访问。对含引用的值，在复制字节和托管根之后，使用布局中展平的字段字节偏移和引用槽偏移修补目标绝对索引。
 
 ## 验证记录
 

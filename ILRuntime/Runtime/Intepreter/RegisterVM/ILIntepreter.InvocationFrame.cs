@@ -45,7 +45,7 @@ namespace ILRuntime.Runtime.Intepreter
             int nextParamIdx;
             bool executed;
 
-            internal static InvocationFrame Begin(ILIntepreter intp, ILMethod method, int frameStartOffset = 0)
+            internal static InvocationFrame Begin(ILIntepreter intp, ILMethod method, int frameStartOffset = 0, object receiverRoot = null)
             {
                 var stack = intp.Stack;
                 var mStack = stack.ManagedStack;
@@ -57,6 +57,8 @@ namespace ILRuntime.Runtime.Intepreter
                 f.method = method;
                 f.mStack = mStack;
                 f.mStackBase = mStack.Count;
+                // An exception handler can trim all roots beyond the callee's reserved slots.
+                if (receiverRoot != null) mStack.Add(receiverRoot);
                 f.frameDepth = stack.Frames.Count;
                 f.savedValueTypePointer = stack.ValueTypeStackPointer;
                 stack.ResetValueTypePointer();
@@ -121,7 +123,7 @@ namespace ILRuntime.Runtime.Intepreter
                 var type = GetParamType(index);
                 if (NeoValueLayout.IsInlineValue(type))
                 {
-                    CopyNeoValue(type.AppDomain.GetNeoValueLayout(type), source, sourceRefs, sourceRefBase,
+                    CopyNeoValue(type.NeoValueLayout, source, sourceRefs, sourceRefBase,
                         destination, mStack, calleeRefBase + slot.RefOffset);
                     return;
                 }

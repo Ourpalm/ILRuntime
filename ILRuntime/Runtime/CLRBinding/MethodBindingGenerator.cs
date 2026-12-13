@@ -74,6 +74,10 @@ namespace ILRuntime.Runtime.CLRBinding
                     }
 
                     var param = i.GetGenericArguments();
+#if ENABLE_NEO_MODE
+                    bool nativeState = param.Last() == typeof(Async.ILAsyncStateMachine);
+                    if (nativeState) sb.AppendLine("#if ENABLE_NEO_MODE");
+#endif
                     StringBuilder sb2 = new StringBuilder();
                     sb2.Append("{");
                     bool first = true;
@@ -129,6 +133,9 @@ namespace ILRuntime.Runtime.CLRBinding
                     }
                 }
             }");
+#if ENABLE_NEO_MODE
+                    if (nativeState) sb.AppendLine("#endif");
+#endif
                 }
                 else
                 {
@@ -252,15 +259,45 @@ namespace ILRuntime.Runtime.CLRBinding
             sb.AppendLine("        {");
             sb.AppendLine("            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;");
             sb.AppendLine("            int __curPrim = 0;");
-            bool hasNullableArgument = Array.Exists(param, p => Nullable.GetUnderlyingType(p.ParameterType) != null);
-            if (hasNullableArgument)
+#if ENABLE_NEO_MODE
+            if (i.IsGenericMethod && i.GetGenericArguments().Last() == typeof(Async.ILAsyncStateMachine) &&
+                (i.Name == "Start" || i.Name == "AwaitOnCompleted" || i.Name == "AwaitUnsafeOnCompleted"))
+            {
+                sb.AppendLine($"            ref var builder = ref __intp.NeoReceiver<{typeClsName}>(__frameBase, __mStack);");
+                sb.AppendLine($"            var state = ILRuntime.Runtime.Async.AsyncBuilderBinding.GetStateMachine(__intp, __method, __frameBase + {param.Length * 8}, __mStack);");
+                if (param.Length == 1)
+                    sb.AppendLine("            builder.Start(ref state);");
+                else
+                {
+                    var awaiter = i.GetGenericArguments()[0];
+                    awaiter.GetClassName(out _, out var name, out _);
+                    if (awaiter.IsValueType)
+                    {
+                        sb.AppendLine($"            ref var awaiter = ref __intp.NeoReceiver<{name}>(__frameBase + 8, __mStack);");
+                        sb.AppendLine($"            builder.{i.Name}(ref awaiter, ref state);");
+                    }
+                    else
+                    {
+                        sb.AppendLine($"            var awaiter = __intp.ReadRef<{name}>(__frameBase + 8, __mStack);");
+                        sb.AppendLine($"            try {{ builder.{i.Name}(ref awaiter, ref state); }}");
+                        sb.AppendLine("            finally { __intp.WriteRef(__frameBase + 8, __mStack, awaiter); }");
+                    }
+                }
+                sb.AppendLine("        }");
+                return;
+            }
+#endif
+            bool hasStructArgument = Array.Exists(param, p => p.ParameterType.IsValueType &&
+                !p.ParameterType.IsEnum && !p.ParameterType.IsPrimitive);
+            if (hasStructArgument)
                 sb.AppendLine(i.IsStatic || type.IsValueType ? "            int __curRef = 0;" : "            int __curRef = 1;");
             
             if (!i.IsStatic)
             {
                 if (type.IsValueType)
                 {
-                    sb.AppendLine(string.Format("            {0} instance_of_this_method = __intp.ReadRef<{0}>(__frameBase, __mStack);", typeClsName));
+                    sb.AppendLine($"            {typeClsName} __copy = default;");
+                    sb.AppendLine("            ref var instance_of_this_method = ref __intp.NeoBoundReceiver(__frameBase, __mStack, ref __copy, out bool __commit);");
                     sb.AppendLine("            __curPrim = 8;");
                 }
                 else
@@ -272,7 +309,7 @@ namespace ILRuntime.Runtime.CLRBinding
             for (int j = 0; j < param.Length; j++)
             {
                 var p = param[j];
-                if (hasNullableArgument && !p.ParameterType.IsByRef)
+                if (hasStructArgument && !p.ParameterType.IsByRef)
                 {
                     p.ParameterType.GetClassName(out _, out var realName, out _);
                     string name = isMultiArr ? "a" + (j + 1) : "@" + p.Name;
@@ -289,8 +326,8 @@ namespace ILRuntime.Runtime.CLRBinding
                     p.ParameterType.AppendArgumentCodeNeo(sb, j + 1, p.Name, valueTypeBinders, isMultiArr, p.IsOut);
             }
 
-            bool writeBackThis = !i.IsStatic && type.IsValueType;
-            bool writeBack = writeBackThis || Array.Exists(param, p => p.ParameterType.IsByRef);
+            bool valueReceiver = !i.IsStatic && type.IsValueType;
+            bool writeBack = valueReceiver || Array.Exists(param, p => p.ParameterType.IsByRef);
             if (writeBack)
             {
                 sb.AppendLine("            try");
@@ -423,8 +460,8 @@ namespace ILRuntime.Runtime.CLRBinding
                 sb.AppendLine("            }");
                 sb.AppendLine("            finally");
                 sb.AppendLine("            {");
-                if (writeBackThis)
-                    sb.AppendLine("                __intp.WriteRef(__frameBase, __mStack, instance_of_this_method);");
+                if (valueReceiver)
+                    sb.AppendLine("                if (__commit) __intp.WriteRef(__frameBase, __mStack, __copy);");
                 for (int j = 0; j < param.Length; j++)
                     if (param[j].ParameterType.IsByRef && !param[j].IsIn)
                     {
@@ -875,8 +912,13 @@ namespace ILRuntime.Runtime.CLRBinding
 
                 sb.AppendLine("#if ENABLE_NEO_MODE");
                 GenerateMethodWraperCode_Neo(sb, type, i, idx, typeClsName, valueTypeBinders, isMultiArr, isProperty, param, genericArguments);
-                sb.AppendLine("#else");
-                GenerateMethodWraperCode_Legacy(sb, type, i, idx, typeClsName, valueTypeBinders, isMultiArr, isProperty, param, paramCnt, domain, forceInstanceTypeName, genericArguments);
+#if ENABLE_NEO_MODE
+                if (!i.IsGenericMethod || i.GetGenericArguments().Last() != typeof(Async.ILAsyncStateMachine))
+#endif
+                {
+                    sb.AppendLine("#else");
+                    GenerateMethodWraperCode_Legacy(sb, type, i, idx, typeClsName, valueTypeBinders, isMultiArr, isProperty, param, paramCnt, domain, forceInstanceTypeName, genericArguments);
+                }
                 sb.AppendLine("#endif");
                 
                 sb.AppendLine();

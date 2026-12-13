@@ -59,14 +59,22 @@ namespace ILRuntime.Runtime.Generated
             System_Int64_Binding.Register(app);
             System_Byte_Binding.Register(app);
             System_Char_Binding.Register(app);
+            // These legacy snapshots emit default awaiters and omit struct results in Neo.
+            // The Step 20 validation project generates and compiles current bindings separately.
+#if !ENABLE_NEO_MODE
             System_Runtime_CompilerServices_AsyncTaskMethodBuilder_Binding.Register(app);
             System_Runtime_CompilerServices_AsyncTaskMethodBuilder_1_Int32_Binding.Register(app);
+#endif
             System_Runtime_CompilerServices_AsyncVoidMethodBuilder_Binding.Register(app);
+#if !ENABLE_NEO_MODE
             System_Threading_Tasks_Task_Binding.Register(app);
+#endif
             System_Collections_Generic_List_1_Int32_Binding.Register(app);
+#if !ENABLE_NEO_MODE
             System_Runtime_CompilerServices_TaskAwaiter_Binding.Register(app);
             System_Threading_Tasks_Task_1_Int32_Binding.Register(app);
             System_Runtime_CompilerServices_TaskAwaiter_1_Int32_Binding.Register(app);
+#endif
             System_Collections_IDictionary_Binding.Register(app);
             System_Collections_ObjectModel_ReadOnlyCollection_1_Int32_Binding.Register(app);
             System_Collections_Generic_IEnumerator_1_Int32_Binding.Register(app);
@@ -78,11 +86,15 @@ namespace ILRuntime.Runtime.Generated
             ILRuntime_Runtime_Enviorment_AppDomain_Binding.Register(app);
             ILRuntimeTest_TestFramework_TestCLRBinding_Binding.Register(app);
             ILRuntimeTest_TestFramework_MissingType_Binding.Register(app);
+#if !ENABLE_NEO_MODE
             System_Runtime_CompilerServices_AsyncTaskMethodBuilder_1_ILTypeInstance_Binding.Register(app);
+#endif
             System_Collections_Generic_Dictionary_2_Int32_List_1_ILTypeInstance_Binding.Register(app);
             System_Collections_Generic_List_1_ILTypeInstance_Binding.Register(app);
+#if !ENABLE_NEO_MODE
             System_Threading_Tasks_Task_1_ILTypeInstance_Binding.Register(app);
             System_Runtime_CompilerServices_TaskAwaiter_1_ILTypeInstance_Binding.Register(app);
+#endif
             ILRuntimeTest_TestFramework_DelegateTest_Binding.Register(app);
             ILRuntimeTest_TestFramework_IntDelegate_Binding.Register(app);
             System_Func_3_ILTypeInstance_String_String_Binding.Register(app);

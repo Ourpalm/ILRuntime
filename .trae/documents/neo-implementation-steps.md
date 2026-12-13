@@ -906,26 +906,16 @@ Neo 支持常规委托构造、IL 与 CLR 双向调用、多播以及从 IL 侧�
 
 ---
 
-## Step 20: Async/Await
+## Step 20: 原生接口调用和 Async/Await
 
-**目标**: 实现 Builder 全量重定向 + ILAsyncContext 的异步执行模型。
+1. 扩展 CLR 接口实现解析与 constrained 调用，复用已有接口表和 Ref Slot。
+2. 生成强类型 Binding，直接操作可寻址的 CLR 值接收者。
+3. 复用 Step 18.2 的布局、独立存储和复制，以及 Step 19 的回调基础，支持原生状态机表示、首次挂起和恢复。
+4. 按签名处理宿主 Builder 的状态机泛型约束，执行宿主原始实现。
 
-**内容**:
-1. `AsyncValueTaskMethodBuilder<T>` / `AsyncTaskMethodBuilder<T>` / `AsyncTaskMethodBuilder` 所有方法注册 Neo Redirection
-2. `Start<TSM>(ref sm)` → 直接调 sm.MoveNext()（通过 Ref Slot）
-3. `AwaitUnsafeOnCompleted` → 帧→堆拷贝（`new ILTypeInstance(initializeCLRInstance:false)`）+ 创建 ILAsyncContext
-4. 实现 `ILAsyncContext<T>` : `IValueTaskSource<T>, IAsyncStateMachine`
-5. SetResult / SetException 分同步/异步路径
-6. Task getter 分同步完成/异步路径
+验证四种标准返回类型、自定义宿主库、嵌套挂起、异常与取消。测量优化后同步 ValueTask 和模拟枚举器的分配。完整迭代器留待后续。
 
-**依赖**: Step 13（Box/Unbox）, Step 17（Ref/Out）, Step 18.2（值布局、状态机字段搬运与原位调用）, Step 19（委托，continuation）
-
-**验证方式**:
-- 同步完成的 async 方法（所有 await 的 task 已完成）→ 零分配
-- 真正异步挂起的方法 → 正确恢复并返回结果
-- ValueTask<T> 和 Task<T> 两种返回类型
-- 异步方法中的异常传播
-- 嵌套 async 调用
+实现边界、分配实测和复现命令见 [Step 20 交接](../specs/implement-neo-step20/handoff.md)。
 
 ---
 

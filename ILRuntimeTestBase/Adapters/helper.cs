@@ -26,7 +26,11 @@ namespace ILRuntimeTest.TestFramework
             app.RegisterCrossBindingAdaptor(new TestClass4Adaptor());
             app.RegisterCrossBindingAdaptor(new IDisposableAdapter());
             app.RegisterCrossBindingAdaptor(new ClassInheritanceTest2Adaptor());
+#if ENABLE_NEO_MODE
+            app.RegisterNeoInterface(typeof(INeoCursor<int>));
+#else
             app.RegisterCrossBindingAdaptor(new IAsyncStateMachineClassInheritanceAdaptor());
+#endif
             // value type register
 
             app.RegisterValueTypeBinder(typeof(TestVector3), new TestVector3Binder());

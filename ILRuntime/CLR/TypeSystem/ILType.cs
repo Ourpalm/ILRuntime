@@ -57,6 +57,21 @@ namespace ILRuntime.CLR.TypeSystem
         List<ILMethod> constructors;
         IType [] fieldTypes;
 #if ENABLE_NEO_MODE
+        NeoValueLayout neoValueLayout;
+        public NeoValueLayout NeoValueLayout => NeoValueLayout.GetOrCreate(this, ref neoValueLayout);
+
+        Runtime.Async.AsyncTargets asyncTargets;
+        internal Runtime.Async.AsyncTargets AsyncTargets
+        {
+            get
+            {
+                var cached = System.Threading.Volatile.Read(ref asyncTargets);
+                if (cached != null) return cached;
+                var targets = new Runtime.Async.AsyncTargets(this);
+                return System.Threading.Interlocked.CompareExchange(ref asyncTargets, targets, null) ?? targets;
+            }
+        }
+
         ILTypeFieldOffset[] fieldOffsets;
         ILTypeFieldOffset[] staticFieldOffsets;
         IMethod[] neoVTable;
@@ -599,6 +614,21 @@ namespace ILRuntime.CLR.TypeSystem
                     }
                 }
 
+                if (!IsInterface)
+                {
+                    if (BaseType is ILType parent && parent.neoVTableSlots != null)
+                        foreach (var pair in parent.neoVTableSlots)
+                            if (pair.Key is CLRMethod inherited && inherited.DeclearingType.IsInterface)
+                                slotMap[pair.Key] = pair.Value;
+                    if (Implements != null)
+                        foreach (var contract in Implements)
+                            if (contract is CLRType clr && appdomain.IsNeoInterface(clr.TypeForCLR))
+                            {
+                                MapNeoContract(clr, slots, slotMap);
+                                foreach (var inherited in clr.TypeForCLR.GetInterfaces())
+                                    MapNeoContract(appdomain.GetType(inherited), slots, slotMap);
+                            }
+                }
                 neoVTable = slots.ToArray();
                 neoVTableSlots = slotMap;
                 neoInterfaceOffsets = interfaceOffsets;
@@ -1044,6 +1074,10 @@ namespace ILRuntime.CLR.TypeSystem
                     if ( interfaces [ i ] is CLRType && firstCLRInterface == null )
                     {
                         CrossBindingAdaptor adaptor;
+#if ENABLE_NEO_MODE
+                        if (appdomain.IsNeoInterface(interfaces[i].TypeForCLR))
+                            continue;
+#endif
                         if ( appdomain.CrossBindingAdaptors.TryGetValue ( interfaces [ i ].TypeForCLR, out adaptor ) )
                         {
                             interfaces [ i ] = adaptor;
@@ -1353,6 +1387,37 @@ namespace ILRuntime.CLR.TypeSystem
 #endif
         }
 
+#if ENABLE_NEO_MODE
+        void MapNeoContract(IType contract, List<IMethod> slots, Dictionary<IMethod, int> slotMap)
+        {
+            foreach (var member in contract.GetMethods())
+            {
+                if (!IsNeoVTableCandidate(member)) continue;
+                ILMethod implementation = null;
+                for (ILType type = this; type != null && implementation == null; type = type.BaseType as ILType)
+                {
+                    // MethodImpl metadata identifies explicit implementations, including closed generic names.
+                    foreach (var group in type.methods.Values)
+                        foreach (var candidate in group)
+                            if (candidate.Definition.HasOverrides)
+                                foreach (var reference in candidate.Definition.Overrides)
+                                    if (reference.Name == member.Name &&
+                                        appdomain.GetMethod(reference, type, candidate, out _) == member)
+                                        implementation = candidate;
+                    implementation ??= type.GetMethod(member.Name, member.Parameters, null, member.ReturnType, true) as ILMethod;
+                }
+                if (implementation == null) throw new MissingMethodException(FullName, member.Name);
+                AddNeoVTableSlot(implementation, slots, slotMap);
+                slotMap[member] = slotMap[implementation];
+            }
+        }
+
+        internal ILMethod ResolveNeoContract(IMethod method)
+        {
+            if (!TryGetNeoVTableSlot(method, out int slot)) throw new MissingMethodException(FullName, method.Name);
+            return (ILMethod)neoVTable[slot];
+        }
+#endif
         internal IMethod GetDelegateVirtualMethod(IMethod method)
         {
             return method.DeclearingType is ILType iface && iface.IsInterface

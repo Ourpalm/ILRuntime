@@ -15,7 +15,7 @@ namespace ILRuntime.Runtime.Intepreter
 {
     public unsafe partial class ILIntepreter
     {
-        sealed class NeoValueOwner
+        internal sealed class NeoValueOwner
         {
             static readonly AutoList EmptyReferences = new AutoList(0);
 
@@ -45,7 +45,7 @@ namespace ILRuntime.Runtime.Intepreter
         internal static void RebaseNeoValueReferences(IType type, byte* value, AutoList refs, int refBase)
         {
             if (!type.IsPrimitive && !type.IsEnum)
-                RelocateNeoValue(type.AppDomain.GetNeoValueLayout(type), value, refs, refBase, false);
+                RelocateNeoValue(type.NeoValueLayout, value, refs, refBase, false);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

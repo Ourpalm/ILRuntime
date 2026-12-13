@@ -23,6 +23,10 @@ namespace ILRuntime.CLR.TypeSystem
 {
     public sealed unsafe partial class CLRType : IType
     {
+#if ENABLE_NEO_MODE
+        NeoValueLayout neoValueLayout;
+        public NeoValueLayout NeoValueLayout => NeoValueLayout.GetOrCreate(this, ref neoValueLayout);
+#endif
         Type clrType;
         bool isPrimitive, isValueType, isEnum;
         Dictionary<string, List<CLRMethod>> methods;

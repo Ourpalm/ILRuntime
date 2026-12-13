@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../../TestCases/NeoStep20Test.cs" />
+    <Reference Include="ILRuntimeTestBase"><HintPath>../../../../TestCases/bin/Debug/netstandard2.1/ILRuntimeTestBase.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

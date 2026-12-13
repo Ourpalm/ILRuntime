@@ -470,7 +470,7 @@ namespace ILRuntime.Runtime.CLRBinding
             }
             else if (type.IsValueType)
             {
-                sb.AppendLine("            // TODO: CLR value type return in reflection fallback: Step 13");
+                sb.AppendLine("            if (__retDst != null) __intp.WriteNeoStructResult(__method, __retDst, __mStack, __retRefBase, result_of_this_method);");
             }
             else
             {

@@ -1505,8 +1505,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case OpCodeREnum.Clt_Un_I8: case OpCodeREnum.Clt_Un_R4: case OpCodeREnum.Clt_Un_R8: return OpCodeREnum.Clt_Un;
 
                 // Two-source typed branches
-                case OpCodeREnum.Beq_I8: case OpCodeREnum.Beq_R4: case OpCodeREnum.Beq_R8: return OpCodeREnum.Beq;
-                case OpCodeREnum.Bne_Un_I8: case OpCodeREnum.Bne_Un_R4: case OpCodeREnum.Bne_Un_R8: return OpCodeREnum.Bne_Un;
+                case OpCodeREnum.Beq_Ref: case OpCodeREnum.Beq_I8: case OpCodeREnum.Beq_R4: case OpCodeREnum.Beq_R8: return OpCodeREnum.Beq;
+                case OpCodeREnum.Bne_Un_Ref: case OpCodeREnum.Bne_Un_I8: case OpCodeREnum.Bne_Un_R4: case OpCodeREnum.Bne_Un_R8: return OpCodeREnum.Bne_Un;
                 case OpCodeREnum.Blt_I8: case OpCodeREnum.Blt_R4: case OpCodeREnum.Blt_R8: return OpCodeREnum.Blt;
                 case OpCodeREnum.Blt_Un_I8: case OpCodeREnum.Blt_Un_R4: case OpCodeREnum.Blt_Un_R8: return OpCodeREnum.Blt_Un;
                 case OpCodeREnum.Bgt_I8: case OpCodeREnum.Bgt_R4: case OpCodeREnum.Bgt_R8: return OpCodeREnum.Bgt;

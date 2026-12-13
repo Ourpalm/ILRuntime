@@ -1018,5 +1018,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
         Unbox_NullableFrame,
         EventAdd,
         EventRemove,
+        Beq_Ref,
+        Bne_Un_Ref,
     }
 }

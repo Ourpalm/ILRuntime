@@ -286,6 +286,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     case OpCodeREnum.Ble_Un:
                     case OpCodeREnum.Bge:
                     case OpCodeREnum.Bge_Un:
+                    case OpCodeREnum.Beq_Ref:
+                    case OpCodeREnum.Bne_Un_Ref:
                     case OpCodeREnum.Beq_I8:
                     case OpCodeREnum.Bne_Un_I8:
                     case OpCodeREnum.Blt_I8:
@@ -462,7 +464,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             if (op.Code == OpCodeREnum.Unbox_NullableFrame)
                             {
                                 var type = (CLRType)domain.GetType(op.Operand);
-                                var layout = domain.GetNeoValueLayout(type);
+                                var layout = type.NeoValueLayout;
                                 var slot = CreateNeoTemporarySlot(ref frame, layout.Size, layout.Alignment, layout.ReferenceCount);
                                 if (AlignNeoCallOffset(slot.Offset + slot.Size, 8) <= ushort.MaxValue &&
                                     slot.RefOffset + slot.RefCount <= ushort.MaxValue)
@@ -625,6 +627,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         {
                             short r1 = op.Register1;
                             op.Operand3 = localInfos[r1].RefOffset;
+                            if (op.Code == OpCodeREnum.Ldelem_Any || op.Code == OpCodeREnum.Ldelema)
+                                op.Operand2 = CacheNeoValueLayout(domain.GetType(op.Operand2), ref valueLayouts);
                             if (op.Code == OpCodeREnum.Ldelema)
                             {
                                 op.Operand3 = frame.TotalRefSize++;
@@ -645,6 +649,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         {
                             short valueReg = op.Register3;
                             op.Operand3 = localInfos[valueReg].RefOffset;
+                            if (op.Code == OpCodeREnum.Stelem_Any)
+                                op.Operand2 = CacheNeoValueLayout(domain.GetType(op.Operand2), ref valueLayouts);
                             LowerR1R2R3(ref op, localInfos);
                         }
                         break;
@@ -908,7 +914,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 List<ushort> refSrc = new List<ushort>();
                                 List<ushort> refDst = new List<ushort>();
                                 List<(NeoValueLayout, StackSlotInfo, int)> valueArguments = null;
-                                bool hasNullableArguments = false;
+                                bool needsArgumentRoots = false;
                                 int managedArgumentCount = 0;
 
                                 for (int p = 0; p < pCnt; p++)
@@ -918,7 +924,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                     var dstInfo = paramInfos[dstIndex];
                                     managedArgumentCount = Math.Max(managedArgumentCount, dstInfo.RefOffset + dstInfo.RefCount);
                                     var argumentType = frame.LocalTypes[srcRegs[p]];
-                                    hasNullableArguments |= argumentType is CLRType { IsNeoNullable: true } && !argumentType.IsByRef;
+                                    needsArgumentRoots |= argumentType is CLRType argument && !argument.IsByRef &&
+                                        (argument.IsNeoNullable || dstInfo.RefCount > 0 && argument.IsValueType &&
+                                         argument.StructStorage == StructStorage.Inline);
 
                                     if (srcInfo.IsRef != dstInfo.IsRef)
                                         throw new InvalidProgramException(
@@ -937,7 +945,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                     if (targetMethod is ILMethod && dstInfo.RefCount != 0 && NeoValueLayout.IsInlineValue(argumentType))
                                     {
                                         valueArguments ??= new List<(NeoValueLayout, StackSlotInfo, int)>();
-                                        valueArguments.Add((domain.GetNeoValueLayout(argumentType), dstInfo, srcInfo.RefOffset));
+                                        valueArguments.Add((argumentType.NeoValueLayout, dstInfo, srcInfo.RefOffset));
                                     }
                                     else
                                     {
@@ -950,10 +958,16 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 }
 
                                 NeoCallParamMap map = new NeoCallParamMap();
+                                if (targetMethod is CLRMethod member && member.DeclearingType.IsInterface &&
+                                    domain.IsNeoInterface(member.DeclearingType.TypeForCLR) && op.Code == OpCodeREnum.Callvirt)
+                                {
+                                    map.InterfaceSources = new StackSlotInfo[pCnt];
+                                    for (int p = 0; p < pCnt; p++) map.InterfaceSources[p] = localInfos[srcRegs[p]];
+                                }
                                 if (targetMethod.IsDelegateInvoke && targetMethod.HasThis && !isNewobj)
                                     map.DelegateLayout = new NeoDelegateLayout(targetMethod, paramInfos, domain);
                                 map.ValueArguments = valueArguments?.ToArray();
-                                if (targetMethod.IsDelegateInvoke || hasNullableArguments ||
+                                if (targetMethod.IsDelegateInvoke || needsArgumentRoots ||
                                     targetMethod is CLRMethod bound && bound.NullableBinding != null)
                                     map.ManagedArgumentCount = managedArgumentCount;
                                 if (primSrc.Count > 0)
@@ -982,7 +996,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 if (isValueNewobj)
                                 {
                                     var targetSlot = localInfos[op.Register1];
-                                    map.NewobjLayout = domain.GetNeoValueLayout(constructedType);
+                                    map.NewobjLayout = constructedType.NeoValueLayout;
                                     var slot = CreateNeoTemporarySlot(ref frame, targetSlot.Size,
                                         map.NewobjLayout.Alignment, targetSlot.RefCount);
                                     map.NewobjScratch = slot;
@@ -1084,7 +1098,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         static int CacheNeoValueLayout(IType type, ref List<NeoValueLayout> layouts)
         {
             layouts ??= new List<NeoValueLayout>();
-            var layout = type.AppDomain.GetNeoValueLayout(type);
+            var layout = type.NeoValueLayout;
             int index = layouts.IndexOf(layout);
             if (index >= 0)
                 return index;

@@ -74,6 +74,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
     struct NeoCallParamMap
     {
         public NeoDelegateLayout DelegateLayout;
+        public StackSlotInfo[] InterfaceSources;
+        public bool TemporaryResult, ForwardResult;
         public ushort[] PrimitiveSrc;
         public ushort[] PrimitiveDst;
         public ushort[] PrimitiveSize;
@@ -323,6 +325,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         }
                         else
                             needInitOjb = lt.VariableType.IsValueType && !lt.VariableType.IsPrimitive;
+#if ENABLE_NEO_MODE
+                        // A boxed local fully defined on every incoming path needs no temporary default box.
+                        if (needInitOjb && appdomain.GetType(lt.VariableType, declaringType, method)
+                            is CLRType { StructStorage: StructStorage.Boxed })
+                            needInitOjb = false;
+#endif
                         if (needInitOjb || CheckNeedInitObj(b, r, method.ReturnType != method.AppDomain.VoidType, visitedBlocks))
                         {
                             OpCodeR code = new OpCodeR();
@@ -560,6 +568,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             frame.NeoExecuteBody = (OpCodeR[])frame.CodeBody.Clone();
             BuildNeoExceptionHandlers(ref frame, addr);
             Optimizer.LowerNeoOffsets(ref frame, appdomain, method.ReturnType != appdomain.VoidType);
+            Async.AsyncTemporaries.Mark(method, ref frame);
             // CodeBody exists only to feed Optimizer.InlineMethod when this method is later
             // considered as an inline callee. Methods above the inline threshold will never
             // qualify, so drop the pre-lowered copy to halve the JIT-time memory footprint.
@@ -748,7 +757,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 retPrim = dummyOffset;
                 retRef = dummyRef;
                 if (retRef != 0 && NeoValueLayout.IsInlineValue(retType))
-                    frame.NeoReturnLayout = appdomain.GetNeoValueLayout(retType);
+                    frame.NeoReturnLayout = retType.NeoValueLayout;
             }
             frame.ReturnPrimitiveSize = retPrim;
             frame.ReturnRefCount = retRef;
@@ -1165,6 +1174,30 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             hasConstrained = lst[constrainIdx].Code == OpCodeREnum.Constrained;
                         }
 #if ENABLE_NEO_MODE
+                        if (hasConstrained && m is CLRMethod contract && contract.DeclearingType.IsInterface &&
+                            appdomain.GetType(lst[constrainIdx].Operand) is IType { IsValueType: true } receiver &&
+                            appdomain.IsNeoInterface(contract.DeclearingType.TypeForCLR))
+                        {
+                            if (receiver is ILType ilReceiver)
+                                m = ilReceiver.ResolveNeoContract(contract);
+                            else
+                            {
+                                var mapping = receiver.TypeForCLR.GetInterfaceMap(contract.DeclearingType.TypeForCLR);
+                                int slot = Array.IndexOf(mapping.InterfaceMethods, contract.MethodInfo);
+                                if (slot < 0) throw new MissingMethodException(receiver.FullName, contract.Name);
+                                var implementation = mapping.TargetMethods[slot];
+                                if (implementation.DeclaringType != receiver.TypeForCLR)
+                                    throw new NotSupportedException($"Default interface implementation: {implementation}");
+                                m = new CLRMethod(implementation, (CLRType)receiver, appdomain);
+                            }
+                            appdomain.CacheMethod(m);
+                            op.Operand2 = m.GetHashCode();
+                            op.Code = OpCodeREnum.Call;
+                            isILMethod = m is ILMethod;
+                            lst.RemoveAt(constrainIdx);
+                            block.InstructionMapping.Remove(constrainIdx);
+                            hasConstrained = false;
+                        }
                         if (hasConstrained && appdomain.GetType(lst[constrainIdx].Operand) is CLRType { IsNeoNullable: true } nullable &&
                             nullable.GetVirtualMethod(m) is CLRMethod overrideMethod && overrideMethod.NullableBinding != null)
                         {
@@ -1520,6 +1553,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case Code.Stelem_R8:
                 case Code.Stelem_Ref:
                 case Code.Stelem_Any:
+#if ENABLE_NEO_MODE
+                    if (code.Code == Code.Stelem_Any)
+                        op.Operand2 = method.GetTypeTokenHashCode(token);
+#endif
                     op.Register1 = (short)(baseRegIdx - 3);
                     op.Register2 = (short)(baseRegIdx - 2);
                     op.Register3 = (short)(baseRegIdx - 1);
@@ -1638,6 +1675,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             {
                                 op.Operand2 = offset.PrimitiveOffset;
                                 op.Operand3 = offset.ReferenceOffset;
+                            }
+                            if (op.Code == OpCodeREnum.Ldfld_Ref && fieldType.IsValueType)
+                            {
+                                appdomain.CacheType(fieldType);
+                                op.Operand = fieldType.GetHashCode();
                             }
                             // Candidate only. LowerNeoOffsets makes the final receiver
                             // decision from StackSlotInfo.IsRef:

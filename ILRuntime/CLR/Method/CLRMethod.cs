@@ -522,7 +522,7 @@ namespace ILRuntime.CLR.Method
                             if (!(instance is Reflection.ILRuntimeWrapperType))
                                 instance = declaringType.TypeForCLR.CheckCLRTypes(instance);
                             if (instance == null)
-                                throw new NullReferenceException();
+                                throw new NullReferenceException($"Null receiver for {def.DeclaringType}.{def.Name}");
                         }
                         invoked = true;
                         res = def.Invoke(instance, param);
@@ -702,6 +702,19 @@ namespace ILRuntime.CLR.Method
             }
         }
 
+#if ENABLE_NEO_MODE
+        internal static CLRMethod BindNative(CLRType builder, MethodInfo native, IType[] arguments, List<IType> signature,
+            Func<CLRMethod, CLRRedirectionDelegateNeo> bind)
+        {
+            var method = new CLRMethod(native, builder, builder.AppDomain)
+            {
+                genericArguments = arguments,
+                parameters = signature
+            };
+            if (method.RedirectionNeo == null) method.redirectNeo = bind(method);
+            return method;
+        }
+#endif
         public IMethod MakeGenericMethod(IType[] genericArguments)
         {
             Type[] p = new Type[genericArguments.Length];

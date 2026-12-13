@@ -175,7 +175,7 @@ namespace ILRuntime.Runtime.Intepreter
             return ref value;
         }
 
-        ref byte ResolveNeoValueAddress(int index, int offset, int size, int refCount, AutoList refs,
+        internal ref byte ResolveNeoValueAddress(int index, int offset, int size, int refCount, AutoList refs,
             out AutoList ownerRefs, out int referenceBase, object anchoredOwner = null)
         {
             referenceBase = 0;
@@ -198,12 +198,6 @@ namespace ILRuntime.Runtime.Intepreter
             }
 
             var anchor = anchoredOwner ?? refs[index];
-            if (anchor is ILTypeInstance[] elements && GetNeoArrayElementType(elements).IsValueType)
-            {
-                CheckNeoArrayIndex(elements, offset);
-                anchor = elements[offset];
-                offset = 0;
-            }
             if (anchor is NeoValueOwner owner)
             {
                 if (offset < 0 || offset > owner.Bytes.Length - size)
@@ -308,7 +302,7 @@ namespace ILRuntime.Runtime.Intepreter
             }
             if (owner is ILTypeInstance il)
             {
-                if (!type.IsValueType && !type.IsPrimitive)
+                if (!type.IsValueType || type is CLRType { StructStorage: StructStorage.Boxed })
                     return il.ManagedObjects[ReferenceOffset(il.Type, offset, il is ILTypeStaticInstance)];
                 fixed (byte* bytes = il.Primitives)
                     return ReadValue(bytes + offset, type, il.ManagedObjects,
@@ -352,10 +346,6 @@ namespace ILRuntime.Runtime.Intepreter
             else if (owner is Array array)
             {
                 CheckNeoArrayIndex(array, offset);
-                IType elementType = GetNeoArrayElementType(array);
-                if (!elementType.IsValueType && elementType is ILType ilElement && value != null &&
-                    (!(value is ILTypeInstance candidate) || !candidate.CanAssignTo(ilElement)))
-                    throw new ArrayTypeMismatchException();
                 object stored = type.IsValueType && value is ILTypeInstance ilValue ? ilValue.Clone() :
                     type.IsValueType ? RuntimeHelpers.GetObjectValue(value) : value;
                 try { array.SetValue(stored, offset); }
@@ -378,6 +368,56 @@ namespace ILRuntime.Runtime.Intepreter
                 ResolveClrOwnerType(owner).SetFieldValue(offset, ref owner, value);
                 if (anchoredOwner == null) refs[index] = owner;
             }
+        }
+
+        public void WriteNeoStructResult<T>(CLR.Method.CLRMethod method, byte* destination, AutoList refs, int root, T value)
+            where T : struct
+        {
+            var type = (CLRType)method.ReturnType;
+            if (type.StructStorage == StructStorage.Boxed)
+                CommitNeoReferenceResult(destination, refs, root,
+                    stack.TemporaryResult.Destination == root ? stack.StoreTemporary(stack.TemporaryResult.Owner, value) : value);
+            else
+                CopyBoxedClrObjectToFrameStatic(value, type, destination, refs, root);
+        }
+
+        // An actual CLR field obtained via reflection is a copy, as is an inline value
+        // whose managed references live separately. Only these paths require a commit.
+        public ref T NeoBoundReceiver<T>(byte* slot, AutoList refs, ref T copy, out bool commit) where T : struct
+        {
+            ref T receiver = ref ResolveReceiver<T>(slot, refs);
+            commit = Unsafe.IsNullRef(ref receiver);
+            if (!commit) return ref receiver;
+            copy = ReadRef<T>(slot, refs);
+            return ref copy;
+        }
+
+        public ref T NeoReceiver<T>(byte* slot, AutoList refs) where T : struct
+        {
+            ref T receiver = ref ResolveReceiver<T>(slot, refs);
+            if (Unsafe.IsNullRef(ref receiver))
+                throw new NotSupportedException($"Neo requires an addressable {typeof(T)} receiver.");
+            return ref receiver;
+        }
+
+        ref T ResolveReceiver<T>(byte* slot, AutoList refs) where T : struct
+        {
+            int index = *(int*)slot, offset = *(int*)(slot + 4);
+            if (index >= 0)
+            {
+                var owner = refs[index];
+                if (owner is T[] array) return ref array[offset];
+                if (owner is T && offset == 0) return ref Unsafe.Unbox<T>(owner);
+                if (!(owner is ILTypeInstance || owner is NeoValueOwner)) return ref Unsafe.NullRef<T>();
+            }
+            var type = (CLRType)AppDomain.GetType(typeof(T));
+            if (type.StructStorage == StructStorage.Boxed)
+                return ref Unsafe.Unbox<T>(ReadAddress(index, offset, type, refs));
+            if (!typeof(T).IsLayoutSequential || RuntimeHelpers.IsReferenceOrContainsReferences<T>() ||
+                type.TotalReferenceCount != 0 || type.TotalPrimitiveSize != Unsafe.SizeOf<T>())
+                return ref Unsafe.NullRef<T>();
+            ref byte value = ref ResolveNeoValueAddress(index, offset, Unsafe.SizeOf<T>(), 0, refs, out _, out _);
+            return ref Unsafe.As<byte, T>(ref value);
         }
 
         public T ReadRef<T>(byte* slot, AutoList refs)

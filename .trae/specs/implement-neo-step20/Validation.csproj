@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>ENABLE_NEO_MODE</DefineConstants>
+    <EnableDefaultItems>false</EnableDefaultItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Generated/*.cs" Condition="'$(GenerateBindings)' != 'true'" />
+    <Reference Include="ILRuntime"><HintPath>../../../ILRuntimeTestCLI/bin/Release_Neo/net8.0/ILRuntime.dll</HintPath></Reference>
+    <Reference Include="ILRuntimeTestBase"><HintPath>../../../ILRuntimeTestCLI/bin/Release_Neo/net8.0/ILRuntimeTestBase.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

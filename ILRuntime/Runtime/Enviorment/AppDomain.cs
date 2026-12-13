@@ -60,11 +60,18 @@ namespace ILRuntime.Runtime.Enviorment
     public class AppDomain
     {
 #if ENABLE_NEO_MODE
-        readonly System.Runtime.CompilerServices.ConditionalWeakTable<IType, NeoValueLayout> neoValueLayouts =
-            new System.Runtime.CompilerServices.ConditionalWeakTable<IType, NeoValueLayout>();
+        readonly HashSet<Type> neoInterfaces = new HashSet<Type> { typeof(System.Runtime.CompilerServices.IAsyncStateMachine) };
 
-        internal NeoValueLayout GetNeoValueLayout(IType type) =>
-            neoValueLayouts.GetValue(type, key => new NeoValueLayout(key));
+        /// <summary>Enable IL-side dispatch before loading implementations. Does not create a CLR proxy.</summary>
+        public void RegisterNeoInterface(Type contract)
+        {
+            if (!contract.IsInterface || contract.ContainsGenericParameters)
+                throw new ArgumentException("Expected a closed CLR interface.", nameof(contract));
+            neoInterfaces.Add(contract);
+            foreach (var parent in contract.GetInterfaces()) neoInterfaces.Add(parent);
+        }
+
+        internal bool IsNeoInterface(Type type) => neoInterfaces.Contains(type);
 #endif
         Queue<ILIntepreter> freeIntepreters = new Queue<ILIntepreter>();
         Dictionary<int, ILIntepreter> intepreters = new Dictionary<int, ILIntepreter>();
@@ -1812,6 +1819,9 @@ namespace ILRuntime.Runtime.Enviorment
                     inteptreter.ClearDebugState();
                 }
 #endif
+#if ENABLE_NEO_MODE
+                inteptreter.Stack.ClearTemporaryResults();
+#endif
                 inteptreter.Stack.ManagedStack.Clear();
                 inteptreter.Stack.Frames.Clear();
                 inteptreter.Stack.ClearAllocator();
@@ -2003,7 +2013,13 @@ namespace ILRuntime.Runtime.Enviorment
                 method = type.GetConstructor(paramList);
             else
             {
-                method = type.GetMethod(methodname, paramList, genericArguments, returnType, true);
+#if ENABLE_NEO_MODE
+                if (type is CLRType builder && genericArguments != null && token is GenericInstanceMethod asyncCall &&
+                    Async.AsyncBuilderBinding.TryBind(builder, asyncCall, genericArguments, paramList, out var asyncMethod))
+                    method = asyncMethod;
+                else
+#endif
+                    method = type.GetMethod(methodname, paramList, genericArguments, returnType, true);
             }
 
             if (method == null)
