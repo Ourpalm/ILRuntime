@@ -56,7 +56,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 // that actually carry register indices, not opcodes like Brtrue/Brfalse where the union
                 // slot aliases a branch target (op.Operand shares its low bytes with Register3).
                 short s1, s2, s3;
-                if (GetOpcodeSourceRegister(ref op, true, out s1, out s2, out s3))
+                // JIT-inserted local initialization defines a slot, including
+                // inlined locals that reuse a caller's temporary register.
+                bool initializesLocal = op.Code == OpCodeREnum.Initobj && op.Operand2 == 1;
+                if (!initializesLocal && GetOpcodeSourceRegister(ref op, true, out s1, out s2, out s3))
                 {
                     if (s1 >= 0 && s1 < renameMap.Length)
                     {
@@ -85,6 +88,13 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
                 switch (op.Code)
                 {
+                    case OpCodeREnum.Initobj:
+                        if (initializesLocal)
+                        {
+                            resultType = appdomain.GetType(op.Operand);
+                            hasResult = true;
+                        }
+                        break;
                     case OpCodeREnum.Ldc_I4_M1:
                     case OpCodeREnum.Ldc_I4_0:
                     case OpCodeREnum.Ldc_I4_1:
@@ -503,9 +513,6 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     case OpCodeREnum.Ldflda:
                         {
                             var t = appdomain.GetType(op.Operand);
-                            var ownerType = GetRegisterTypeFromList(currentTypes, op.Register2);
-                            if (ownerType.IsByRef) ownerType = ownerType.ElementType;
-                            op.Operand4 = ownerType.GetHashCode();
                             if (t != null)
                             {
                                 resultType = t.MakeByRefType();

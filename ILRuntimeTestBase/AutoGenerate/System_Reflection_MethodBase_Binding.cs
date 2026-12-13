@@ -73,16 +73,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Reflection.MethodBase instance_of_this_method = (System.Reflection.MethodBase)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Reflection.MethodBase instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Reflection.MethodBase>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = instance_of_this_method.GetParameters();
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* GetParameters_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -106,18 +99,11 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Reflection.MethodBase instance_of_this_method = (System.Reflection.MethodBase)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Object @obj = (System.Object)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Object[] @parameters = (System.Object[])ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Reflection.MethodBase instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Reflection.MethodBase>(__frameBase, ref __curPrim, __mStack);
+            System.Object @obj = ILIntepreter.ReadNeoCLRReference<System.Object>(__frameBase, ref __curPrim, __mStack);
+            System.Object[] @parameters = ILIntepreter.ReadNeoCLRReference<System.Object[]>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = instance_of_this_method.Invoke(@obj, @parameters);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* Invoke_1(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -154,7 +140,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Reflection.MethodBase instance_of_this_method = (System.Reflection.MethodBase)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Reflection.MethodBase instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Reflection.MethodBase>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = instance_of_this_method.IsStatic;
             if (__retDst != null) *(int*)__retDst = result_of_this_method ? 1 : 0;
         }
@@ -182,7 +168,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Reflection.MethodBase instance_of_this_method = (System.Reflection.MethodBase)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Reflection.MethodBase instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Reflection.MethodBase>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = instance_of_this_method.IsGenericMethodDefinition;
             if (__retDst != null) *(int*)__retDst = result_of_this_method ? 1 : 0;
         }
@@ -210,7 +196,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Reflection.MethodBase instance_of_this_method = (System.Reflection.MethodBase)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Reflection.MethodBase instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Reflection.MethodBase>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = instance_of_this_method.IsGenericMethod;
             if (__retDst != null) *(int*)__retDst = result_of_this_method ? 1 : 0;
         }

@@ -130,7 +130,7 @@ namespace ILRuntime.Runtime.Generated
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
             var result_of_this_method = ILRuntimeTest.TestFramework.TestVector3NoBinding.one;
-            // TODO: CLR value type return in reflection fallback: Step 13
+            if (__retDst != null) __intp.WriteNeoStructResult(__method, __retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* get_one_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -150,11 +150,11 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestVector3NoBinding @a = default(ILRuntimeTest.TestFramework.TestVector3NoBinding);
-            // TODO: ByRef or unsupported ValueType parameters in Neo
-            System.Single @b = ILIntepreter.ReadNeoFloat(__frameBase, ref __curPrim);
+            int __curRef = 0;
+            ILRuntimeTest.TestFramework.TestVector3NoBinding @a = __intp.ReadNeoBoundArgument<ILRuntimeTest.TestFramework.TestVector3NoBinding>(__method, 0, __frameBase, __mStack, ref __curPrim, ref __curRef);
+            System.Single @b = __intp.ReadNeoBoundArgument<System.Single>(__method, 1, __frameBase, __mStack, ref __curPrim, ref __curRef);
             var result_of_this_method = @a * @b;
-            // TODO: CLR value type return in reflection fallback: Step 13
+            if (__retDst != null) __intp.WriteNeoStructResult(__method, __retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* op_Multiply_1(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -182,12 +182,11 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestVector3NoBinding @a = default(ILRuntimeTest.TestFramework.TestVector3NoBinding);
-            // TODO: ByRef or unsupported ValueType parameters in Neo
-            ILRuntimeTest.TestFramework.TestVector3NoBinding @b = default(ILRuntimeTest.TestFramework.TestVector3NoBinding);
-            // TODO: ByRef or unsupported ValueType parameters in Neo
+            int __curRef = 0;
+            ILRuntimeTest.TestFramework.TestVector3NoBinding @a = __intp.ReadNeoBoundArgument<ILRuntimeTest.TestFramework.TestVector3NoBinding>(__method, 0, __frameBase, __mStack, ref __curPrim, ref __curRef);
+            ILRuntimeTest.TestFramework.TestVector3NoBinding @b = __intp.ReadNeoBoundArgument<ILRuntimeTest.TestFramework.TestVector3NoBinding>(__method, 1, __frameBase, __mStack, ref __curPrim, ref __curRef);
             var result_of_this_method = @a + @b;
-            // TODO: CLR value type return in reflection fallback: Step 13
+            if (__retDst != null) __intp.WriteNeoStructResult(__method, __retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* op_Addition_2(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -217,7 +216,7 @@ namespace ILRuntime.Runtime.Generated
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
             var result_of_this_method = ILRuntimeTest.TestFramework.TestVector3NoBinding.zero;
-            // TODO: CLR value type return in reflection fallback: Step 13
+            if (__retDst != null) __intp.WriteNeoStructResult(__method, __retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* get_zero_3(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)

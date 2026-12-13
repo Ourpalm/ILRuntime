@@ -97,7 +97,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.ClassInheritanceTest instance_of_this_method = (ILRuntimeTest.TestFramework.ClassInheritanceTest)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.ClassInheritanceTest instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.ClassInheritanceTest>(__frameBase, ref __curPrim, __mStack);
             instance_of_this_method.TestAbstract();
         }
 #else
@@ -122,7 +122,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.ClassInheritanceTest instance_of_this_method = (ILRuntimeTest.TestFramework.ClassInheritanceTest)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.ClassInheritanceTest instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.ClassInheritanceTest>(__frameBase, ref __curPrim, __mStack);
             instance_of_this_method.TestVirtual();
         }
 #else
@@ -147,7 +147,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.ClassInheritanceTest instance_of_this_method = (ILRuntimeTest.TestFramework.ClassInheritanceTest)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.ClassInheritanceTest instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.ClassInheritanceTest>(__frameBase, ref __curPrim, __mStack);
             instance_of_this_method.TestField();
         }
 #else
@@ -172,7 +172,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.InterfaceTest @ins = (ILRuntimeTest.TestFramework.InterfaceTest)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.InterfaceTest @ins = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.InterfaceTest>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestFramework.ClassInheritanceTest.Test3(@ins);
         }
 #else
@@ -198,8 +198,17 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Int64 @i = ILIntepreter.ReadNeoInt64(__frameBase, ref __curPrim);
+            int __refOffset1 = (__curPrim + 7) & ~7;
+            __curPrim = __refOffset1 + 8;
+            System.Int64 @i = __intp.ReadRef<System.Int64>(__frameBase + __refOffset1, __mStack);
+            try
+            {
             ILRuntimeTest.TestFramework.ClassInheritanceTest.TestLongRef(ref @i);
+            }
+            finally
+            {
+                __intp.WriteRef(__frameBase + __refOffset1, __mStack, @i);
+            }
         }
 #else
         static StackObject* TestLongRef_4(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -325,24 +334,9 @@ namespace ILRuntime.Runtime.Generated
         static void Ctor_0_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
-            int __curPrim = 0;
-            if (isNewObj)
-            {
-                __curPrim += 4; // Skip retRefBase
-            }
-            else
-            {
-                // TODO: Constructor binding for non-newObj (e.g. value type init) in Neo
-            }
+            int __curPrim = isNewObj ? 4 : 0;
             ILRuntimeTest.TestFramework.ClassInheritanceTest result_of_this_method = new ILRuntimeTest.TestFramework.ClassInheritanceTest();
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* Ctor_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -350,7 +344,7 @@ namespace ILRuntime.Runtime.Generated
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* __ret = __esp - 0;
 
-            if(!isNewObj) 
+            if(!isNewObj)
             {
                 StackObject* ptr_of_this_method = __esp - 1;
                 ILRuntimeTest.TestFramework.ClassInheritanceTest __this = (ILRuntimeTest.TestFramework.ClassInheritanceTest)typeof(ILRuntimeTest.TestFramework.ClassInheritanceTest).CheckCLRTypes(__intp.RetriveObject(ptr_of_this_method, __mStack));
@@ -368,26 +362,11 @@ namespace ILRuntime.Runtime.Generated
         static void Ctor_1_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
-            int __curPrim = 0;
-            if (isNewObj)
-            {
-                __curPrim += 4; // Skip retRefBase
-            }
-            else
-            {
-                // TODO: Constructor binding for non-newObj (e.g. value type init) in Neo
-            }
+            int __curPrim = isNewObj ? 4 : 0;
             System.Int32 @a = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
             System.Int32 @b = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
             ILRuntimeTest.TestFramework.ClassInheritanceTest result_of_this_method = new ILRuntimeTest.TestFramework.ClassInheritanceTest(@a, @b);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* Ctor_1(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -402,7 +381,7 @@ namespace ILRuntime.Runtime.Generated
             System.Int32 @a = ptr_of_this_method->Value;
 
 
-            if(!isNewObj) 
+            if(!isNewObj)
             {
                 ptr_of_this_method = __esp - 3;
                 ILRuntimeTest.TestFramework.ClassInheritanceTest __this = (ILRuntimeTest.TestFramework.ClassInheritanceTest)typeof(ILRuntimeTest.TestFramework.ClassInheritanceTest).CheckCLRTypes(__intp.RetriveObject(ptr_of_this_method, __mStack));

@@ -59,22 +59,14 @@ namespace ILRuntime.Runtime.Generated
             System_Int64_Binding.Register(app);
             System_Byte_Binding.Register(app);
             System_Char_Binding.Register(app);
-            // These legacy snapshots emit default awaiters and omit struct results in Neo.
-            // The Step 20 validation project generates and compiles current bindings separately.
-#if !ENABLE_NEO_MODE
             System_Runtime_CompilerServices_AsyncTaskMethodBuilder_Binding.Register(app);
             System_Runtime_CompilerServices_AsyncTaskMethodBuilder_1_Int32_Binding.Register(app);
-#endif
             System_Runtime_CompilerServices_AsyncVoidMethodBuilder_Binding.Register(app);
-#if !ENABLE_NEO_MODE
             System_Threading_Tasks_Task_Binding.Register(app);
-#endif
             System_Collections_Generic_List_1_Int32_Binding.Register(app);
-#if !ENABLE_NEO_MODE
             System_Runtime_CompilerServices_TaskAwaiter_Binding.Register(app);
             System_Threading_Tasks_Task_1_Int32_Binding.Register(app);
             System_Runtime_CompilerServices_TaskAwaiter_1_Int32_Binding.Register(app);
-#endif
             System_Collections_IDictionary_Binding.Register(app);
             System_Collections_ObjectModel_ReadOnlyCollection_1_Int32_Binding.Register(app);
             System_Collections_Generic_IEnumerator_1_Int32_Binding.Register(app);
@@ -86,15 +78,11 @@ namespace ILRuntime.Runtime.Generated
             ILRuntime_Runtime_Enviorment_AppDomain_Binding.Register(app);
             ILRuntimeTest_TestFramework_TestCLRBinding_Binding.Register(app);
             ILRuntimeTest_TestFramework_MissingType_Binding.Register(app);
-#if !ENABLE_NEO_MODE
             System_Runtime_CompilerServices_AsyncTaskMethodBuilder_1_ILTypeInstance_Binding.Register(app);
-#endif
             System_Collections_Generic_Dictionary_2_Int32_List_1_ILTypeInstance_Binding.Register(app);
             System_Collections_Generic_List_1_ILTypeInstance_Binding.Register(app);
-#if !ENABLE_NEO_MODE
             System_Threading_Tasks_Task_1_ILTypeInstance_Binding.Register(app);
             System_Runtime_CompilerServices_TaskAwaiter_1_ILTypeInstance_Binding.Register(app);
-#endif
             ILRuntimeTest_TestFramework_DelegateTest_Binding.Register(app);
             ILRuntimeTest_TestFramework_IntDelegate_Binding.Register(app);
             System_Func_3_ILTypeInstance_String_String_Binding.Register(app);
@@ -169,15 +157,59 @@ namespace ILRuntime.Runtime.Generated
             System_Convert_Binding.Register(app);
             System_Collections_Generic_Dictionary_2_Int32_Int32_Binding.Register(app);
             System_Collections_Generic_Dictionary_2_Int32_Boolean_Binding.Register(app);
+            ILRuntimeTest_TestFramework_NeoStep13BInlinePrimitive_Binding.Register(app);
+            ILRuntimeTest_TestFramework_NeoStep13BInlineWithReference_Binding.Register(app);
+            ILRuntimeTest_TestFramework_NeoStep13cCLRHost_Binding.Register(app);
+            ILRuntimeTest_TestFramework_TestStructA_Binding.Register(app);
+            ILRuntimeTest_TestFramework_TestVectorStruct_Binding.Register(app);
+            ILRuntimeTest_TestFramework_TestVectorStruct2_Binding.Register(app);
+            ILRuntimeTest_TestFramework_TestVectorStruct3_Binding.Register(app);
+            ILRuntimeTest_TestFramework_NeoStep145CLRObject_Binding.Register(app);
+            System_InvalidOperationException_Binding.Register(app);
+            ILRuntimeTest_TestFramework_NeoStep14CLRHost_Binding.Register(app);
+            System_IntPtr_Binding.Register(app);
+            System_UIntPtr_Binding.Register(app);
+            System_Collections_Generic_List_1_String_Binding.Register(app);
+            System_ValueTuple_2_Int32_Int32_Binding.Register(app);
+            System_DayOfWeek_Binding.Register(app);
+            System_UInt64_Binding.Register(app);
+            System_SByte_Binding.Register(app);
+            System_Int16_Binding.Register(app);
+            System_UInt32_Binding.Register(app);
+            ILRuntimeTest_TestFramework_NeoStep17CLRHost_Binding.Register(app);
+            ILRuntimeTest_TestFramework_NeoStep17Outer_Binding.Register(app);
+            ILRuntimeTest_TestFramework_NeoStep17Inner_Binding.Register(app);
+            System_GC_Binding.Register(app);
+            System_DateTime_Binding.Register(app);
+            ILRuntimeTest_TestFramework_NeoStep18CLRHost_Binding.Register(app);
+            ILRuntimeTest_TestFramework_NeoStep18Payload_Binding.Register(app);
+            ILRuntimeTest_TestFramework_NeoStep182BoxedPayload_Binding.Register(app);
+            ILRuntimeTest_TestFramework_NeoStep18ClrValue_Binding.Register(app);
+            ILRuntimeTest_TestFramework_NeoStep18RedirectedValue_Binding.Register(app);
+            ILRuntimeTest_TestFramework_NeoStep19CLRHost_Binding.Register(app);
+            System_Func_2_String_Object_Binding.Register(app);
+            ILRuntimeTest_TestFramework_INeoCursor_1_Int32_Binding.Register(app);
+            ILRuntimeTest_TestFramework_NeoCounter_Binding.Register(app);
+            ILRuntimeTest_TestFramework_HostBuilder_1_Int32_Binding.Register(app);
+            ILRuntimeTest_TestFramework_HostCompletionSource_1_Int32_Binding.Register(app);
+            ILRuntimeTest_TestFramework_NeoStep20CLRHost_Binding.Register(app);
+            System_Threading_Tasks_TaskCompletionSource_1_Int32_Binding.Register(app);
+            System_Runtime_CompilerServices_AsyncValueTaskMethodBuilder_Binding.Register(app);
+            System_Runtime_CompilerServices_AsyncValueTaskMethodBuilder_1_Int32_Binding.Register(app);
+            System_Threading_Tasks_ValueTask_1_Int32_Binding.Register(app);
+            System_Runtime_CompilerServices_ValueTaskAwaiter_1_Int32_Binding.Register(app);
+            ILRuntimeTest_TestFramework_HostValueTask_1_Int32_Binding.Register(app);
+            ILRuntimeTest_TestFramework_HostAwaiter_1_Int32_Binding.Register(app);
+            System_OperationCanceledException_Binding.Register(app);
+            System_Threading_Tasks_ValueTask_Binding.Register(app);
+            System_Runtime_CompilerServices_ValueTaskAwaiter_Binding.Register(app);
             System_Reflection_FieldInfo_Binding.Register(app);
             ILRuntimeTest_TestFramework_TestCLRAttribute_Binding.Register(app);
             System_Reflection_PropertyInfo_Binding.Register(app);
-            System_Collections_Generic_List_1_String_Binding.Register(app);
             System_Collections_Generic_List_1_FieldInfo_Binding.Register(app);
             ILRuntimeTest_TestFramework_TestCLRAttribute2_Binding.Register(app);
             ILRuntimeTest_TestFramework_TestCLREnumClass_Binding.Register(app);
             System_Action_2_Int32_ILTypeInstance_Binding.Register(app);
-            System_Nullable_1_Int32_Binding.Register(app);
             System_Collections_Generic_Dictionary_2_Int32_List_1_String_Binding.Register(app);
             System_Collections_Generic_List_1_String_Binding_Enumerator_Binding.Register(app);
             System_Diagnostics_Stopwatch_Binding.Register(app);
@@ -193,7 +225,6 @@ namespace ILRuntime.Runtime.Generated
             System_Collections_Generic_Dictionary_2_ILTypeInstance_Int32_Binding.Register(app);
             System_Collections_Generic_List_1_Int32_Array_Binding.Register(app);
             System_Collections_Generic_List_1_Object_Binding.Register(app);
-            System_GC_Binding.Register(app);
             System_Linq_IGrouping_2_Byte_Byte_Binding.Register(app);
             System_Collections_Generic_Dictionary_2_Int32_ILTypeInstance_Binding_ValueCollection_Binding.Register(app);
             System_Collections_Generic_Dictionary_2_Int32_ILTypeInstance_Binding_ValueCollection_Binding_Enumerator_Binding.Register(app);
@@ -203,9 +234,6 @@ namespace ILRuntime.Runtime.Generated
             System_Collections_Generic_Dictionary_2_Object_Object_Binding.Register(app);
             System_Reflection_CustomAttributeExtensions_Binding.Register(app);
             System_Attribute_Binding.Register(app);
-            ILRuntimeTest_TestFramework_TestVectorStruct_Binding.Register(app);
-            ILRuntimeTest_TestFramework_TestVectorStruct2_Binding.Register(app);
-            System_DateTime_Binding.Register(app);
             System_Collections_Generic_Dictionary_2_UInt32_ILTypeInstance_Binding.Register(app);
             System_Collections_Generic_Dictionary_2_UInt32_ILTypeInstance_Binding_Enumerator_Binding.Register(app);
             System_Collections_Generic_KeyValuePair_2_UInt32_ILTypeInstance_Binding.Register(app);
@@ -213,7 +241,6 @@ namespace ILRuntime.Runtime.Generated
             System_Func_1_TestVector3_Binding.Register(app);
             ILRuntimeTest_TestFramework_JInt_Binding.Register(app);
             System_Collections_Generic_List_1_TestVector3NoBinding_Binding.Register(app);
-            ILRuntimeTest_TestFramework_TestStructA_Binding.Register(app);
             ILRuntimeTest_TestFramework_TestStructB_Binding.Register(app);
             ILRuntimeTest_TestFramework_Fixed64_Binding.Register(app);
             ILRuntimeTest_TestFramework_Fixed64Vector2_Binding.Register(app);

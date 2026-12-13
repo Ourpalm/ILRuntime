@@ -9,6 +9,21 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 {
     partial struct JITCompiler
     {
+        // A constructed CLR collection exposes ILTypeInstance in its physical
+        // signature. Recover the logical value type from the original CIL call.
+        ILType GetNeoGenericStruct(MethodReference call, TypeReference signature)
+        {
+            var parameter = signature as GenericParameter;
+            if (parameter == null) return null;
+            var arguments = parameter.Type == GenericParameterType.Method
+                ? ((GenericInstanceMethod)call).GenericArguments
+                : ((GenericInstanceType)call.DeclaringType).GenericArguments;
+            var type = appdomain.GetType(arguments[parameter.Position], declaringType, method) as ILType;
+            if (type == null || !type.IsValueType || type.IsEnum || type.IsArray || type.IsByRef) return null;
+            appdomain.CacheType(type);
+            return type;
+        }
+
         IType[] BuildInitialRegisterTypes(short locVarRegStart, int totalRegCnt)
         {
             IType[] registerTypes = new IType[totalRegCnt];
@@ -34,7 +49,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         void EncodeNeoStaticField(ref OpCodeR op, object token)
         {
             var offset = appdomain.GetStaticFieldOffset(token, declaringType, method, out IType type, out IType fieldType);
-            op.Operand = method.GetTypeTokenHashCode(((FieldReference)token).FieldType);
+            appdomain.CacheType(fieldType);
+            op.Operand = fieldType.GetHashCode();
             op.Operand2 = type.GetHashCode();
             if (type is ILType)
                 op.Operand3 = ((offset.ReferenceOffset & 0xFFFF) << 16) | (offset.PrimitiveOffset & 0xFFFF);
@@ -44,6 +60,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 op.Operand3 = offset.PrimitiveOffset;
 
             NeoStaticFieldKind kind;
+            if (fieldType is ILType && fieldType.IsEnum)
+                fieldType = ((ILType)fieldType).FieldTypes[0];
             if (fieldType.IsPrimitive || fieldType.IsEnum)
             {
                 if (fieldType == appdomain.BoolType) kind = NeoStaticFieldKind.Boolean;
@@ -109,6 +127,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
         OpCodeREnum GetLdfldCodeForType(IType fieldType)
         {
+            if (fieldType is ILType && fieldType.IsEnum)
+                fieldType = ((ILType)fieldType).FieldTypes[0];
             OpCodeREnum res = OpCodeREnum.Ldfld_Ref;
             if (fieldType.IsPrimitive)
             {
@@ -184,6 +204,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         }
         OpCodeREnum GetStfldCodeForType(IType fieldType)
         {
+            if (fieldType is ILType && fieldType.IsEnum)
+                fieldType = ((ILType)fieldType).FieldTypes[0];
             OpCodeREnum res = OpCodeREnum.Stfld_Ref;
             if (fieldType.IsPrimitive)
             {

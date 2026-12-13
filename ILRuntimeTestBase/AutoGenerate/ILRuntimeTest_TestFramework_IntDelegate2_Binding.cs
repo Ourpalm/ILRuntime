@@ -45,7 +45,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.IntDelegate2 instance_of_this_method = (ILRuntimeTest.TestFramework.IntDelegate2)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.IntDelegate2 instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.IntDelegate2>(__frameBase, ref __curPrim, __mStack);
             System.Int32 @a = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
             var result_of_this_method = instance_of_this_method.Invoke(@a);
             if (__retDst != null) *(int*)__retDst = (int)result_of_this_method;

@@ -29,18 +29,18 @@ namespace ILRuntime.Runtime.Generated
             Type[] args;
             Type type = typeof(ILRuntimeTest.TestFramework.TestVectorStruct);
 
-            field = type.GetField("C", flag);
-            app.RegisterCLRFieldGetter(field, get_C_0);
-            app.RegisterCLRFieldSetter(field, set_C_0);
-            app.RegisterCLRFieldBinding(field, CopyToStack_C_0, AssignFromStack_C_0);
+            field = type.GetField("A", flag);
+            app.RegisterCLRFieldGetter(field, get_A_0);
+            app.RegisterCLRFieldSetter(field, set_A_0);
+            app.RegisterCLRFieldBinding(field, CopyToStack_A_0, AssignFromStack_A_0);
             field = type.GetField("B", flag);
             app.RegisterCLRFieldGetter(field, get_B_1);
             app.RegisterCLRFieldSetter(field, set_B_1);
             app.RegisterCLRFieldBinding(field, CopyToStack_B_1, AssignFromStack_B_1);
-            field = type.GetField("A", flag);
-            app.RegisterCLRFieldGetter(field, get_A_2);
-            app.RegisterCLRFieldSetter(field, set_A_2);
-            app.RegisterCLRFieldBinding(field, CopyToStack_A_2, AssignFromStack_A_2);
+            field = type.GetField("C", flag);
+            app.RegisterCLRFieldGetter(field, get_C_2);
+            app.RegisterCLRFieldSetter(field, set_C_2);
+            app.RegisterCLRFieldBinding(field, CopyToStack_C_2, AssignFromStack_C_2);
 
             app.RegisterCLRMemberwiseClone(type, PerformMemberwiseClone);
 
@@ -96,40 +96,32 @@ namespace ILRuntime.Runtime.Generated
         }
 
 
-        static object get_C_0(ref object o)
+        static object get_A_0(ref object o)
         {
-            return ((ILRuntimeTest.TestFramework.TestVectorStruct)o).C;
+            return ((ILRuntimeTest.TestFramework.TestVectorStruct)o).A;
         }
 
-        static StackObject* CopyToStack_C_0(ref object o, ILIntepreter __intp, StackObject* __ret, AutoList __mStack)
+        static StackObject* CopyToStack_A_0(ref object o, ILIntepreter __intp, StackObject* __ret, AutoList __mStack)
         {
-            var result_of_this_method = ((ILRuntimeTest.TestFramework.TestVectorStruct)o).C;
-            if (ILRuntime.Runtime.Generated.CLRBindings.s_ILRuntimeTest_TestFramework_TestVector3_Binding_Binder != null) {
-                ILRuntime.Runtime.Generated.CLRBindings.s_ILRuntimeTest_TestFramework_TestVector3_Binding_Binder.PushValue(ref result_of_this_method, __intp, __ret, __mStack);
-                return __ret + 1;
-            } else {
-            return ILIntepreter.PushObject(__ret, __mStack, result_of_this_method);
-            }
+            var result_of_this_method = ((ILRuntimeTest.TestFramework.TestVectorStruct)o).A;
+            __ret->ObjectType = ObjectTypes.Integer;
+            __ret->Value = result_of_this_method;
+            return __ret + 1;
         }
 
-        static void set_C_0(ref object o, object v)
+        static void set_A_0(ref object o, object v)
         {
             ILRuntimeTest.TestFramework.TestVectorStruct ins =(ILRuntimeTest.TestFramework.TestVectorStruct)o;
-            ins.C = (ILRuntimeTest.TestFramework.TestVector3)v;
+            ins.A = (System.Int32)v;
             o = ins;
         }
 
-        static StackObject* AssignFromStack_C_0(ref object o, ILIntepreter __intp, StackObject* ptr_of_this_method, AutoList __mStack)
+        static StackObject* AssignFromStack_A_0(ref object o, ILIntepreter __intp, StackObject* ptr_of_this_method, AutoList __mStack)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
-            ILRuntimeTest.TestFramework.TestVector3 @C = new ILRuntimeTest.TestFramework.TestVector3();
-            if (ILRuntime.Runtime.Generated.CLRBindings.s_ILRuntimeTest_TestFramework_TestVector3_Binding_Binder != null) {
-                ILRuntime.Runtime.Generated.CLRBindings.s_ILRuntimeTest_TestFramework_TestVector3_Binding_Binder.ParseValue(ref @C, __intp, ptr_of_this_method, __mStack, true);
-            } else {
-                @C = (ILRuntimeTest.TestFramework.TestVector3)typeof(ILRuntimeTest.TestFramework.TestVector3).CheckCLRTypes(StackObject.ToObject(ptr_of_this_method, __domain, __mStack), (ILRuntime.CLR.Utils.Extensions.TypeFlags)16);
-            }
+            System.Int32 @A = ptr_of_this_method->Value;
             ILRuntimeTest.TestFramework.TestVectorStruct ins =(ILRuntimeTest.TestFramework.TestVectorStruct)o;
-            ins.C = @C;
+            ins.A = @A;
             o = ins;
             return ptr_of_this_method;
         }
@@ -172,32 +164,40 @@ namespace ILRuntime.Runtime.Generated
             return ptr_of_this_method;
         }
 
-        static object get_A_2(ref object o)
+        static object get_C_2(ref object o)
         {
-            return ((ILRuntimeTest.TestFramework.TestVectorStruct)o).A;
+            return ((ILRuntimeTest.TestFramework.TestVectorStruct)o).C;
         }
 
-        static StackObject* CopyToStack_A_2(ref object o, ILIntepreter __intp, StackObject* __ret, AutoList __mStack)
+        static StackObject* CopyToStack_C_2(ref object o, ILIntepreter __intp, StackObject* __ret, AutoList __mStack)
         {
-            var result_of_this_method = ((ILRuntimeTest.TestFramework.TestVectorStruct)o).A;
-            __ret->ObjectType = ObjectTypes.Integer;
-            __ret->Value = result_of_this_method;
-            return __ret + 1;
+            var result_of_this_method = ((ILRuntimeTest.TestFramework.TestVectorStruct)o).C;
+            if (ILRuntime.Runtime.Generated.CLRBindings.s_ILRuntimeTest_TestFramework_TestVector3_Binding_Binder != null) {
+                ILRuntime.Runtime.Generated.CLRBindings.s_ILRuntimeTest_TestFramework_TestVector3_Binding_Binder.PushValue(ref result_of_this_method, __intp, __ret, __mStack);
+                return __ret + 1;
+            } else {
+            return ILIntepreter.PushObject(__ret, __mStack, result_of_this_method);
+            }
         }
 
-        static void set_A_2(ref object o, object v)
+        static void set_C_2(ref object o, object v)
         {
             ILRuntimeTest.TestFramework.TestVectorStruct ins =(ILRuntimeTest.TestFramework.TestVectorStruct)o;
-            ins.A = (System.Int32)v;
+            ins.C = (ILRuntimeTest.TestFramework.TestVector3)v;
             o = ins;
         }
 
-        static StackObject* AssignFromStack_A_2(ref object o, ILIntepreter __intp, StackObject* ptr_of_this_method, AutoList __mStack)
+        static StackObject* AssignFromStack_C_2(ref object o, ILIntepreter __intp, StackObject* ptr_of_this_method, AutoList __mStack)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
-            System.Int32 @A = ptr_of_this_method->Value;
+            ILRuntimeTest.TestFramework.TestVector3 @C = new ILRuntimeTest.TestFramework.TestVector3();
+            if (ILRuntime.Runtime.Generated.CLRBindings.s_ILRuntimeTest_TestFramework_TestVector3_Binding_Binder != null) {
+                ILRuntime.Runtime.Generated.CLRBindings.s_ILRuntimeTest_TestFramework_TestVector3_Binding_Binder.ParseValue(ref @C, __intp, ptr_of_this_method, __mStack, true);
+            } else {
+                @C = (ILRuntimeTest.TestFramework.TestVector3)typeof(ILRuntimeTest.TestFramework.TestVector3).CheckCLRTypes(StackObject.ToObject(ptr_of_this_method, __domain, __mStack), (ILRuntime.CLR.Utils.Extensions.TypeFlags)16);
+            }
             ILRuntimeTest.TestFramework.TestVectorStruct ins =(ILRuntimeTest.TestFramework.TestVectorStruct)o;
-            ins.A = @A;
+            ins.C = @C;
             o = ins;
             return ptr_of_this_method;
         }

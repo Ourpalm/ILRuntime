@@ -58,9 +58,21 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.UInt32 @key = ILIntepreter.ReadNeoUInt32(__frameBase, ref __curPrim);
-            ILRuntimeTest.TestFramework.TestCLREnum @tag = (ILRuntimeTest.TestFramework.TestCLREnum)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
+            int __refOffset1 = (__curPrim + 7) & ~7;
+            __curPrim = __refOffset1 + 8;
+            System.UInt32 @key = default(System.UInt32);
+            int __refOffset2 = (__curPrim + 7) & ~7;
+            __curPrim = __refOffset2 + 8;
+            ILRuntimeTest.TestFramework.TestCLREnum @tag = default(ILRuntimeTest.TestFramework.TestCLREnum);
+            try
+            {
             ILRuntimeTest.TestFramework.TestCLREnumClass.TestCLREnumRef(out @key, out @tag);
+            }
+            finally
+            {
+                __intp.WriteRef(__frameBase + __refOffset1, __mStack, @key);
+                __intp.WriteRef(__frameBase + __refOffset2, __mStack, @tag);
+            }
         }
 #else
         static StackObject* TestCLREnumRef_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)

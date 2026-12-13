@@ -36,6 +36,13 @@ namespace ILRuntime.Runtime.Generated
 #else
             app.RegisterCLRMethodRedirection(method, set_Value_0);
 #endif
+            args = new Type[]{};
+            method = type.GetMethod("get_Value", flag, null, args, null);
+#if ENABLE_NEO_MODE
+            app.RegisterCLRMethodRedirectionNeo(method, get_Value_1_Neo);
+#else
+            app.RegisterCLRMethodRedirection(method, get_Value_1);
+#endif
 
             field = type.GetField("OnChangeWithOldVal", flag);
             app.RegisterCLRFieldGetter(field, get_OnChangeWithOldVal_0);
@@ -58,7 +65,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.BindableProperty<System.Int64> instance_of_this_method = (ILRuntimeTest.TestFramework.BindableProperty<System.Int64>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.BindableProperty<System.Int64> instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.BindableProperty<System.Int64>>(__frameBase, ref __curPrim, __mStack);
             System.Int64 @value = ILIntepreter.ReadNeoInt64(__frameBase, ref __curPrim);
             instance_of_this_method.Value = value;
         }
@@ -79,6 +86,34 @@ namespace ILRuntime.Runtime.Generated
             instance_of_this_method.Value = value;
 
             return __ret;
+        }
+#endif
+
+#if ENABLE_NEO_MODE
+        static void get_Value_1_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        {
+            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
+            int __curPrim = 0;
+            ILRuntimeTest.TestFramework.BindableProperty<System.Int64> instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.BindableProperty<System.Int64>>(__frameBase, ref __curPrim, __mStack);
+            var result_of_this_method = instance_of_this_method.Value;
+            if (__retDst != null) *(long*)__retDst = (long)result_of_this_method;
+        }
+#else
+        static StackObject* get_Value_1(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        {
+            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
+            StackObject* ptr_of_this_method;
+            StackObject* __ret = __esp - 1;
+
+            ptr_of_this_method = __esp - 1;
+            ILRuntimeTest.TestFramework.BindableProperty<System.Int64> instance_of_this_method = (ILRuntimeTest.TestFramework.BindableProperty<System.Int64>)typeof(ILRuntimeTest.TestFramework.BindableProperty<System.Int64>).CheckCLRTypes(StackObject.ToObject(ptr_of_this_method, __domain, __mStack), (ILRuntime.CLR.Utils.Extensions.TypeFlags)0);
+            __intp.Free(ptr_of_this_method);
+
+            var result_of_this_method = instance_of_this_method.Value;
+
+            __ret->ObjectType = ObjectTypes.Long;
+            *(long*)&__ret->Value = result_of_this_method;
+            return __ret + 1;
         }
 #endif
 
@@ -112,25 +147,10 @@ namespace ILRuntime.Runtime.Generated
         static void Ctor_0_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
-            int __curPrim = 0;
-            if (isNewObj)
-            {
-                __curPrim += 4; // Skip retRefBase
-            }
-            else
-            {
-                // TODO: Constructor binding for non-newObj (e.g. value type init) in Neo
-            }
+            int __curPrim = isNewObj ? 4 : 0;
             System.Int64 @val = ILIntepreter.ReadNeoInt64(__frameBase, ref __curPrim);
             ILRuntimeTest.TestFramework.BindableProperty<System.Int64> result_of_this_method = new ILRuntimeTest.TestFramework.BindableProperty<System.Int64>(@val);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* Ctor_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -142,7 +162,7 @@ namespace ILRuntime.Runtime.Generated
             System.Int64 @val = *(long*)&ptr_of_this_method->Value;
 
 
-            if(!isNewObj) 
+            if(!isNewObj)
             {
                 ptr_of_this_method = __esp - 2;
                 ILRuntimeTest.TestFramework.BindableProperty<System.Int64> __this = (ILRuntimeTest.TestFramework.BindableProperty<System.Int64>)typeof(ILRuntimeTest.TestFramework.BindableProperty<System.Int64>).CheckCLRTypes(__intp.RetriveObject(ptr_of_this_method, __mStack));

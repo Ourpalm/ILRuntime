@@ -45,7 +45,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Func<System.Int32, System.Single, System.Int16, System.Double> instance_of_this_method = (System.Func<System.Int32, System.Single, System.Int16, System.Double>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Func<System.Int32, System.Single, System.Int16, System.Double> instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Func<System.Int32, System.Single, System.Int16, System.Double>>(__frameBase, ref __curPrim, __mStack);
             System.Int32 @arg1 = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
             System.Single @arg2 = ILIntepreter.ReadNeoFloat(__frameBase, ref __curPrim);
             System.Int16 @arg3 = ILIntepreter.ReadNeoInt16(__frameBase, ref __curPrim);

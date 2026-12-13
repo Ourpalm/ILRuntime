@@ -183,6 +183,10 @@ namespace ILRuntime.Reflection
             if (method.HasThis)
             {
                 var res = appdomain.Invoke(method, obj, parameters);
+#if ENABLE_NEO_MODE
+                if (method.ReturnType.IsEnum)
+                    return res;
+#endif
                 return ReturnType.CheckCLRTypes(res);
             }
             else

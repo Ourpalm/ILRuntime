@@ -20,35 +20,35 @@ using AutoList = ILRuntime.Other.UncheckedList<object>;
 namespace ILRuntime.Runtime.Generated
 {
     [ILRuntimePatchIgnore]
-    unsafe class System_Nullable_1_Int32_Binding
+    unsafe class System_Threading_Tasks_ValueTask_1_Int32_Binding
     {
         public static void Register(ILRuntime.Runtime.Enviorment.AppDomain app)
         {
             BindingFlags flag = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
             MethodBase method;
             Type[] args;
-            Type type = typeof(System.Nullable<System.Int32>);
+            Type type = typeof(System.Threading.Tasks.ValueTask<System.Int32>);
             args = new Type[]{};
-            method = type.GetMethod("get_HasValue", flag, null, args, null);
+            method = type.GetMethod("GetAwaiter", flag, null, args, null);
 #if ENABLE_NEO_MODE
-            app.RegisterCLRMethodRedirectionNeo(method, get_HasValue_0_Neo);
+            app.RegisterCLRMethodRedirectionNeo(method, GetAwaiter_0_Neo);
 #else
-            app.RegisterCLRMethodRedirection(method, get_HasValue_0);
+            app.RegisterCLRMethodRedirection(method, GetAwaiter_0);
 #endif
             args = new Type[]{};
-            method = type.GetMethod("get_Value", flag, null, args, null);
+            method = type.GetMethod("get_IsCompleted", flag, null, args, null);
 #if ENABLE_NEO_MODE
-            app.RegisterCLRMethodRedirectionNeo(method, get_Value_1_Neo);
+            app.RegisterCLRMethodRedirectionNeo(method, get_IsCompleted_1_Neo);
 #else
-            app.RegisterCLRMethodRedirection(method, get_Value_1);
+            app.RegisterCLRMethodRedirection(method, get_IsCompleted_1);
 #endif
 
-            app.RegisterCLRCreateDefaultInstance(type, () => new System.Nullable<System.Int32>());
+            app.RegisterCLRCreateDefaultInstance(type, () => new System.Threading.Tasks.ValueTask<System.Int32>());
 
 
         }
 
-        static void WriteBackInstance(ILRuntime.Runtime.Enviorment.AppDomain __domain, StackObject* ptr_of_this_method, AutoList __mStack, ref System.Nullable<System.Int32> instance_of_this_method)
+        static void WriteBackInstance(ILRuntime.Runtime.Enviorment.AppDomain __domain, StackObject* ptr_of_this_method, AutoList __mStack, ref System.Threading.Tasks.ValueTask<System.Int32> instance_of_this_method)
         {
             ptr_of_this_method = ILIntepreter.GetObjectAndResolveReference(ptr_of_this_method);
             switch(ptr_of_this_method->ObjectType)
@@ -87,7 +87,7 @@ namespace ILRuntime.Runtime.Generated
                     break;
                  case ObjectTypes.ArrayReference:
                     {
-                        var instance_of_arrayReference = __mStack[ptr_of_this_method->Value] as System.Nullable<System.Int32>[];
+                        var instance_of_arrayReference = __mStack[ptr_of_this_method->Value] as System.Threading.Tasks.ValueTask<System.Int32>[];
                         instance_of_arrayReference[ptr_of_this_method->ValueLow] = instance_of_this_method;
                     }
                     break;
@@ -95,17 +95,25 @@ namespace ILRuntime.Runtime.Generated
         }
 
 #if ENABLE_NEO_MODE
-        static void get_HasValue_0_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        static void GetAwaiter_0_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Nullable<System.Int32> instance_of_this_method = default(System.Nullable<System.Int32>);
-            // TODO: ValueType instance in Neo
-            var result_of_this_method = instance_of_this_method.HasValue;
-            if (__retDst != null) *(int*)__retDst = result_of_this_method ? 1 : 0;
+            System.Threading.Tasks.ValueTask<System.Int32> __copy = default;
+            ref var instance_of_this_method = ref __intp.NeoBoundReceiver(__frameBase, __mStack, ref __copy, out bool __commit);
+            __curPrim = 8;
+            try
+            {
+            var result_of_this_method = instance_of_this_method.GetAwaiter();
+            if (__retDst != null) __intp.WriteNeoStructResult(__method, __retDst, __mStack, __retRefBase, result_of_this_method);
+            }
+            finally
+            {
+                if (__commit) __intp.WriteRef(__frameBase, __mStack, __copy);
+            }
         }
 #else
-        static StackObject* get_HasValue_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        static StackObject* GetAwaiter_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* ptr_of_this_method;
@@ -113,9 +121,48 @@ namespace ILRuntime.Runtime.Generated
 
             ptr_of_this_method = __esp - 1;
             ptr_of_this_method = ILIntepreter.GetObjectAndResolveReference(ptr_of_this_method);
-            System.Nullable<System.Int32> instance_of_this_method = (System.Nullable<System.Int32>)typeof(System.Nullable<System.Int32>).CheckCLRTypes(StackObject.ToObject(ptr_of_this_method, __domain, __mStack), (ILRuntime.CLR.Utils.Extensions.TypeFlags)16);
+            System.Threading.Tasks.ValueTask<System.Int32> instance_of_this_method = (System.Threading.Tasks.ValueTask<System.Int32>)typeof(System.Threading.Tasks.ValueTask<System.Int32>).CheckCLRTypes(StackObject.ToObject(ptr_of_this_method, __domain, __mStack), (ILRuntime.CLR.Utils.Extensions.TypeFlags)16);
 
-            var result_of_this_method = instance_of_this_method.HasValue;
+            var result_of_this_method = instance_of_this_method.GetAwaiter();
+
+            ptr_of_this_method = __esp - 1;
+            WriteBackInstance(__domain, ptr_of_this_method, __mStack, ref instance_of_this_method);
+
+            __intp.Free(ptr_of_this_method);
+            return ILIntepreter.PushObject(__ret, __mStack, result_of_this_method);
+        }
+#endif
+
+#if ENABLE_NEO_MODE
+        static void get_IsCompleted_1_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        {
+            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
+            int __curPrim = 0;
+            System.Threading.Tasks.ValueTask<System.Int32> __copy = default;
+            ref var instance_of_this_method = ref __intp.NeoBoundReceiver(__frameBase, __mStack, ref __copy, out bool __commit);
+            __curPrim = 8;
+            try
+            {
+            var result_of_this_method = instance_of_this_method.IsCompleted;
+            if (__retDst != null) *(int*)__retDst = result_of_this_method ? 1 : 0;
+            }
+            finally
+            {
+                if (__commit) __intp.WriteRef(__frameBase, __mStack, __copy);
+            }
+        }
+#else
+        static StackObject* get_IsCompleted_1(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        {
+            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
+            StackObject* ptr_of_this_method;
+            StackObject* __ret = __esp - 1;
+
+            ptr_of_this_method = __esp - 1;
+            ptr_of_this_method = ILIntepreter.GetObjectAndResolveReference(ptr_of_this_method);
+            System.Threading.Tasks.ValueTask<System.Int32> instance_of_this_method = (System.Threading.Tasks.ValueTask<System.Int32>)typeof(System.Threading.Tasks.ValueTask<System.Int32>).CheckCLRTypes(StackObject.ToObject(ptr_of_this_method, __domain, __mStack), (ILRuntime.CLR.Utils.Extensions.TypeFlags)16);
+
+            var result_of_this_method = instance_of_this_method.IsCompleted;
 
             ptr_of_this_method = __esp - 1;
             WriteBackInstance(__domain, ptr_of_this_method, __mStack, ref instance_of_this_method);
@@ -123,39 +170,6 @@ namespace ILRuntime.Runtime.Generated
             __intp.Free(ptr_of_this_method);
             __ret->ObjectType = ObjectTypes.Integer;
             __ret->Value = result_of_this_method ? 1 : 0;
-            return __ret + 1;
-        }
-#endif
-
-#if ENABLE_NEO_MODE
-        static void get_Value_1_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
-        {
-            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
-            int __curPrim = 0;
-            System.Nullable<System.Int32> instance_of_this_method = default(System.Nullable<System.Int32>);
-            // TODO: ValueType instance in Neo
-            var result_of_this_method = instance_of_this_method.Value;
-            if (__retDst != null) *(int*)__retDst = (int)result_of_this_method;
-        }
-#else
-        static StackObject* get_Value_1(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
-        {
-            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
-            StackObject* ptr_of_this_method;
-            StackObject* __ret = __esp - 1;
-
-            ptr_of_this_method = __esp - 1;
-            ptr_of_this_method = ILIntepreter.GetObjectAndResolveReference(ptr_of_this_method);
-            System.Nullable<System.Int32> instance_of_this_method = (System.Nullable<System.Int32>)typeof(System.Nullable<System.Int32>).CheckCLRTypes(StackObject.ToObject(ptr_of_this_method, __domain, __mStack), (ILRuntime.CLR.Utils.Extensions.TypeFlags)16);
-
-            var result_of_this_method = instance_of_this_method.Value;
-
-            ptr_of_this_method = __esp - 1;
-            WriteBackInstance(__domain, ptr_of_this_method, __mStack, ref instance_of_this_method);
-
-            __intp.Free(ptr_of_this_method);
-            __ret->ObjectType = ObjectTypes.Integer;
-            __ret->Value = result_of_this_method;
             return __ret + 1;
         }
 #endif

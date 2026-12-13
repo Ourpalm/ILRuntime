@@ -149,16 +149,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.String @json = (System.String)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.String @json = ILIntepreter.ReadNeoCLRReference<System.String>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = LitJson.JsonMapper.ToObject<ILRuntime.Runtime.Intepreter.ILTypeInstance>(@json);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* ToObject_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -183,16 +176,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.String @json = (System.String)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.String @json = ILIntepreter.ReadNeoCLRReference<System.String>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = LitJson.JsonMapper.ToObject<ILRuntime.CLR.TypeSystem.ILGenericParameterType>(@json);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* ToObject_1(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -217,16 +203,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Object @obj = (System.Object)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Object @obj = ILIntepreter.ReadNeoCLRReference<System.Object>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = LitJson.JsonMapper.ToJson(@obj);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* ToJson_2(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -251,16 +230,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.String @json = (System.String)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.String @json = ILIntepreter.ReadNeoCLRReference<System.String>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = LitJson.JsonMapper.ToObject<System.Collections.Generic.List<ILRuntimeTest.TestFramework.TestClass3Adaptor.Adaptor>>(@json);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* ToObject_3(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -285,16 +257,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.String @json = (System.String)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.String @json = ILIntepreter.ReadNeoCLRReference<System.String>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = LitJson.JsonMapper.ToObject<System.Int32[]>(@json);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* ToObject_4(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -319,16 +284,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.String @json = (System.String)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.String @json = ILIntepreter.ReadNeoCLRReference<System.String>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = LitJson.JsonMapper.ToObject<System.Collections.Generic.Dictionary<System.String, ILRuntime.Runtime.Intepreter.ILTypeInstance>>(@json);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* ToObject_5(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)

@@ -157,6 +157,9 @@ namespace ILRuntime.Runtime.Enviorment
 #endif
             var mi = typeof(System.Runtime.CompilerServices.RuntimeHelpers).GetMethod("InitializeArray");
             RegisterCLRMethodRedirection(mi, CLRRedirections.InitializeArray);
+#if ENABLE_NEO_MODE
+            RegisterCLRMethodRedirectionNeo(mi, CLRRedirections.InitializeArrayNeo);
+#endif
             mi = typeof(AppDomain).GetMethod("GetCurrentStackTrace");
             RegisterCLRMethodRedirection(mi, CLRRedirections.GetCurrentStackTrace);
             foreach (var i in typeof(System.Activator).GetMethods())
@@ -164,14 +167,25 @@ namespace ILRuntime.Runtime.Enviorment
                 if (i.Name == "CreateInstance" && i.IsGenericMethodDefinition)
                 {
                     RegisterCLRMethodRedirection(i, CLRRedirections.CreateInstance);
+#if ENABLE_NEO_MODE
+                    RegisterCLRMethodRedirectionNeo(i, CLRRedirections.CreateInstanceNeo);
+#endif
                 }
                 else if (i.Name == "CreateInstance" && i.GetParameters().Length == 1)
                 {
                     RegisterCLRMethodRedirection(i, CLRRedirections.CreateInstance2);
+#if ENABLE_NEO_MODE
+                    if (i.GetParameters()[0].ParameterType == typeof(Type))
+                        RegisterCLRMethodRedirectionNeo(i, CLRRedirections.CreateInstanceNeo);
+#endif
                 }
                 else if (i.Name == "CreateInstance" && i.GetParameters().Length == 2)
                 {
                     RegisterCLRMethodRedirection(i, CLRRedirections.CreateInstance3);
+#if ENABLE_NEO_MODE
+                    if (i.GetParameters()[0].ParameterType == typeof(Type) && i.GetParameters()[1].ParameterType == typeof(object[]))
+                        RegisterCLRMethodRedirectionNeo(i, CLRRedirections.CreateInstanceNeo);
+#endif
                 }
             }
             foreach (var i in typeof(System.Type).GetMethods())
@@ -179,6 +193,10 @@ namespace ILRuntime.Runtime.Enviorment
                 if (i.Name == "GetType" && i.IsStatic)
                 {
                     RegisterCLRMethodRedirection(i, CLRRedirections.GetType);
+#if ENABLE_NEO_MODE
+                    if (i.GetParameters().Length == 1 && i.GetParameters()[0].ParameterType == typeof(string))
+                        RegisterCLRMethodRedirectionNeo(i, CLRRedirections.TypeGetTypeNeo);
+#endif
                 }
                 if (i.Name == "Equals" && i.GetParameters()[0].ParameterType == typeof(Type))
                 {
@@ -217,6 +235,12 @@ namespace ILRuntime.Runtime.Enviorment
                     RegisterCLRMethodRedirection(i, CLRRedirections.MethodInfoInvoke);
                 }
             }
+#if ENABLE_NEO_MODE
+            RegisterCLRMethodRedirectionNeo(typeof(Enum).GetMethod("GetValues", new[] { typeof(Type) }), CLRRedirections.EnumGetValuesNeo);
+            RegisterCLRMethodRedirectionNeo(typeof(Enum).GetMethod("HasFlag", new[] { typeof(Enum) }), CLRRedirections.EnumHasFlagNeo);
+            RegisterCLRMethodRedirectionNeo(typeof(Enum).GetMethod("CompareTo", new[] { typeof(object) }), CLRRedirections.EnumCompareNeo);
+            RegisterCLRMethodRedirectionNeo(typeof(Enum).GetMethod("ToObject", new[] { typeof(Type), typeof(int) }), CLRRedirections.EnumToObjectNeo);
+#endif
             foreach (var i in typeof(Enum).GetMethods())
             {
                 if (i.Name == "Parse" && i.GetParameters().Length == 2)
@@ -254,8 +278,14 @@ namespace ILRuntime.Runtime.Enviorment
             RegisterCLRMethodRedirection(mi, CLRRedirections.GetTypeFromHandle);
             mi = typeof(System.Type).GetMethod("MakeGenericType");
             RegisterCLRMethodRedirection(mi, CLRRedirections.TypeMakeGenericType);
+#if ENABLE_NEO_MODE
+            RegisterCLRMethodRedirectionNeo(mi, CLRRedirections.TypeMakeGenericTypeNeo);
+#endif
             mi = typeof(object).GetMethod("GetType");
             RegisterCLRMethodRedirection(mi, CLRRedirections.ObjectGetType);
+#if ENABLE_NEO_MODE
+            RegisterCLRMethodRedirectionNeo(mi, CLRRedirections.ObjectGetTypeNeo);
+#endif
             mi = typeof(Delegate).GetMethod("CreateDelegate", new[] { typeof(Type), typeof(MethodInfo) });
             RegisterCLRMethodRedirection(mi, CLRRedirections.DelegateCreateDelegate);
 #if ENABLE_NEO_MODE

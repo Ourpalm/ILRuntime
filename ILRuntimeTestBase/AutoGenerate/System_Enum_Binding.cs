@@ -73,16 +73,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Type @enumType = (System.Type)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Type @enumType = ILIntepreter.ReadNeoCLRReference<System.Type>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = System.Enum.GetValues(@enumType);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* GetValues_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -107,16 +100,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Type @enumType = (System.Type)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Type @enumType = ILIntepreter.ReadNeoCLRReference<System.Type>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = System.Enum.GetNames(@enumType);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* GetNames_1(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -141,8 +127,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Enum instance_of_this_method = (System.Enum)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Enum @flag = (System.Enum)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Enum instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Enum>(__frameBase, ref __curPrim, __mStack);
+            System.Enum @flag = ILIntepreter.ReadNeoCLRReference<System.Enum>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = instance_of_this_method.HasFlag(@flag);
             if (__retDst != null) *(int*)__retDst = result_of_this_method ? 1 : 0;
         }
@@ -174,17 +160,10 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Type @enumType = (System.Type)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Type @enumType = ILIntepreter.ReadNeoCLRReference<System.Type>(__frameBase, ref __curPrim, __mStack);
             System.Int32 @value = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
             var result_of_this_method = System.Enum.ToObject(@enumType, @value);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* ToObject_3(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -217,8 +196,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Enum instance_of_this_method = (System.Enum)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Object @target = (System.Object)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Enum instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Enum>(__frameBase, ref __curPrim, __mStack);
+            System.Object @target = ILIntepreter.ReadNeoCLRReference<System.Object>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = instance_of_this_method.CompareTo(@target);
             if (__retDst != null) *(int*)__retDst = (int)result_of_this_method;
         }

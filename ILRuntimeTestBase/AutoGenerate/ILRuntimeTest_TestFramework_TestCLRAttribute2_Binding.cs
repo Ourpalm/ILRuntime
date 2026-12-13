@@ -59,7 +59,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Reflection.MethodInfo @info = (System.Reflection.MethodInfo)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Reflection.MethodInfo @info = ILIntepreter.ReadNeoCLRReference<System.Reflection.MethodInfo>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = ILRuntimeTest.TestFramework.TestCLRAttribute2.TestIsDefineAttribute(@info);
             if (__retDst != null) *(int*)__retDst = result_of_this_method ? 1 : 0;
         }
@@ -88,16 +88,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Reflection.MethodInfo @info = (System.Reflection.MethodInfo)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Reflection.MethodInfo @info = ILIntepreter.ReadNeoCLRReference<System.Reflection.MethodInfo>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = ILRuntimeTest.TestFramework.TestCLRAttribute2.GetTestCLRAttribute2(@info);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* GetTestCLRAttribute2_1(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -127,16 +120,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestCLRAttribute2 instance_of_this_method = (ILRuntimeTest.TestFramework.TestCLRAttribute2)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestCLRAttribute2 instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestCLRAttribute2>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = instance_of_this_method.Parameters;
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* get_Parameters_2(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)

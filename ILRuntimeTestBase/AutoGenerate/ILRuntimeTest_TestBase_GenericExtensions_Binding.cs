@@ -336,8 +336,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestBase.ExtensionClass @i = (ILRuntimeTest.TestBase.ExtensionClass)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Action<System.Object> @a = (System.Action<System.Object>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestBase.ExtensionClass @i = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestBase.ExtensionClass>(__frameBase, ref __curPrim, __mStack);
+            System.Action<System.Object> @a = ILIntepreter.ReadNeoCLRReference<System.Action<System.Object>>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestBase.GenericExtensions.Method1<ILRuntimeTest.TestBase.ExtensionClass>(@i, @a);
         }
 #else
@@ -367,8 +367,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestBase.ExtensionClass @i = (ILRuntimeTest.TestBase.ExtensionClass)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Action<ILRuntimeTest.TestBase.ExtensionClass, System.Object> @a = (System.Action<ILRuntimeTest.TestBase.ExtensionClass, System.Object>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestBase.ExtensionClass @i = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestBase.ExtensionClass>(__frameBase, ref __curPrim, __mStack);
+            System.Action<ILRuntimeTest.TestBase.ExtensionClass, System.Object> @a = ILIntepreter.ReadNeoCLRReference<System.Action<ILRuntimeTest.TestBase.ExtensionClass, System.Object>>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestBase.GenericExtensions.Method1<ILRuntimeTest.TestBase.ExtensionClass>(@i, @a);
         }
 #else
@@ -398,8 +398,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestBase.ExtensionClass @i = (ILRuntimeTest.TestBase.ExtensionClass)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Action<System.Exception> @a = (System.Action<System.Exception>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestBase.ExtensionClass @i = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestBase.ExtensionClass>(__frameBase, ref __curPrim, __mStack);
+            System.Action<System.Exception> @a = ILIntepreter.ReadNeoCLRReference<System.Action<System.Exception>>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestBase.GenericExtensions.Method2(@i, @a);
         }
 #else
@@ -429,8 +429,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestBase.ExtensionClass @i = (ILRuntimeTest.TestBase.ExtensionClass)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Action<ILRuntimeTest.TestBase.ExtensionClass, System.Exception> @a = (System.Action<ILRuntimeTest.TestBase.ExtensionClass, System.Exception>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestBase.ExtensionClass @i = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestBase.ExtensionClass>(__frameBase, ref __curPrim, __mStack);
+            System.Action<ILRuntimeTest.TestBase.ExtensionClass, System.Exception> @a = ILIntepreter.ReadNeoCLRReference<System.Action<ILRuntimeTest.TestBase.ExtensionClass, System.Exception>>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestBase.GenericExtensions.Method2(@i, @a);
         }
 #else
@@ -460,8 +460,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestBase.ExtensionClass @i = (ILRuntimeTest.TestBase.ExtensionClass)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Action<System.ArgumentException> @a = (System.Action<System.ArgumentException>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestBase.ExtensionClass @i = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestBase.ExtensionClass>(__frameBase, ref __curPrim, __mStack);
+            System.Action<System.ArgumentException> @a = ILIntepreter.ReadNeoCLRReference<System.Action<System.ArgumentException>>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestBase.GenericExtensions.Method2<System.ArgumentException>(@i, @a);
         }
 #else
@@ -491,8 +491,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestBase.ExtensionClass @i = (ILRuntimeTest.TestBase.ExtensionClass)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Action<ILRuntimeTest.TestBase.ExtensionClass, System.ArgumentException> @a = (System.Action<ILRuntimeTest.TestBase.ExtensionClass, System.ArgumentException>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestBase.ExtensionClass @i = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestBase.ExtensionClass>(__frameBase, ref __curPrim, __mStack);
+            System.Action<ILRuntimeTest.TestBase.ExtensionClass, System.ArgumentException> @a = ILIntepreter.ReadNeoCLRReference<System.Action<ILRuntimeTest.TestBase.ExtensionClass, System.ArgumentException>>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestBase.GenericExtensions.Method2<System.ArgumentException>(@i, @a);
         }
 #else
@@ -522,8 +522,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestBase.ExtensionClass<System.Int32> @i = (ILRuntimeTest.TestBase.ExtensionClass<System.Int32>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Action<System.Exception> @a = (System.Action<System.Exception>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestBase.ExtensionClass<System.Int32> @i = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestBase.ExtensionClass<System.Int32>>(__frameBase, ref __curPrim, __mStack);
+            System.Action<System.Exception> @a = ILIntepreter.ReadNeoCLRReference<System.Action<System.Exception>>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestBase.GenericExtensions.Method2<System.Int32>(@i, @a);
         }
 #else
@@ -553,8 +553,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestBase.ExtensionClass<System.Int32> @i = (ILRuntimeTest.TestBase.ExtensionClass<System.Int32>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Action<ILRuntimeTest.TestBase.ExtensionClass<System.Int32>, System.Exception> @a = (System.Action<ILRuntimeTest.TestBase.ExtensionClass<System.Int32>, System.Exception>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestBase.ExtensionClass<System.Int32> @i = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestBase.ExtensionClass<System.Int32>>(__frameBase, ref __curPrim, __mStack);
+            System.Action<ILRuntimeTest.TestBase.ExtensionClass<System.Int32>, System.Exception> @a = ILIntepreter.ReadNeoCLRReference<System.Action<ILRuntimeTest.TestBase.ExtensionClass<System.Int32>, System.Exception>>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestBase.GenericExtensions.Method2<System.Int32>(@i, @a);
         }
 #else
@@ -584,8 +584,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestBase.ExtensionClass<System.Int32> @i = (ILRuntimeTest.TestBase.ExtensionClass<System.Int32>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Action<System.ArgumentException> @a = (System.Action<System.ArgumentException>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestBase.ExtensionClass<System.Int32> @i = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestBase.ExtensionClass<System.Int32>>(__frameBase, ref __curPrim, __mStack);
+            System.Action<System.ArgumentException> @a = ILIntepreter.ReadNeoCLRReference<System.Action<System.ArgumentException>>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestBase.GenericExtensions.Method2<System.Int32, System.ArgumentException>(@i, @a);
         }
 #else
@@ -615,8 +615,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestBase.ExtensionClass<System.Int32> @i = (ILRuntimeTest.TestBase.ExtensionClass<System.Int32>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Action<ILRuntimeTest.TestBase.ExtensionClass<System.Int32>, System.ArgumentException> @a = (System.Action<ILRuntimeTest.TestBase.ExtensionClass<System.Int32>, System.ArgumentException>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestBase.ExtensionClass<System.Int32> @i = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestBase.ExtensionClass<System.Int32>>(__frameBase, ref __curPrim, __mStack);
+            System.Action<ILRuntimeTest.TestBase.ExtensionClass<System.Int32>, System.ArgumentException> @a = ILIntepreter.ReadNeoCLRReference<System.Action<ILRuntimeTest.TestBase.ExtensionClass<System.Int32>, System.ArgumentException>>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestBase.GenericExtensions.Method2<System.Int32, System.ArgumentException>(@i, @a);
         }
 #else
@@ -646,8 +646,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestBase.ExtensionClass @i = (ILRuntimeTest.TestBase.ExtensionClass)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Exception @ex = (System.Exception)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestBase.ExtensionClass @i = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestBase.ExtensionClass>(__frameBase, ref __curPrim, __mStack);
+            System.Exception @ex = ILIntepreter.ReadNeoCLRReference<System.Exception>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestBase.GenericExtensions.Method3<ILRuntimeTest.TestBase.ExtensionClass>(@i, @ex);
         }
 #else
@@ -677,8 +677,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestBase.ExtensionClass<System.Int32> @i = (ILRuntimeTest.TestBase.ExtensionClass<System.Int32>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Exception @ex = (System.Exception)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestBase.ExtensionClass<System.Int32> @i = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestBase.ExtensionClass<System.Int32>>(__frameBase, ref __curPrim, __mStack);
+            System.Exception @ex = ILIntepreter.ReadNeoCLRReference<System.Exception>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestBase.GenericExtensions.Method3<ILRuntimeTest.TestBase.ExtensionClass<System.Int32>>(@i, @ex);
         }
 #else
@@ -708,8 +708,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestBase.SubExtensionClass @i = (ILRuntimeTest.TestBase.SubExtensionClass)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Exception @ex = (System.Exception)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestBase.SubExtensionClass @i = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestBase.SubExtensionClass>(__frameBase, ref __curPrim, __mStack);
+            System.Exception @ex = ILIntepreter.ReadNeoCLRReference<System.Exception>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestBase.GenericExtensions.Method3<ILRuntimeTest.TestBase.SubExtensionClass>(@i, @ex);
         }
 #else
@@ -739,8 +739,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestBase.SubExtensionClass<System.Int32> @i = (ILRuntimeTest.TestBase.SubExtensionClass<System.Int32>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Exception @ex = (System.Exception)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestBase.SubExtensionClass<System.Int32> @i = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestBase.SubExtensionClass<System.Int32>>(__frameBase, ref __curPrim, __mStack);
+            System.Exception @ex = ILIntepreter.ReadNeoCLRReference<System.Exception>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestBase.GenericExtensions.Method3<ILRuntimeTest.TestBase.SubExtensionClass<System.Int32>>(@i, @ex);
         }
 #else
@@ -770,8 +770,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestBase.ExtensionClass @i = (ILRuntimeTest.TestBase.ExtensionClass)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.ArgumentException @ex = (System.ArgumentException)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestBase.ExtensionClass @i = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestBase.ExtensionClass>(__frameBase, ref __curPrim, __mStack);
+            System.ArgumentException @ex = ILIntepreter.ReadNeoCLRReference<System.ArgumentException>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestBase.GenericExtensions.Method3<System.ArgumentException>(@i, @ex);
         }
 #else
@@ -801,8 +801,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestBase.ExtensionClass<System.Int32> @i = (ILRuntimeTest.TestBase.ExtensionClass<System.Int32>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.ArgumentException @ex = (System.ArgumentException)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestBase.ExtensionClass<System.Int32> @i = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestBase.ExtensionClass<System.Int32>>(__frameBase, ref __curPrim, __mStack);
+            System.ArgumentException @ex = ILIntepreter.ReadNeoCLRReference<System.ArgumentException>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestBase.GenericExtensions.Method3<ILRuntimeTest.TestBase.ExtensionClass<System.Int32>, System.ArgumentException>(@i, @ex);
         }
 #else
@@ -832,8 +832,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestBase.SubExtensionClass<System.Int32> @i = (ILRuntimeTest.TestBase.SubExtensionClass<System.Int32>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.ArgumentException @ex = (System.ArgumentException)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestBase.SubExtensionClass<System.Int32> @i = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestBase.SubExtensionClass<System.Int32>>(__frameBase, ref __curPrim, __mStack);
+            System.ArgumentException @ex = ILIntepreter.ReadNeoCLRReference<System.ArgumentException>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestBase.GenericExtensions.Method3<ILRuntimeTest.TestBase.SubExtensionClass<System.Int32>, System.ArgumentException>(@i, @ex);
         }
 #else

@@ -77,24 +77,6 @@ namespace ILRuntime.Runtime.Generated
                     }
                 }
             }
-            args = new Type[]{typeof(ILRuntimeTest.TestFramework.TestVector3)};
-            if (genericMethods.TryGetValue("Sum", out lst))
-            {
-                foreach(var m in lst)
-                {
-                    if(m.MatchGenericParameters(args, typeof(System.Single), typeof(System.Collections.Generic.IEnumerable<ILRuntimeTest.TestFramework.TestVector3>), typeof(System.Func<ILRuntimeTest.TestFramework.TestVector3, System.Single>)))
-                    {
-                        method = m.MakeGenericMethod(args);
-#if ENABLE_NEO_MODE
-                        app.RegisterCLRMethodRedirectionNeo(method, Sum_2_Neo);
-#else
-                        app.RegisterCLRMethodRedirection(method, Sum_2);
-#endif
-
-                        break;
-                    }
-                }
-            }
             args = new Type[]{typeof(System.Collections.Generic.KeyValuePair<System.Int32, System.Collections.Generic.List<System.Int32>>), typeof(System.Int32)};
             if (genericMethods.TryGetValue("SelectMany", out lst))
             {
@@ -104,9 +86,9 @@ namespace ILRuntime.Runtime.Generated
                     {
                         method = m.MakeGenericMethod(args);
 #if ENABLE_NEO_MODE
-                        app.RegisterCLRMethodRedirectionNeo(method, SelectMany_3_Neo);
+                        app.RegisterCLRMethodRedirectionNeo(method, SelectMany_2_Neo);
 #else
-                        app.RegisterCLRMethodRedirection(method, SelectMany_3);
+                        app.RegisterCLRMethodRedirection(method, SelectMany_2);
 #endif
 
                         break;
@@ -122,9 +104,9 @@ namespace ILRuntime.Runtime.Generated
                     {
                         method = m.MakeGenericMethod(args);
 #if ENABLE_NEO_MODE
-                        app.RegisterCLRMethodRedirectionNeo(method, ToList_4_Neo);
+                        app.RegisterCLRMethodRedirectionNeo(method, ToList_3_Neo);
 #else
-                        app.RegisterCLRMethodRedirection(method, ToList_4);
+                        app.RegisterCLRMethodRedirection(method, ToList_3);
 #endif
 
                         break;
@@ -140,9 +122,9 @@ namespace ILRuntime.Runtime.Generated
                     {
                         method = m.MakeGenericMethod(args);
 #if ENABLE_NEO_MODE
-                        app.RegisterCLRMethodRedirectionNeo(method, ToList_5_Neo);
+                        app.RegisterCLRMethodRedirectionNeo(method, ToList_4_Neo);
 #else
-                        app.RegisterCLRMethodRedirection(method, ToList_5);
+                        app.RegisterCLRMethodRedirection(method, ToList_4);
 #endif
 
                         break;
@@ -158,9 +140,9 @@ namespace ILRuntime.Runtime.Generated
                     {
                         method = m.MakeGenericMethod(args);
 #if ENABLE_NEO_MODE
-                        app.RegisterCLRMethodRedirectionNeo(method, Select_6_Neo);
+                        app.RegisterCLRMethodRedirectionNeo(method, Select_5_Neo);
 #else
-                        app.RegisterCLRMethodRedirection(method, Select_6);
+                        app.RegisterCLRMethodRedirection(method, Select_5);
 #endif
 
                         break;
@@ -176,9 +158,9 @@ namespace ILRuntime.Runtime.Generated
                     {
                         method = m.MakeGenericMethod(args);
 #if ENABLE_NEO_MODE
-                        app.RegisterCLRMethodRedirectionNeo(method, Contains_7_Neo);
+                        app.RegisterCLRMethodRedirectionNeo(method, Contains_6_Neo);
 #else
-                        app.RegisterCLRMethodRedirection(method, Contains_7);
+                        app.RegisterCLRMethodRedirection(method, Contains_6);
 #endif
 
                         break;
@@ -194,9 +176,9 @@ namespace ILRuntime.Runtime.Generated
                     {
                         method = m.MakeGenericMethod(args);
 #if ENABLE_NEO_MODE
-                        app.RegisterCLRMethodRedirectionNeo(method, Where_8_Neo);
+                        app.RegisterCLRMethodRedirectionNeo(method, Where_7_Neo);
 #else
-                        app.RegisterCLRMethodRedirection(method, Where_8);
+                        app.RegisterCLRMethodRedirection(method, Where_7);
 #endif
 
                         break;
@@ -212,9 +194,9 @@ namespace ILRuntime.Runtime.Generated
                     {
                         method = m.MakeGenericMethod(args);
 #if ENABLE_NEO_MODE
-                        app.RegisterCLRMethodRedirectionNeo(method, GroupBy_9_Neo);
+                        app.RegisterCLRMethodRedirectionNeo(method, GroupBy_8_Neo);
 #else
-                        app.RegisterCLRMethodRedirection(method, GroupBy_9);
+                        app.RegisterCLRMethodRedirection(method, GroupBy_8);
 #endif
 
                         break;
@@ -230,9 +212,9 @@ namespace ILRuntime.Runtime.Generated
                     {
                         method = m.MakeGenericMethod(args);
 #if ENABLE_NEO_MODE
-                        app.RegisterCLRMethodRedirectionNeo(method, Select_10_Neo);
+                        app.RegisterCLRMethodRedirectionNeo(method, Select_9_Neo);
 #else
-                        app.RegisterCLRMethodRedirection(method, Select_10);
+                        app.RegisterCLRMethodRedirection(method, Select_9);
 #endif
 
                         break;
@@ -248,9 +230,9 @@ namespace ILRuntime.Runtime.Generated
                     {
                         method = m.MakeGenericMethod(args);
 #if ENABLE_NEO_MODE
-                        app.RegisterCLRMethodRedirectionNeo(method, OrderBy_11_Neo);
+                        app.RegisterCLRMethodRedirectionNeo(method, OrderBy_10_Neo);
 #else
-                        app.RegisterCLRMethodRedirection(method, OrderBy_11);
+                        app.RegisterCLRMethodRedirection(method, OrderBy_10);
 #endif
 
                         break;
@@ -266,9 +248,9 @@ namespace ILRuntime.Runtime.Generated
                     {
                         method = m.MakeGenericMethod(args);
 #if ENABLE_NEO_MODE
-                        app.RegisterCLRMethodRedirectionNeo(method, ToArray_12_Neo);
+                        app.RegisterCLRMethodRedirectionNeo(method, ToArray_11_Neo);
 #else
-                        app.RegisterCLRMethodRedirection(method, ToArray_12);
+                        app.RegisterCLRMethodRedirection(method, ToArray_11);
 #endif
 
                         break;
@@ -284,9 +266,9 @@ namespace ILRuntime.Runtime.Generated
                     {
                         method = m.MakeGenericMethod(args);
 #if ENABLE_NEO_MODE
-                        app.RegisterCLRMethodRedirectionNeo(method, Count_13_Neo);
+                        app.RegisterCLRMethodRedirectionNeo(method, Count_12_Neo);
 #else
-                        app.RegisterCLRMethodRedirection(method, Count_13);
+                        app.RegisterCLRMethodRedirection(method, Count_12);
 #endif
 
                         break;
@@ -302,9 +284,9 @@ namespace ILRuntime.Runtime.Generated
                     {
                         method = m.MakeGenericMethod(args);
 #if ENABLE_NEO_MODE
-                        app.RegisterCLRMethodRedirectionNeo(method, Count_14_Neo);
+                        app.RegisterCLRMethodRedirectionNeo(method, Count_13_Neo);
 #else
-                        app.RegisterCLRMethodRedirection(method, Count_14);
+                        app.RegisterCLRMethodRedirection(method, Count_13);
 #endif
 
                         break;
@@ -321,17 +303,10 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.IEnumerable<System.Int32> @source = (System.Collections.Generic.IEnumerable<System.Int32>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Func<System.Int32, System.Boolean> @predicate = (System.Func<System.Int32, System.Boolean>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.Generic.IEnumerable<System.Int32> @source = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.IEnumerable<System.Int32>>(__frameBase, ref __curPrim, __mStack);
+            System.Func<System.Int32, System.Boolean> @predicate = ILIntepreter.ReadNeoCLRReference<System.Func<System.Int32, System.Boolean>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = System.Linq.Enumerable.Where<System.Int32>(@source, @predicate);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* Where_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -360,7 +335,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.IEnumerable<System.Int32> @source = (System.Collections.Generic.IEnumerable<System.Int32>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.Generic.IEnumerable<System.Int32> @source = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.IEnumerable<System.Int32>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = System.Linq.Enumerable.Count<System.Int32>(@source);
             if (__retDst != null) *(int*)__retDst = (int)result_of_this_method;
         }
@@ -385,58 +360,17 @@ namespace ILRuntime.Runtime.Generated
 #endif
 
 #if ENABLE_NEO_MODE
-        static void Sum_2_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        static void SelectMany_2_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.IEnumerable<ILRuntimeTest.TestFramework.TestVector3> @source = (System.Collections.Generic.IEnumerable<ILRuntimeTest.TestFramework.TestVector3>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Func<ILRuntimeTest.TestFramework.TestVector3, System.Single> @selector = (System.Func<ILRuntimeTest.TestFramework.TestVector3, System.Single>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            var result_of_this_method = System.Linq.Enumerable.Sum<ILRuntimeTest.TestFramework.TestVector3>(@source, @selector);
-            if (__retDst != null) *(float*)__retDst = (float)result_of_this_method;
-        }
-#else
-        static StackObject* Sum_2(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
-        {
-            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
-            StackObject* ptr_of_this_method;
-            StackObject* __ret = __esp - 2;
-
-            ptr_of_this_method = __esp - 1;
-            System.Func<ILRuntimeTest.TestFramework.TestVector3, System.Single> @selector = (System.Func<ILRuntimeTest.TestFramework.TestVector3, System.Single>)typeof(System.Func<ILRuntimeTest.TestFramework.TestVector3, System.Single>).CheckCLRTypes(StackObject.ToObject(ptr_of_this_method, __domain, __mStack), (ILRuntime.CLR.Utils.Extensions.TypeFlags)8);
-            __intp.Free(ptr_of_this_method);
-
-            ptr_of_this_method = __esp - 2;
-            System.Collections.Generic.IEnumerable<ILRuntimeTest.TestFramework.TestVector3> @source = (System.Collections.Generic.IEnumerable<ILRuntimeTest.TestFramework.TestVector3>)typeof(System.Collections.Generic.IEnumerable<ILRuntimeTest.TestFramework.TestVector3>).CheckCLRTypes(StackObject.ToObject(ptr_of_this_method, __domain, __mStack), (ILRuntime.CLR.Utils.Extensions.TypeFlags)0);
-            __intp.Free(ptr_of_this_method);
-
-
-            var result_of_this_method = System.Linq.Enumerable.Sum<ILRuntimeTest.TestFramework.TestVector3>(@source, @selector);
-
-            __ret->ObjectType = ObjectTypes.Float;
-            *(float*)&__ret->Value = result_of_this_method;
-            return __ret + 1;
-        }
-#endif
-
-#if ENABLE_NEO_MODE
-        static void SelectMany_3_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
-        {
-            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
-            int __curPrim = 0;
-            System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<System.Int32, System.Collections.Generic.List<System.Int32>>> @source = (System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<System.Int32, System.Collections.Generic.List<System.Int32>>>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Func<System.Collections.Generic.KeyValuePair<System.Int32, System.Collections.Generic.List<System.Int32>>, System.Collections.Generic.IEnumerable<System.Int32>> @selector = (System.Func<System.Collections.Generic.KeyValuePair<System.Int32, System.Collections.Generic.List<System.Int32>>, System.Collections.Generic.IEnumerable<System.Int32>>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<System.Int32, System.Collections.Generic.List<System.Int32>>> @source = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<System.Int32, System.Collections.Generic.List<System.Int32>>>>(__frameBase, ref __curPrim, __mStack);
+            System.Func<System.Collections.Generic.KeyValuePair<System.Int32, System.Collections.Generic.List<System.Int32>>, System.Collections.Generic.IEnumerable<System.Int32>> @selector = ILIntepreter.ReadNeoCLRReference<System.Func<System.Collections.Generic.KeyValuePair<System.Int32, System.Collections.Generic.List<System.Int32>>, System.Collections.Generic.IEnumerable<System.Int32>>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = System.Linq.Enumerable.SelectMany<System.Collections.Generic.KeyValuePair<System.Int32, System.Collections.Generic.List<System.Int32>>, System.Int32>(@source, @selector);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
-        static StackObject* SelectMany_3(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        static StackObject* SelectMany_2(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* ptr_of_this_method;
@@ -458,23 +392,16 @@ namespace ILRuntime.Runtime.Generated
 #endif
 
 #if ENABLE_NEO_MODE
-        static void ToList_4_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        static void ToList_3_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.IEnumerable<System.Int32> @source = (System.Collections.Generic.IEnumerable<System.Int32>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.Generic.IEnumerable<System.Int32> @source = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.IEnumerable<System.Int32>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = System.Linq.Enumerable.ToList<System.Int32>(@source);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
-        static StackObject* ToList_4(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        static StackObject* ToList_3(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* ptr_of_this_method;
@@ -492,23 +419,16 @@ namespace ILRuntime.Runtime.Generated
 #endif
 
 #if ENABLE_NEO_MODE
-        static void ToList_5_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        static void ToList_4_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.IEnumerable<System.Reflection.FieldInfo> @source = (System.Collections.Generic.IEnumerable<System.Reflection.FieldInfo>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.Generic.IEnumerable<System.Reflection.FieldInfo> @source = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.IEnumerable<System.Reflection.FieldInfo>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = System.Linq.Enumerable.ToList<System.Reflection.FieldInfo>(@source);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
-        static StackObject* ToList_5(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        static StackObject* ToList_4(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* ptr_of_this_method;
@@ -526,24 +446,17 @@ namespace ILRuntime.Runtime.Generated
 #endif
 
 #if ENABLE_NEO_MODE
-        static void Select_6_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        static void Select_5_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.IEnumerable<System.Reflection.FieldInfo> @source = (System.Collections.Generic.IEnumerable<System.Reflection.FieldInfo>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Func<System.Reflection.FieldInfo, System.String> @selector = (System.Func<System.Reflection.FieldInfo, System.String>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.Generic.IEnumerable<System.Reflection.FieldInfo> @source = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.IEnumerable<System.Reflection.FieldInfo>>(__frameBase, ref __curPrim, __mStack);
+            System.Func<System.Reflection.FieldInfo, System.String> @selector = ILIntepreter.ReadNeoCLRReference<System.Func<System.Reflection.FieldInfo, System.String>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = System.Linq.Enumerable.Select<System.Reflection.FieldInfo, System.String>(@source, @selector);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
-        static StackObject* Select_6(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        static StackObject* Select_5(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* ptr_of_this_method;
@@ -565,17 +478,17 @@ namespace ILRuntime.Runtime.Generated
 #endif
 
 #if ENABLE_NEO_MODE
-        static void Contains_7_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        static void Contains_6_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.IEnumerable<System.Int32[]> @source = (System.Collections.Generic.IEnumerable<System.Int32[]>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Int32[] @value = (System.Int32[])ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.Generic.IEnumerable<System.Int32[]> @source = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.IEnumerable<System.Int32[]>>(__frameBase, ref __curPrim, __mStack);
+            System.Int32[] @value = ILIntepreter.ReadNeoCLRReference<System.Int32[]>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = System.Linq.Enumerable.Contains<System.Int32[]>(@source, @value);
             if (__retDst != null) *(int*)__retDst = result_of_this_method ? 1 : 0;
         }
 #else
-        static StackObject* Contains_7(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        static StackObject* Contains_6(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* ptr_of_this_method;
@@ -599,24 +512,17 @@ namespace ILRuntime.Runtime.Generated
 #endif
 
 #if ENABLE_NEO_MODE
-        static void Where_8_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        static void Where_7_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.IEnumerable<System.Byte> @source = (System.Collections.Generic.IEnumerable<System.Byte>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Func<System.Byte, System.Boolean> @predicate = (System.Func<System.Byte, System.Boolean>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.Generic.IEnumerable<System.Byte> @source = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.IEnumerable<System.Byte>>(__frameBase, ref __curPrim, __mStack);
+            System.Func<System.Byte, System.Boolean> @predicate = ILIntepreter.ReadNeoCLRReference<System.Func<System.Byte, System.Boolean>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = System.Linq.Enumerable.Where<System.Byte>(@source, @predicate);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
-        static StackObject* Where_8(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        static StackObject* Where_7(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* ptr_of_this_method;
@@ -638,24 +544,17 @@ namespace ILRuntime.Runtime.Generated
 #endif
 
 #if ENABLE_NEO_MODE
-        static void GroupBy_9_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        static void GroupBy_8_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.IEnumerable<System.Byte> @source = (System.Collections.Generic.IEnumerable<System.Byte>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Func<System.Byte, System.Byte> @keySelector = (System.Func<System.Byte, System.Byte>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.Generic.IEnumerable<System.Byte> @source = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.IEnumerable<System.Byte>>(__frameBase, ref __curPrim, __mStack);
+            System.Func<System.Byte, System.Byte> @keySelector = ILIntepreter.ReadNeoCLRReference<System.Func<System.Byte, System.Byte>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = System.Linq.Enumerable.GroupBy<System.Byte, System.Byte>(@source, @keySelector);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
-        static StackObject* GroupBy_9(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        static StackObject* GroupBy_8(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* ptr_of_this_method;
@@ -677,24 +576,17 @@ namespace ILRuntime.Runtime.Generated
 #endif
 
 #if ENABLE_NEO_MODE
-        static void Select_10_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        static void Select_9_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.IEnumerable<System.Linq.IGrouping<System.Byte, System.Byte>> @source = (System.Collections.Generic.IEnumerable<System.Linq.IGrouping<System.Byte, System.Byte>>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Func<System.Linq.IGrouping<System.Byte, System.Byte>, ILRuntime.Runtime.Intepreter.ILTypeInstance> @selector = (System.Func<System.Linq.IGrouping<System.Byte, System.Byte>, ILRuntime.Runtime.Intepreter.ILTypeInstance>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.Generic.IEnumerable<System.Linq.IGrouping<System.Byte, System.Byte>> @source = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.IEnumerable<System.Linq.IGrouping<System.Byte, System.Byte>>>(__frameBase, ref __curPrim, __mStack);
+            System.Func<System.Linq.IGrouping<System.Byte, System.Byte>, ILRuntime.Runtime.Intepreter.ILTypeInstance> @selector = ILIntepreter.ReadNeoCLRReference<System.Func<System.Linq.IGrouping<System.Byte, System.Byte>, ILRuntime.Runtime.Intepreter.ILTypeInstance>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = System.Linq.Enumerable.Select<System.Linq.IGrouping<System.Byte, System.Byte>, ILRuntime.Runtime.Intepreter.ILTypeInstance>(@source, @selector);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
-        static StackObject* Select_10(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        static StackObject* Select_9(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* ptr_of_this_method;
@@ -716,24 +608,17 @@ namespace ILRuntime.Runtime.Generated
 #endif
 
 #if ENABLE_NEO_MODE
-        static void OrderBy_11_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        static void OrderBy_10_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.IEnumerable<ILRuntime.Runtime.Intepreter.ILTypeInstance> @source = (System.Collections.Generic.IEnumerable<ILRuntime.Runtime.Intepreter.ILTypeInstance>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Func<ILRuntime.Runtime.Intepreter.ILTypeInstance, System.Int32> @keySelector = (System.Func<ILRuntime.Runtime.Intepreter.ILTypeInstance, System.Int32>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.Generic.IEnumerable<ILRuntime.Runtime.Intepreter.ILTypeInstance> @source = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.IEnumerable<ILRuntime.Runtime.Intepreter.ILTypeInstance>>(__frameBase, ref __curPrim, __mStack);
+            System.Func<ILRuntime.Runtime.Intepreter.ILTypeInstance, System.Int32> @keySelector = ILIntepreter.ReadNeoCLRReference<System.Func<ILRuntime.Runtime.Intepreter.ILTypeInstance, System.Int32>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = System.Linq.Enumerable.OrderBy<ILRuntime.Runtime.Intepreter.ILTypeInstance, System.Int32>(@source, @keySelector);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
-        static StackObject* OrderBy_11(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        static StackObject* OrderBy_10(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* ptr_of_this_method;
@@ -755,23 +640,16 @@ namespace ILRuntime.Runtime.Generated
 #endif
 
 #if ENABLE_NEO_MODE
-        static void ToArray_12_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        static void ToArray_11_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.IEnumerable<ILRuntime.Runtime.Intepreter.ILTypeInstance> @source = (System.Collections.Generic.IEnumerable<ILRuntime.Runtime.Intepreter.ILTypeInstance>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.Generic.IEnumerable<ILRuntime.Runtime.Intepreter.ILTypeInstance> @source = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.IEnumerable<ILRuntime.Runtime.Intepreter.ILTypeInstance>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = System.Linq.Enumerable.ToArray<ILRuntime.Runtime.Intepreter.ILTypeInstance>(@source);
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
-        static StackObject* ToArray_12(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        static StackObject* ToArray_11(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* ptr_of_this_method;
@@ -789,16 +667,16 @@ namespace ILRuntime.Runtime.Generated
 #endif
 
 #if ENABLE_NEO_MODE
-        static void Count_13_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        static void Count_12_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.IEnumerable<System.Byte> @source = (System.Collections.Generic.IEnumerable<System.Byte>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.Generic.IEnumerable<System.Byte> @source = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.IEnumerable<System.Byte>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = System.Linq.Enumerable.Count<System.Byte>(@source);
             if (__retDst != null) *(int*)__retDst = (int)result_of_this_method;
         }
 #else
-        static StackObject* Count_13(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        static StackObject* Count_12(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* ptr_of_this_method;
@@ -818,16 +696,16 @@ namespace ILRuntime.Runtime.Generated
 #endif
 
 #if ENABLE_NEO_MODE
-        static void Count_14_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        static void Count_13_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.IEnumerable<System.Object> @source = (System.Collections.Generic.IEnumerable<System.Object>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.Generic.IEnumerable<System.Object> @source = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.IEnumerable<System.Object>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = System.Linq.Enumerable.Count<System.Object>(@source);
             if (__retDst != null) *(int*)__retDst = (int)result_of_this_method;
         }
 #else
-        static StackObject* Count_14(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        static StackObject* Count_13(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* ptr_of_this_method;

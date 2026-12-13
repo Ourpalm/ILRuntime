@@ -50,7 +50,8 @@ namespace ILRuntime.Runtime.Intepreter
             if (kind == 0)
             {
                 if (index < 0 || refs[index] == null) throw new NullReferenceException();
-                refs[anchor] = refs[index];
+                var instance = refs[index] as ILTypeInstance;
+                refs[anchor] = receiverType is CLRType && instance != null ? instance.CLRInstance : refs[index];
                 index = anchor;
             }
             else if (index >= 0 && refs[index] is ILTypeInstance[] ilArray)
@@ -126,10 +127,12 @@ namespace ILRuntime.Runtime.Intepreter
                 var fields = isStatic ? il.StaticFieldTypes : il.FieldTypes;
                 for (int i = fields.Length - 1; i >= 0; i--)
                 {
-                    var field = isStatic ? il.GetStaticFieldOffset(i) : il.GetFieldOffset(i);
+                    var field = isStatic ? il.GetStaticFieldOffset(i) : il.GetFieldOffset(il.FieldStartIndex + i);
                     if (field.PrimitiveOffset <= offset)
                         return field.ReferenceOffset + ReferenceOffset(fields[i], offset - field.PrimitiveOffset);
                 }
+                if (!isStatic && il.BaseType is ILType)
+                    return ReferenceOffset(il.BaseType, offset);
             }
             else if (type is CLRType clr)
             {
@@ -146,6 +149,12 @@ namespace ILRuntime.Runtime.Intepreter
 
         int FrameReferenceIndex(int offset, int size = 1)
         {
+            IType localType;
+            return FrameReferenceIndex(offset, size, out localType);
+        }
+
+        int FrameReferenceIndex(int offset, int size, out IType localType)
+        {
             byte* target = (byte*)stack.StackBase + offset;
             foreach (var frame in stack.Frames)
             {
@@ -157,8 +166,11 @@ namespace ILRuntime.Runtime.Intepreter
                     var slot = layout.LocalInfos[i];
                     int delta = (int)(target - start) - slot.Offset;
                     if (!slot.IsRef && delta >= 0 && delta <= slot.Size - size)
+                    {
+                        localType = delta == 0 ? layout.LocalTypes[i] : null;
                         return frame.ManagedStackBase + slot.RefOffset +
                             ReferenceOffset(layout.LocalTypes[i], delta);
+                    }
                 }
             }
             throw new InvalidProgramException("Neo managed pointer targets an inactive frame.");
@@ -274,6 +286,8 @@ namespace ILRuntime.Runtime.Intepreter
                 CopyBoxedClrObjectToFrameStatic(value, clr, destination, refs, referenceBase);
                 return;
             }
+            if (value is Enviorment.CrossBindingAdaptorType)
+                value = ((Enviorment.CrossBindingAdaptorType)value).ILInstance;
             refs[referenceBase] = type.IsValueType ? RuntimeHelpers.GetObjectValue(value) : value;
             *(int*)destination = value == null ? -1 : referenceBase;
         }
@@ -302,7 +316,8 @@ namespace ILRuntime.Runtime.Intepreter
             }
             if (owner is ILTypeInstance il)
             {
-                if (!type.IsValueType || type is CLRType { StructStorage: StructStorage.Boxed })
+                if (!type.IsValueType || !type.IsPrimitive && !type.IsEnum && type is CLRType &&
+                    ((CLRType)type).StructStorage == StructStorage.Boxed)
                     return il.ManagedObjects[ReferenceOffset(il.Type, offset, il is ILTypeStaticInstance)];
                 fixed (byte* bytes = il.Primitives)
                     return ReadValue(bytes + offset, type, il.ManagedObjects,
@@ -327,8 +342,23 @@ namespace ILRuntime.Runtime.Intepreter
             }
             if (index == -1)
             {
-                WriteValue((byte*)stack.StackBase + offset, type, value, refs,
-                    type.IsPrimitive || type.IsEnum ? 0 : FrameReferenceIndex(offset));
+                int root = 0;
+                if (!type.IsPrimitive && !type.IsEnum)
+                {
+                    IType localType;
+                    root = FrameReferenceIndex(offset, 1, out localType);
+                    // CLR generic collections erase IL structs to ILTypeInstance.
+                    // An out parameter still targets the original inline local.
+                    var local = localType as ILType;
+                    if (type.TypeForCLR == typeof(ILTypeInstance) && local != null &&
+                        local.IsValueType && !local.IsEnum && !local.IsByRef)
+                    {
+                        type = local;
+                        if (value == null) value = local.Instantiate(false);
+                        else if (((ILTypeInstance)value).Type != local) throw new InvalidCastException();
+                    }
+                }
+                WriteValue((byte*)stack.StackBase + offset, type, value, refs, root);
                 return;
             }
             object owner = anchoredOwner ?? refs[index];
@@ -411,7 +441,7 @@ namespace ILRuntime.Runtime.Intepreter
                 if (!(owner is ILTypeInstance || owner is NeoValueOwner)) return ref Unsafe.NullRef<T>();
             }
             var type = (CLRType)AppDomain.GetType(typeof(T));
-            if (type.StructStorage == StructStorage.Boxed)
+            if (!type.IsPrimitive && !type.IsEnum && type.StructStorage == StructStorage.Boxed)
                 return ref Unsafe.Unbox<T>(ReadAddress(index, offset, type, refs));
             if (!typeof(T).IsLayoutSequential || RuntimeHelpers.IsReferenceOrContainsReferences<T>() ||
                 type.TotalReferenceCount != 0 || type.TotalPrimitiveSize != Unsafe.SizeOf<T>())

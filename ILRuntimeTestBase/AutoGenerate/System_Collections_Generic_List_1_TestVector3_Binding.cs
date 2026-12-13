@@ -52,9 +52,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.List<ILRuntimeTest.TestFramework.TestVector3> instance_of_this_method = (System.Collections.Generic.List<ILRuntimeTest.TestFramework.TestVector3>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            ILRuntimeTest.TestFramework.TestVector3 @item = default(ILRuntimeTest.TestFramework.TestVector3);
-            // TODO: CLR value type reflection fallback: Step 13
+            int __curRef = 1;
+            System.Collections.Generic.List<ILRuntimeTest.TestFramework.TestVector3> instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.List<ILRuntimeTest.TestFramework.TestVector3>>(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestVector3 @item = __intp.ReadNeoBoundArgument<ILRuntimeTest.TestFramework.TestVector3>(__method, 0, __frameBase, __mStack, ref __curPrim, ref __curRef);
             instance_of_this_method.Add(@item);
         }
 #else
@@ -88,24 +88,9 @@ namespace ILRuntime.Runtime.Generated
         static void Ctor_0_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
-            int __curPrim = 0;
-            if (isNewObj)
-            {
-                __curPrim += 4; // Skip retRefBase
-            }
-            else
-            {
-                // TODO: Constructor binding for non-newObj (e.g. value type init) in Neo
-            }
+            int __curPrim = isNewObj ? 4 : 0;
             System.Collections.Generic.List<ILRuntimeTest.TestFramework.TestVector3> result_of_this_method = new System.Collections.Generic.List<ILRuntimeTest.TestFramework.TestVector3>();
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* Ctor_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -113,7 +98,7 @@ namespace ILRuntime.Runtime.Generated
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* __ret = __esp - 0;
 
-            if(!isNewObj) 
+            if(!isNewObj)
             {
                 StackObject* ptr_of_this_method = __esp - 1;
                 System.Collections.Generic.List<ILRuntimeTest.TestFramework.TestVector3> __this = (System.Collections.Generic.List<ILRuntimeTest.TestFramework.TestVector3>)typeof(System.Collections.Generic.List<ILRuntimeTest.TestFramework.TestVector3>).CheckCLRTypes(__intp.RetriveObject(ptr_of_this_method, __mStack));

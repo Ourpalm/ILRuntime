@@ -45,17 +45,10 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.IDictionary instance_of_this_method = (System.Collections.IDictionary)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Object @key = (System.Object)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.IDictionary instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Collections.IDictionary>(__frameBase, ref __curPrim, __mStack);
+            System.Object @key = ILIntepreter.ReadNeoCLRReference<System.Object>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = instance_of_this_method[key];
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* get_Item_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)

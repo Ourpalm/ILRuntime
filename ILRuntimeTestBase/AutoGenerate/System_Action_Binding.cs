@@ -45,7 +45,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Action instance_of_this_method = (System.Action)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Action instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Action>(__frameBase, ref __curPrim, __mStack);
             instance_of_this_method.Invoke();
         }
 #else

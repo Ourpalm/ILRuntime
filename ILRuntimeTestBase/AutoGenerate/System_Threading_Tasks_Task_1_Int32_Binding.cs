@@ -45,9 +45,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Threading.Tasks.Task<System.Int32> instance_of_this_method = (System.Threading.Tasks.Task<System.Int32>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Threading.Tasks.Task<System.Int32> instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Threading.Tasks.Task<System.Int32>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = instance_of_this_method.GetAwaiter();
-            // TODO: CLR value type return in reflection fallback: Step 13
+            if (__retDst != null) __intp.WriteNeoStructResult(__method, __retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* GetAwaiter_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)

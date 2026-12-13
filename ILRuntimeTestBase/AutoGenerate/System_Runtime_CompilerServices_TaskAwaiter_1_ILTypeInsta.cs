@@ -99,10 +99,18 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Runtime.CompilerServices.TaskAwaiter<ILRuntime.Runtime.Intepreter.ILTypeInstance> instance_of_this_method = default(System.Runtime.CompilerServices.TaskAwaiter<ILRuntime.Runtime.Intepreter.ILTypeInstance>);
-            // TODO: ValueType instance in Neo
+            System.Runtime.CompilerServices.TaskAwaiter<ILRuntime.Runtime.Intepreter.ILTypeInstance> __copy = default;
+            ref var instance_of_this_method = ref __intp.NeoBoundReceiver(__frameBase, __mStack, ref __copy, out bool __commit);
+            __curPrim = 8;
+            try
+            {
             var result_of_this_method = instance_of_this_method.IsCompleted;
             if (__retDst != null) *(int*)__retDst = result_of_this_method ? 1 : 0;
+            }
+            finally
+            {
+                if (__commit) __intp.WriteRef(__frameBase, __mStack, __copy);
+            }
         }
 #else
         static StackObject* get_IsCompleted_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -132,16 +140,17 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Runtime.CompilerServices.TaskAwaiter<ILRuntime.Runtime.Intepreter.ILTypeInstance> instance_of_this_method = default(System.Runtime.CompilerServices.TaskAwaiter<ILRuntime.Runtime.Intepreter.ILTypeInstance>);
-            // TODO: ValueType instance in Neo
-            var result_of_this_method = instance_of_this_method.GetResult();
-            if (__retDst != null)
+            System.Runtime.CompilerServices.TaskAwaiter<ILRuntime.Runtime.Intepreter.ILTypeInstance> __copy = default;
+            ref var instance_of_this_method = ref __intp.NeoBoundReceiver(__frameBase, __mStack, ref __copy, out bool __commit);
+            __curPrim = 8;
+            try
             {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
+            var result_of_this_method = instance_of_this_method.GetResult();
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
+            }
+            finally
+            {
+                if (__commit) __intp.WriteRef(__frameBase, __mStack, __copy);
             }
         }
 #else

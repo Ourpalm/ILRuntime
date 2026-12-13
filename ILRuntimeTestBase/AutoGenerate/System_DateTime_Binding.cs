@@ -29,22 +29,57 @@ namespace ILRuntime.Runtime.Generated
             Type[] args;
             Type type = typeof(System.DateTime);
             args = new Type[]{};
+            method = type.GetMethod("get_Year", flag, null, args, null);
+#if ENABLE_NEO_MODE
+            app.RegisterCLRMethodRedirectionNeo(method, get_Year_0_Neo);
+#else
+            app.RegisterCLRMethodRedirection(method, get_Year_0);
+#endif
+            args = new Type[]{};
+            method = type.GetMethod("get_Ticks", flag, null, args, null);
+#if ENABLE_NEO_MODE
+            app.RegisterCLRMethodRedirectionNeo(method, get_Ticks_1_Neo);
+#else
+            app.RegisterCLRMethodRedirection(method, get_Ticks_1);
+#endif
+            args = new Type[]{};
+            method = type.GetMethod("get_Month", flag, null, args, null);
+#if ENABLE_NEO_MODE
+            app.RegisterCLRMethodRedirectionNeo(method, get_Month_2_Neo);
+#else
+            app.RegisterCLRMethodRedirection(method, get_Month_2);
+#endif
+            args = new Type[]{};
+            method = type.GetMethod("get_Day", flag, null, args, null);
+#if ENABLE_NEO_MODE
+            app.RegisterCLRMethodRedirectionNeo(method, get_Day_3_Neo);
+#else
+            app.RegisterCLRMethodRedirection(method, get_Day_3);
+#endif
+            args = new Type[]{};
             method = type.GetMethod("get_UtcNow", flag, null, args, null);
 #if ENABLE_NEO_MODE
-            app.RegisterCLRMethodRedirectionNeo(method, get_UtcNow_0_Neo);
+            app.RegisterCLRMethodRedirectionNeo(method, get_UtcNow_4_Neo);
 #else
-            app.RegisterCLRMethodRedirection(method, get_UtcNow_0);
+            app.RegisterCLRMethodRedirection(method, get_UtcNow_4);
 #endif
             args = new Type[]{};
             method = type.GetMethod("ToString", flag, null, args, null);
 #if ENABLE_NEO_MODE
-            app.RegisterCLRMethodRedirectionNeo(method, ToString_1_Neo);
+            app.RegisterCLRMethodRedirectionNeo(method, ToString_5_Neo);
 #else
-            app.RegisterCLRMethodRedirection(method, ToString_1);
+            app.RegisterCLRMethodRedirection(method, ToString_5);
 #endif
 
             app.RegisterCLRCreateDefaultInstance(type, () => new System.DateTime());
 
+            args = new Type[]{typeof(System.Int32), typeof(System.Int32), typeof(System.Int32)};
+            method = type.GetConstructor(flag, null, args, null);
+#if ENABLE_NEO_MODE
+            app.RegisterCLRMethodRedirectionNeo(method, Ctor_0_Neo);
+#else
+            app.RegisterCLRMethodRedirection(method, Ctor_0);
+#endif
 
         }
 
@@ -95,15 +130,179 @@ namespace ILRuntime.Runtime.Generated
         }
 
 #if ENABLE_NEO_MODE
-        static void get_UtcNow_0_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        static void get_Year_0_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        {
+            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
+            int __curPrim = 0;
+            System.DateTime __copy = default;
+            ref var instance_of_this_method = ref __intp.NeoBoundReceiver(__frameBase, __mStack, ref __copy, out bool __commit);
+            __curPrim = 8;
+            try
+            {
+            var result_of_this_method = instance_of_this_method.Year;
+            if (__retDst != null) *(int*)__retDst = (int)result_of_this_method;
+            }
+            finally
+            {
+                if (__commit) __intp.WriteRef(__frameBase, __mStack, __copy);
+            }
+        }
+#else
+        static StackObject* get_Year_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        {
+            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
+            StackObject* ptr_of_this_method;
+            StackObject* __ret = __esp - 1;
+
+            ptr_of_this_method = __esp - 1;
+            ptr_of_this_method = ILIntepreter.GetObjectAndResolveReference(ptr_of_this_method);
+            System.DateTime instance_of_this_method = (System.DateTime)typeof(System.DateTime).CheckCLRTypes(StackObject.ToObject(ptr_of_this_method, __domain, __mStack), (ILRuntime.CLR.Utils.Extensions.TypeFlags)16);
+
+            var result_of_this_method = instance_of_this_method.Year;
+
+            ptr_of_this_method = __esp - 1;
+            WriteBackInstance(__domain, ptr_of_this_method, __mStack, ref instance_of_this_method);
+
+            __intp.Free(ptr_of_this_method);
+            __ret->ObjectType = ObjectTypes.Integer;
+            __ret->Value = result_of_this_method;
+            return __ret + 1;
+        }
+#endif
+
+#if ENABLE_NEO_MODE
+        static void get_Ticks_1_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        {
+            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
+            int __curPrim = 0;
+            System.DateTime __copy = default;
+            ref var instance_of_this_method = ref __intp.NeoBoundReceiver(__frameBase, __mStack, ref __copy, out bool __commit);
+            __curPrim = 8;
+            try
+            {
+            var result_of_this_method = instance_of_this_method.Ticks;
+            if (__retDst != null) *(long*)__retDst = (long)result_of_this_method;
+            }
+            finally
+            {
+                if (__commit) __intp.WriteRef(__frameBase, __mStack, __copy);
+            }
+        }
+#else
+        static StackObject* get_Ticks_1(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        {
+            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
+            StackObject* ptr_of_this_method;
+            StackObject* __ret = __esp - 1;
+
+            ptr_of_this_method = __esp - 1;
+            ptr_of_this_method = ILIntepreter.GetObjectAndResolveReference(ptr_of_this_method);
+            System.DateTime instance_of_this_method = (System.DateTime)typeof(System.DateTime).CheckCLRTypes(StackObject.ToObject(ptr_of_this_method, __domain, __mStack), (ILRuntime.CLR.Utils.Extensions.TypeFlags)16);
+
+            var result_of_this_method = instance_of_this_method.Ticks;
+
+            ptr_of_this_method = __esp - 1;
+            WriteBackInstance(__domain, ptr_of_this_method, __mStack, ref instance_of_this_method);
+
+            __intp.Free(ptr_of_this_method);
+            __ret->ObjectType = ObjectTypes.Long;
+            *(long*)&__ret->Value = result_of_this_method;
+            return __ret + 1;
+        }
+#endif
+
+#if ENABLE_NEO_MODE
+        static void get_Month_2_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        {
+            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
+            int __curPrim = 0;
+            System.DateTime __copy = default;
+            ref var instance_of_this_method = ref __intp.NeoBoundReceiver(__frameBase, __mStack, ref __copy, out bool __commit);
+            __curPrim = 8;
+            try
+            {
+            var result_of_this_method = instance_of_this_method.Month;
+            if (__retDst != null) *(int*)__retDst = (int)result_of_this_method;
+            }
+            finally
+            {
+                if (__commit) __intp.WriteRef(__frameBase, __mStack, __copy);
+            }
+        }
+#else
+        static StackObject* get_Month_2(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        {
+            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
+            StackObject* ptr_of_this_method;
+            StackObject* __ret = __esp - 1;
+
+            ptr_of_this_method = __esp - 1;
+            ptr_of_this_method = ILIntepreter.GetObjectAndResolveReference(ptr_of_this_method);
+            System.DateTime instance_of_this_method = (System.DateTime)typeof(System.DateTime).CheckCLRTypes(StackObject.ToObject(ptr_of_this_method, __domain, __mStack), (ILRuntime.CLR.Utils.Extensions.TypeFlags)16);
+
+            var result_of_this_method = instance_of_this_method.Month;
+
+            ptr_of_this_method = __esp - 1;
+            WriteBackInstance(__domain, ptr_of_this_method, __mStack, ref instance_of_this_method);
+
+            __intp.Free(ptr_of_this_method);
+            __ret->ObjectType = ObjectTypes.Integer;
+            __ret->Value = result_of_this_method;
+            return __ret + 1;
+        }
+#endif
+
+#if ENABLE_NEO_MODE
+        static void get_Day_3_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        {
+            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
+            int __curPrim = 0;
+            System.DateTime __copy = default;
+            ref var instance_of_this_method = ref __intp.NeoBoundReceiver(__frameBase, __mStack, ref __copy, out bool __commit);
+            __curPrim = 8;
+            try
+            {
+            var result_of_this_method = instance_of_this_method.Day;
+            if (__retDst != null) *(int*)__retDst = (int)result_of_this_method;
+            }
+            finally
+            {
+                if (__commit) __intp.WriteRef(__frameBase, __mStack, __copy);
+            }
+        }
+#else
+        static StackObject* get_Day_3(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        {
+            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
+            StackObject* ptr_of_this_method;
+            StackObject* __ret = __esp - 1;
+
+            ptr_of_this_method = __esp - 1;
+            ptr_of_this_method = ILIntepreter.GetObjectAndResolveReference(ptr_of_this_method);
+            System.DateTime instance_of_this_method = (System.DateTime)typeof(System.DateTime).CheckCLRTypes(StackObject.ToObject(ptr_of_this_method, __domain, __mStack), (ILRuntime.CLR.Utils.Extensions.TypeFlags)16);
+
+            var result_of_this_method = instance_of_this_method.Day;
+
+            ptr_of_this_method = __esp - 1;
+            WriteBackInstance(__domain, ptr_of_this_method, __mStack, ref instance_of_this_method);
+
+            __intp.Free(ptr_of_this_method);
+            __ret->ObjectType = ObjectTypes.Integer;
+            __ret->Value = result_of_this_method;
+            return __ret + 1;
+        }
+#endif
+
+#if ENABLE_NEO_MODE
+        static void get_UtcNow_4_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
             var result_of_this_method = System.DateTime.UtcNow;
-            // TODO: CLR value type return in reflection fallback: Step 13
+            if (__retDst != null) __intp.WriteNeoStructResult(__method, __retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
-        static StackObject* get_UtcNow_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        static StackObject* get_UtcNow_4(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* __ret = __esp - 0;
@@ -116,24 +315,25 @@ namespace ILRuntime.Runtime.Generated
 #endif
 
 #if ENABLE_NEO_MODE
-        static void ToString_1_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        static void ToString_5_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.DateTime instance_of_this_method = default(System.DateTime);
-            // TODO: ValueType instance in Neo
-            var result_of_this_method = instance_of_this_method.ToString();
-            if (__retDst != null)
+            System.DateTime __copy = default;
+            ref var instance_of_this_method = ref __intp.NeoBoundReceiver(__frameBase, __mStack, ref __copy, out bool __commit);
+            __curPrim = 8;
+            try
             {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
+            var result_of_this_method = instance_of_this_method.ToString();
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
+            }
+            finally
+            {
+                if (__commit) __intp.WriteRef(__frameBase, __mStack, __copy);
             }
         }
 #else
-        static StackObject* ToString_1(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        static StackObject* ToString_5(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* ptr_of_this_method;
@@ -153,6 +353,52 @@ namespace ILRuntime.Runtime.Generated
         }
 #endif
 
+
+#if ENABLE_NEO_MODE
+        static void Ctor_0_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        {
+            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
+            if (!isNewObj)
+            {
+                __method.Invoke(__intp, __frameBase, __mStack);
+                return;
+            }
+            int __curPrim = 4;
+            int __curRef = 0;
+            System.Int32 @year = __intp.ReadNeoConstructorArgument<System.Int32>(__method, 0, __frameBase, __mStack, __retRefBase, ref __curPrim, ref __curRef);
+            System.Int32 @month = __intp.ReadNeoConstructorArgument<System.Int32>(__method, 1, __frameBase, __mStack, __retRefBase, ref __curPrim, ref __curRef);
+            System.Int32 @day = __intp.ReadNeoConstructorArgument<System.Int32>(__method, 2, __frameBase, __mStack, __retRefBase, ref __curPrim, ref __curRef);
+            System.DateTime result_of_this_method = new System.DateTime(@year, @month, @day);
+            __intp.WriteNeoConstructorResult(__method, __retDst, __mStack, __retRefBase, result_of_this_method);
+        }
+#else
+        static StackObject* Ctor_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        {
+            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
+            StackObject* ptr_of_this_method;
+            StackObject* __ret = __esp - 3;
+            ptr_of_this_method = __esp - 1;
+            System.Int32 @day = ptr_of_this_method->Value;
+
+            ptr_of_this_method = __esp - 2;
+            System.Int32 @month = ptr_of_this_method->Value;
+
+            ptr_of_this_method = __esp - 3;
+            System.Int32 @year = ptr_of_this_method->Value;
+
+
+            var result_of_this_method = new System.DateTime(@year, @month, @day);
+
+            if(!isNewObj)
+            {
+                __ret--;
+                WriteBackInstance(__domain, __ret, __mStack, ref result_of_this_method);
+                return __ret;
+            }
+
+            return ILIntepreter.PushObject(__ret, __mStack, result_of_this_method);
+        }
+#endif
 
 
     }

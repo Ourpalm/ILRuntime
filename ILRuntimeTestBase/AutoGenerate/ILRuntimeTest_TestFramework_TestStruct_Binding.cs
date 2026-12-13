@@ -118,9 +118,17 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestStruct @a = default(ILRuntimeTest.TestFramework.TestStruct);
-            // TODO: ByRef or unsupported ValueType parameters in Neo
+            int __refOffset1 = (__curPrim + 7) & ~7;
+            __curPrim = __refOffset1 + 8;
+            ILRuntimeTest.TestFramework.TestStruct @a = __intp.ReadRef<ILRuntimeTest.TestFramework.TestStruct>(__frameBase + __refOffset1, __mStack);
+            try
+            {
             ILRuntimeTest.TestFramework.TestStruct.DoTest(ref @a);
+            }
+            finally
+            {
+                __intp.WriteRef(__frameBase + __refOffset1, __mStack, @a);
+            }
         }
 #else
         static StackObject* DoTest_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -199,8 +207,17 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Int32 @a = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
+            int __refOffset1 = (__curPrim + 7) & ~7;
+            __curPrim = __refOffset1 + 8;
+            System.Int32 @a = __intp.ReadRef<System.Int32>(__frameBase + __refOffset1, __mStack);
+            try
+            {
             ILRuntimeTest.TestFramework.TestStruct.DoTest(ref @a);
+            }
+            finally
+            {
+                __intp.WriteRef(__frameBase + __refOffset1, __mStack, @a);
+            }
         }
 #else
         static StackObject* DoTest_1(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -270,8 +287,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestStruct @aaa = default(ILRuntimeTest.TestFramework.TestStruct);
-            // TODO: ByRef or unsupported ValueType parameters in Neo
+            int __curRef = 0;
+            ILRuntimeTest.TestFramework.TestStruct @aaa = __intp.ReadNeoBoundArgument<ILRuntimeTest.TestFramework.TestStruct>(__method, 0, __frameBase, __mStack, ref __curPrim, ref __curRef);
             ILRuntimeTest.TestFramework.TestStruct.DoTest2(@aaa);
         }
 #else

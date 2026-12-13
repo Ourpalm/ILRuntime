@@ -92,16 +92,17 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Boolean instance_of_this_method = default(System.Boolean);
-            // TODO: ValueType instance in Neo
-            var result_of_this_method = instance_of_this_method.ToString();
-            if (__retDst != null)
+            System.Boolean __copy = default;
+            ref var instance_of_this_method = ref __intp.NeoBoundReceiver(__frameBase, __mStack, ref __copy, out bool __commit);
+            __curPrim = 8;
+            try
             {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
+            var result_of_this_method = instance_of_this_method.ToString();
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
+            }
+            finally
+            {
+                if (__commit) __intp.WriteRef(__frameBase, __mStack, __copy);
             }
         }
 #else

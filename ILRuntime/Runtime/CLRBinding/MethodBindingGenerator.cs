@@ -302,7 +302,7 @@ namespace ILRuntime.Runtime.CLRBinding
                 }
                 else
                 {
-                    sb.AppendLine(string.Format("            {0} instance_of_this_method = ({0})ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);", typeClsName));
+                    sb.AppendLine(string.Format("            {0} instance_of_this_method = ILIntepreter.ReadNeoCLRReference<{0}>(__frameBase, ref __curPrim, __mStack);", typeClsName));
                 }
             }
 

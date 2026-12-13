@@ -113,10 +113,18 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.Fixed64 instance_of_this_method = default(ILRuntimeTest.TestFramework.Fixed64);
-            // TODO: ValueType instance in Neo
+            ILRuntimeTest.TestFramework.Fixed64 __copy = default;
+            ref var instance_of_this_method = ref __intp.NeoBoundReceiver(__frameBase, __mStack, ref __copy, out bool __commit);
+            __curPrim = 8;
+            try
+            {
             var result_of_this_method = instance_of_this_method.RawValue;
             if (__retDst != null) *(long*)__retDst = (long)result_of_this_method;
+            }
+            finally
+            {
+                if (__commit) __intp.WriteRef(__frameBase, __mStack, __copy);
+            }
         }
 #else
         static StackObject* get_RawValue_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -155,10 +163,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.Fixed64 @x = default(ILRuntimeTest.TestFramework.Fixed64);
-            // TODO: CLR value type reflection fallback: Step 13
-            ILRuntimeTest.TestFramework.Fixed64 @y = default(ILRuntimeTest.TestFramework.Fixed64);
-            // TODO: CLR value type reflection fallback: Step 13
+            int __curRef = 0;
+            ILRuntimeTest.TestFramework.Fixed64 @x = __intp.ReadNeoBoundArgument<ILRuntimeTest.TestFramework.Fixed64>(__method, 0, __frameBase, __mStack, ref __curPrim, ref __curRef);
+            ILRuntimeTest.TestFramework.Fixed64 @y = __intp.ReadNeoBoundArgument<ILRuntimeTest.TestFramework.Fixed64>(__method, 1, __frameBase, __mStack, ref __curPrim, ref __curRef);
             var result_of_this_method = @x < @y;
             if (__retDst != null) *(int*)__retDst = result_of_this_method ? 1 : 0;
         }
@@ -201,10 +208,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.Fixed64 @x = default(ILRuntimeTest.TestFramework.Fixed64);
-            // TODO: CLR value type reflection fallback: Step 13
-            ILRuntimeTest.TestFramework.Fixed64 @y = default(ILRuntimeTest.TestFramework.Fixed64);
-            // TODO: CLR value type reflection fallback: Step 13
+            int __curRef = 0;
+            ILRuntimeTest.TestFramework.Fixed64 @x = __intp.ReadNeoBoundArgument<ILRuntimeTest.TestFramework.Fixed64>(__method, 0, __frameBase, __mStack, ref __curPrim, ref __curRef);
+            ILRuntimeTest.TestFramework.Fixed64 @y = __intp.ReadNeoBoundArgument<ILRuntimeTest.TestFramework.Fixed64>(__method, 1, __frameBase, __mStack, ref __curPrim, ref __curRef);
             var result_of_this_method = @x > @y;
             if (__retDst != null) *(int*)__retDst = result_of_this_method ? 1 : 0;
         }

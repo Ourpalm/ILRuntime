@@ -45,7 +45,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.ClassInheritanceTest2<ILRuntimeTest.TestFramework.ClassInheritanceTest2Adaptor.Adaptor> instance_of_this_method = (ILRuntimeTest.TestFramework.ClassInheritanceTest2<ILRuntimeTest.TestFramework.ClassInheritanceTest2Adaptor.Adaptor>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.ClassInheritanceTest2<ILRuntimeTest.TestFramework.ClassInheritanceTest2Adaptor.Adaptor> instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.ClassInheritanceTest2<ILRuntimeTest.TestFramework.ClassInheritanceTest2Adaptor.Adaptor>>(__frameBase, ref __curPrim, __mStack);
             instance_of_this_method.TestVirtual();
         }
 #else

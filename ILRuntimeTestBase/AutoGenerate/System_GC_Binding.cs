@@ -28,12 +28,19 @@ namespace ILRuntime.Runtime.Generated
             MethodBase method;
             Type[] args;
             Type type = typeof(System.GC);
+            args = new Type[]{};
+            method = type.GetMethod("Collect", flag, null, args, null);
+#if ENABLE_NEO_MODE
+            app.RegisterCLRMethodRedirectionNeo(method, Collect_0_Neo);
+#else
+            app.RegisterCLRMethodRedirection(method, Collect_0);
+#endif
             args = new Type[]{typeof(System.Object)};
             method = type.GetMethod("SuppressFinalize", flag, null, args, null);
 #if ENABLE_NEO_MODE
-            app.RegisterCLRMethodRedirectionNeo(method, SuppressFinalize_0_Neo);
+            app.RegisterCLRMethodRedirectionNeo(method, SuppressFinalize_1_Neo);
 #else
-            app.RegisterCLRMethodRedirection(method, SuppressFinalize_0);
+            app.RegisterCLRMethodRedirection(method, SuppressFinalize_1);
 #endif
 
 
@@ -41,15 +48,35 @@ namespace ILRuntime.Runtime.Generated
 
 
 #if ENABLE_NEO_MODE
-        static void SuppressFinalize_0_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        static void Collect_0_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Object @obj = (System.Object)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.GC.Collect();
+        }
+#else
+        static StackObject* Collect_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        {
+            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
+            StackObject* __ret = __esp - 0;
+
+
+            System.GC.Collect();
+
+            return __ret;
+        }
+#endif
+
+#if ENABLE_NEO_MODE
+        static void SuppressFinalize_1_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
+        {
+            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
+            int __curPrim = 0;
+            System.Object @obj = ILIntepreter.ReadNeoCLRReference<System.Object>(__frameBase, ref __curPrim, __mStack);
             System.GC.SuppressFinalize(@obj);
         }
 #else
-        static StackObject* SuppressFinalize_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
+        static StackObject* SuppressFinalize_1(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* ptr_of_this_method;

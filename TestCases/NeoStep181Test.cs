@@ -189,20 +189,24 @@ namespace TestCases
             public int? Value;
         }
 
+        [ILRuntime.Runtime.CLRBinding.SkipCLRBindingGeneration]
         static object CreateNullableArray() => new int?[1];
 
+        [ILRuntime.Runtime.CLRBinding.SkipCLRBindingGeneration]
         static int? StoreNullableField()
         {
             var value = new UnsupportedField { Value = 4 };
             return value.Value;
         }
 
+        [ILRuntime.Runtime.CLRBinding.SkipCLRBindingGeneration]
         static void InvokeNullableRef()
         {
             int? value = 4;
             NeoStep18CLRHost.UnsupportedNullableRef(ref value);
         }
 
+        [ILRuntime.Runtime.CLRBinding.SkipCLRBindingGeneration]
         static int InvokeNestedNullable() => NeoStep18CLRHost.UnsupportedNestedNullable(null);
 
         public static void NeoStep181UnsupportedStorageAndSignatures()

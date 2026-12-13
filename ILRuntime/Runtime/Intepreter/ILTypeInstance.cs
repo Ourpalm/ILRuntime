@@ -170,6 +170,20 @@ namespace ILRuntime.Runtime.Intepreter
             return isLong ? longVal.ToString() : intVal.ToString();
         }
 #else
+        public override bool Equals(object obj)
+        {
+            var other = obj as ILEnumTypeInstance;
+            return other != null && other.type == type && fields.AsSpan().SequenceEqual(other.fields);
+        }
+
+        public override int GetHashCode()
+        {
+            int hash = type.GetHashCode();
+            for (int i = 0; i < fields.Length; i++)
+                hash = unchecked(hash * 31 + fields[i]);
+            return hash;
+        }
+
         public override ILTypeInstance Clone()
         {
             var ins = new ILEnumTypeInstance(type);
@@ -372,6 +386,35 @@ namespace ILRuntime.Runtime.Intepreter
                 clrInstance = this;
         }
 
+#if ENABLE_NEO_MODE
+        unsafe object AccessNeoField(int index, bool write, object value)
+        {
+            bool isStatic = this is ILTypeStaticInstance;
+            Mono.Cecil.FieldDefinition definition;
+            var field = isStatic ? type.StaticFieldTypes[index] : type.GetField(index, out definition);
+            var offset = isStatic ? type.GetStaticFieldOffset(index) : type.GetFieldOffset(index);
+            if (!field.IsValueType && !write)
+                return managedObjs[offset.ReferenceOffset];
+
+            var interpreter = type.AppDomain.RequestILIntepreter();
+            try
+            {
+                fixed (byte* bytes = Primitives)
+                {
+                    byte* address = bytes + offset.PrimitiveOffset;
+                    if (!write)
+                        return interpreter.ReadValue(address, field, managedObjs, offset.ReferenceOffset);
+                    interpreter.WriteValue(address, field, value, managedObjs, offset.ReferenceOffset);
+                    return null;
+                }
+            }
+            finally
+            {
+                type.AppDomain.FreeILIntepreter(interpreter);
+            }
+        }
+#endif
+
         public unsafe object this[int index]
         {
             get
@@ -396,7 +439,7 @@ namespace ILRuntime.Runtime.Intepreter
                         throw new TypeLoadException();
                 }
 #else
-                return null;
+                return AccessNeoField(index, false, null);
 #endif
             }
             set
@@ -443,6 +486,8 @@ namespace ILRuntime.Runtime.Intepreter
                     else
                         throw new TypeLoadException();
                 }
+#else
+                AccessNeoField(index, true, value);
 #endif
             }
         }

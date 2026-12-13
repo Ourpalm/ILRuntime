@@ -832,7 +832,9 @@ namespace ILRuntime.CLR.TypeSystem
             }
 
             int idx = *(int*)src;
-            return idx < 0 ? null : mStack[idx];
+            object value = idx < 0 ? null : mStack[idx];
+            return value is Runtime.Intepreter.ILTypeInstance && !ft.IsInstanceOfType(value)
+                ? ILRuntime.CLR.Utils.Extensions.CheckCLRTypes(ft, value) : value;
         }
 #endif
 
@@ -978,7 +980,9 @@ namespace ILRuntime.CLR.TypeSystem
 
         public IMethod GetVirtualMethod(IMethod method)
         {
-            var m = GetMethod(method.Name, method.Parameters, null, method.ReturnType);
+            var m = method.ParameterCount == 0
+                ? GetMethod(method.Name, 0)
+                : GetMethod(method.Name, method.Parameters, null, method.ReturnType);
             if (m == null)
             {
                 return method;

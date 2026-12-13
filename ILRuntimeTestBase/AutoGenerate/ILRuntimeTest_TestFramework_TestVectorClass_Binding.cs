@@ -86,9 +86,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestVectorClass instance_of_this_method = (ILRuntimeTest.TestFramework.TestVectorClass)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestVectorClass instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestVectorClass>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = instance_of_this_method.Vector2;
-            // TODO: CLR value type return in reflection fallback: Step 13
+            if (__retDst != null) __intp.WriteNeoStructResult(__method, __retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* get_Vector2_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -117,11 +117,11 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Int32 @a = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
-            System.String @b = (System.String)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            ILRuntimeTest.TestFramework.TestVector3 @c = default(ILRuntimeTest.TestFramework.TestVector3);
-            // TODO: CLR value type reflection fallback: Step 13
-            ILRuntimeTest.TestFramework.TestVectorClass @d = (ILRuntimeTest.TestFramework.TestVectorClass)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            int __curRef = 0;
+            System.Int32 @a = __intp.ReadNeoBoundArgument<System.Int32>(__method, 0, __frameBase, __mStack, ref __curPrim, ref __curRef);
+            System.String @b = __intp.ReadNeoBoundArgument<System.String>(__method, 1, __frameBase, __mStack, ref __curPrim, ref __curRef);
+            ILRuntimeTest.TestFramework.TestVector3 @c = __intp.ReadNeoBoundArgument<ILRuntimeTest.TestFramework.TestVector3>(__method, 2, __frameBase, __mStack, ref __curPrim, ref __curRef);
+            ILRuntimeTest.TestFramework.TestVectorClass @d = __intp.ReadNeoBoundArgument<ILRuntimeTest.TestFramework.TestVectorClass>(__method, 3, __frameBase, __mStack, ref __curPrim, ref __curRef);
             ILRuntimeTest.TestFramework.TestVectorClass.ValueTypePerfTest(@a, @b, @c, @d);
         }
 #else
@@ -163,9 +163,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestVectorClass instance_of_this_method = (ILRuntimeTest.TestFramework.TestVectorClass)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            ILRuntimeTest.TestFramework.TestVector3 @value = default(ILRuntimeTest.TestFramework.TestVector3);
-            // TODO: CLR value type reflection fallback: Step 13
+            int __curRef = 1;
+            ILRuntimeTest.TestFramework.TestVectorClass instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestVectorClass>(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestVector3 @value = __intp.ReadNeoBoundArgument<ILRuntimeTest.TestFramework.TestVector3>(__method, 0, __frameBase, __mStack, ref __curPrim, ref __curRef);
             instance_of_this_method.Vector2 = value;
         }
 #else
@@ -199,16 +199,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestVectorClass instance_of_this_method = (ILRuntimeTest.TestFramework.TestVectorClass)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestVectorClass instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestVectorClass>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = instance_of_this_method.Obj;
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* get_Obj_3(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -233,9 +226,9 @@ namespace ILRuntime.Runtime.Generated
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
             System.Int32 @a = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
-            System.String @b = (System.String)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            ILRuntimeTest.TestFramework.TestVectorClass @c = (ILRuntimeTest.TestFramework.TestVectorClass)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            ILRuntimeTest.TestFramework.TestVectorClass @d = (ILRuntimeTest.TestFramework.TestVectorClass)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.String @b = ILIntepreter.ReadNeoCLRReference<System.String>(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestVectorClass @c = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestVectorClass>(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestVectorClass @d = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestVectorClass>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestFramework.TestVectorClass.ValueTypePerfTest2(@a, @b, @c, @d);
         }
 #else
@@ -307,24 +300,9 @@ namespace ILRuntime.Runtime.Generated
         static void Ctor_0_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
-            int __curPrim = 0;
-            if (isNewObj)
-            {
-                __curPrim += 4; // Skip retRefBase
-            }
-            else
-            {
-                // TODO: Constructor binding for non-newObj (e.g. value type init) in Neo
-            }
+            int __curPrim = isNewObj ? 4 : 0;
             ILRuntimeTest.TestFramework.TestVectorClass result_of_this_method = new ILRuntimeTest.TestFramework.TestVectorClass();
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* Ctor_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -332,7 +310,7 @@ namespace ILRuntime.Runtime.Generated
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* __ret = __esp - 0;
 
-            if(!isNewObj) 
+            if(!isNewObj)
             {
                 StackObject* ptr_of_this_method = __esp - 1;
                 ILRuntimeTest.TestFramework.TestVectorClass __this = (ILRuntimeTest.TestFramework.TestVectorClass)typeof(ILRuntimeTest.TestFramework.TestVectorClass).CheckCLRTypes(__intp.RetriveObject(ptr_of_this_method, __mStack));

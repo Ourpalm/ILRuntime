@@ -51,6 +51,8 @@ namespace ILRuntime.Runtime.Intepreter
                 var mStack = stack.ManagedStack;
                 // Compile before changing any runtime state: compilation can fail.
                 ref readonly var nf = ref method.CompiledFrame;
+                if (nf.NeoExecuteBody == null)
+                    throw new NotSupportedException($"Neo requires a compiled frame for {method}. A legacy opcode body cannot be invoked directly.");
 
                 InvocationFrame f;
                 f.intp = intp;
@@ -275,6 +277,9 @@ namespace ILRuntime.Runtime.Intepreter
 
                 if (retType.IsPrimitive || retType.IsEnum)
                     return ReadNeoPrimitive(retDst, retType);
+
+                if (retType.IsValueType && retType is ILType)
+                    return intp.ReadValue(retDst, retType, mStack, retRefBase);
 
                 if (retType.IsValueType)
                 {

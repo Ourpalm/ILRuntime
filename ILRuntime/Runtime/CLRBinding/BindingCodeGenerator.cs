@@ -9,6 +9,13 @@ using ILRuntime.Other;
 
 namespace ILRuntime.Runtime.CLRBinding
 {
+    // Negative tests can intentionally contain signatures that cannot be resolved
+    // by the binding crawler. This does not affect JIT compilation or execution.
+    [AttributeUsage(AttributeTargets.Method)]
+    public sealed class SkipCLRBindingGenerationAttribute : Attribute
+    {
+    }
+
     public class BindingCodeGenerator
     {
         
@@ -424,6 +431,13 @@ namespace ILRuntime.Runtime.Generated
             }
         }
 
+        static bool ShouldCrawl(CLR.Method.ILMethod method)
+        {
+            return (method.GenericParameterCount == 0 || method.IsGenericInstance) &&
+                !method.Definition.CustomAttributes.Any(a =>
+                    a.AttributeType.FullName == typeof(SkipCLRBindingGenerationAttribute).FullName);
+        }
+
         static void PrewarmType(CLR.TypeSystem.ILType type)
         {
             var methods = type.GetMethods().ToList();
@@ -436,7 +450,7 @@ namespace ILRuntime.Runtime.Generated
                 CLR.Method.ILMethod method = j as CLR.Method.ILMethod;
                 if (method != null)
                 {
-                    if (method.GenericParameterCount > 0 && !method.IsGenericInstance)
+                    if (!ShouldCrawl(method))
                         continue;
                     var body = method.Body;
                 }
@@ -486,7 +500,7 @@ namespace ILRuntime.Runtime.Generated
                 CLR.Method.ILMethod method = j as CLR.Method.ILMethod;
                 if (method != null)
                 {
-                    if (method.GenericParameterCount > 0 && !method.IsGenericInstance)
+                    if (!ShouldCrawl(method))
                         continue;
                     var body = method.Body;
                     foreach (var ins in body)

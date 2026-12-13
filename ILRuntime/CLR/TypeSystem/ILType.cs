@@ -573,49 +573,51 @@ namespace ILRuntime.CLR.TypeSystem
                             }
                         }
 
-                        var directInterfaces = Implements;
-                        if (directInterfaces != null)
-                        {
-                            for (int idx = 0; idx < directInterfaces.Length; idx++)
-                            {
-                                IType iface = directInterfaces[idx];
-                                if (!(iface is ILType ilIface) || !ilIface.IsInterface)
-                                    continue;
-
-                                if (interfaceOffsets == null)
-                                    interfaceOffsets = new Dictionary<IType, int>();
-
-                                // 若基类已声明同一个接口，此处仍然为本类重新分配 slot 块，
-                                // 覆盖继承 offset，确保 slot 指向本类最新 impl（含 override）。
-                                int baseSlot = slots.Count;
-                                interfaceOffsets[ilIface] = baseSlot;
-
-                                var ifaceVTable = ilIface.NeoVTable;
-                                for (int i = 0; i < ifaceVTable.Length; i++)
-                                {
-                                    IMethod ifaceMethod = ifaceVTable[i];
-                                    IMethod impl = ResolveInterfaceImplementation(ifaceMethod, ilIface);
-                                    if (impl == null || ReferenceEquals(impl, ifaceMethod) ||
-                                        (impl.DeclearingType != null && impl.DeclearingType.IsInterface))
-                                    {
-                                        throw new TypeLoadException(string.Format(
-                                            "Type {0} does not implement interface method {1}.{2}",
-                                            FullName, ilIface.FullName, ifaceMethod != null ? ifaceMethod.Name : "<null>"));
-                                    }
-                                    slots.Add(impl);
-                                }
-
-                                // 父接口继承：接口 VTable 前段是父接口方法（BuildNeoInterfaceOwnSlots 保证顺序）。
-                                // 为父接口注册同一个 baseSlot（父方法在 slot [baseSlot, baseSlot+parentSize) 内），
-                                // 使运行时通过父接口 IType 也能命中同一份实现。
-                                RegisterParentInterfaceOffsets(ilIface, baseSlot, interfaceOffsets);
-                            }
-                        }
                     }
                 }
 
+                // Boxed value types also dispatch through IL interface slots.
                 if (!IsInterface)
                 {
+                    var directInterfaces = Implements;
+                    if (directInterfaces != null)
+                    {
+                        for (int idx = 0; idx < directInterfaces.Length; idx++)
+                        {
+                            var ilIface = directInterfaces[idx] as ILType;
+                            if (ilIface == null || !ilIface.IsInterface)
+                                continue;
+
+                            if (interfaceOffsets == null)
+                                interfaceOffsets = new Dictionary<IType, int>();
+
+                            // 若基类已声明同一个接口，此处仍然为本类重新分配 slot 块，
+                            // 覆盖继承 offset，确保 slot 指向本类最新 impl（含 override）。
+                            int baseSlot = slots.Count;
+                            interfaceOffsets[ilIface] = baseSlot;
+
+                            var ifaceVTable = ilIface.NeoVTable;
+                            for (int i = 0; i < ifaceVTable.Length; i++)
+                            {
+                                IMethod ifaceMethod = ifaceVTable[i];
+                                IMethod impl = ResolveInterfaceImplementation(ifaceMethod, ilIface);
+                                if (impl == null || ReferenceEquals(impl, ifaceMethod) ||
+                                    (impl.DeclearingType != null && impl.DeclearingType.IsInterface))
+                                {
+                                    throw new TypeLoadException(string.Format(
+                                        "Type {0} does not implement interface method {1}.{2}",
+                                        FullName, ilIface.FullName, ifaceMethod != null ? ifaceMethod.Name : "<null>"));
+                                }
+                                slots.Add(impl);
+                            }
+
+                            // 父接口继承：接口 VTable 前段是父接口方法（BuildNeoInterfaceOwnSlots 保证顺序）。
+                            // 为父接口注册同一个 baseSlot（父方法在 slot [baseSlot, baseSlot+parentSize) 内），
+                            // 使运行时通过父接口 IType 也能命中同一份实现。
+                            RegisterParentInterfaceOffsets(ilIface, baseSlot, interfaceOffsets);
+                        }
+                    }
+
                     if (BaseType is ILType parent && parent.neoVTableSlots != null)
                         foreach (var pair in parent.neoVTableSlots)
                             if (pair.Key is CLRMethod inherited && inherited.DeclearingType.IsInterface)
@@ -2109,8 +2111,10 @@ namespace ILRuntime.CLR.TypeSystem
             var fields = definition.Fields;
             int idx = FieldStartIndex;
             int idxStatic = 0;
-            int primitiveOffset = 0;
-            int referenceOffset = 0;
+            // Derived instances share one storage block with their IL base.
+            var parent = BaseType as ILType;
+            int primitiveOffset = parent == null ? 0 : parent.TotalPrimitiveSize;
+            int referenceOffset = parent == null ? 0 : parent.TotalReferenceCount;
             int staticPrimitiveOffset = 0;
             int staticReferenceOffset = 0;
             List<int> refFieldOffsets = new List<int>();
@@ -2147,16 +2151,6 @@ namespace ILRuntime.CLR.TypeSystem
                         staticFieldReferences[idxStatic] = fr;
                         staticFieldDefinitions[idxStatic] = field;
 
-                        int fSize = GetFieldNaturalSize(staticFieldType);
-                        int fAlign = GetFieldNaturalAlignment(staticFieldType);
-                        staticPrimitiveOffset = MemoryLayoutHelpers.AlignUp(staticPrimitiveOffset, fAlign);
-                        staticFieldOffsets[idxStatic] = new ILTypeFieldOffset()
-                        {
-                            PrimitiveOffset = staticPrimitiveOffset,
-                            ReferenceOffset = staticReferenceOffset
-                        };
-                        staticPrimitiveOffset += fSize;
-                        staticReferenceOffset += GetFieldReferenceCount(staticFieldType);
                         idxStatic++;
                     }
                 }
@@ -2222,9 +2216,19 @@ namespace ILRuntime.CLR.TypeSystem
                 Array.Resize ( ref staticFieldDefinitions, idxStatic );
                 Array.Resize(ref staticFieldOffsets, idxStatic);
                 int maxStaticAlignment = 1;
+                // A static field can contain the enclosing struct itself. Its
+                // instance size and reference count must be final before use.
                 for (int i = 0; i < staticFieldTypes.Length; i++)
                 {
                     int a = GetFieldNaturalAlignment(staticFieldTypes[i]);
+                    staticPrimitiveOffset = MemoryLayoutHelpers.AlignUp(staticPrimitiveOffset, a);
+                    staticFieldOffsets[i] = new ILTypeFieldOffset
+                    {
+                        PrimitiveOffset = staticPrimitiveOffset,
+                        ReferenceOffset = staticReferenceOffset
+                    };
+                    staticPrimitiveOffset += GetFieldNaturalSize(staticFieldTypes[i]);
+                    staticReferenceOffset += GetFieldReferenceCount(staticFieldTypes[i]);
                     if (a > maxStaticAlignment)
                         maxStaticAlignment = a;
                 }

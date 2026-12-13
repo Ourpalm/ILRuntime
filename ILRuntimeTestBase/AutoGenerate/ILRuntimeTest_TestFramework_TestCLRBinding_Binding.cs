@@ -115,13 +115,6 @@ namespace ILRuntime.Runtime.Generated
                     }
                 }
             }
-            args = new Type[]{typeof(System.Byte), typeof(System.SByte), typeof(System.Int16), typeof(System.UInt16), typeof(System.Boolean), typeof(System.Char), typeof(System.Int32)};
-            method = type.GetMethod("ValidateNeoSmallPrimitiveArgs", flag, null, args, null);
-#if ENABLE_NEO_MODE
-            app.RegisterCLRMethodRedirectionNeo(method, ValidateNeoSmallPrimitiveArgs_8_Neo);
-#else
-            app.RegisterCLRMethodRedirection(method, ValidateNeoSmallPrimitiveArgs_8);
-#endif
             args = new Type[]{};
             method = type.GetMethod("MissingMethod", flag, null, args, null);
 #if ENABLE_NEO_MODE
@@ -183,6 +176,13 @@ namespace ILRuntime.Runtime.Generated
                     }
                 }
             }
+            args = new Type[]{typeof(System.Byte), typeof(System.SByte), typeof(System.Int16), typeof(System.UInt16), typeof(System.Boolean), typeof(System.Char), typeof(System.Int32)};
+            method = type.GetMethod("ValidateNeoSmallPrimitiveArgs", flag, null, args, null);
+#if ENABLE_NEO_MODE
+            app.RegisterCLRMethodRedirectionNeo(method, ValidateNeoSmallPrimitiveArgs_8_Neo);
+#else
+            app.RegisterCLRMethodRedirection(method, ValidateNeoSmallPrimitiveArgs_8);
+#endif
 
             field = type.GetField("missingField", flag);
             app.RegisterCLRFieldGetter(field, get_missingField_0);
@@ -205,8 +205,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestCLRBinding instance_of_this_method = (ILRuntimeTest.TestFramework.TestCLRBinding)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            ILRuntimeTest.TestFramework.TestCLRBinding @obj = (ILRuntimeTest.TestFramework.TestCLRBinding)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestCLRBinding instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestCLRBinding>(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestCLRBinding @obj = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestCLRBinding>(__frameBase, ref __curPrim, __mStack);
             instance_of_this_method.Emit<ILRuntimeTest.TestFramework.TestCLRBinding>(@obj);
         }
 #else
@@ -235,9 +235,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestCLRBinding instance_of_this_method = (ILRuntimeTest.TestFramework.TestCLRBinding)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.String @name = (System.String)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            ILRuntimeTest.TestFramework.TestCLRBinding @obj = (ILRuntimeTest.TestFramework.TestCLRBinding)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestCLRBinding instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestCLRBinding>(__frameBase, ref __curPrim, __mStack);
+            System.String @name = ILIntepreter.ReadNeoCLRReference<System.String>(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestCLRBinding @obj = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestCLRBinding>(__frameBase, ref __curPrim, __mStack);
             instance_of_this_method.LoadAsset<ILRuntimeTest.TestFramework.TestCLRBinding>(@name, @obj);
         }
 #else
@@ -270,9 +270,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestCLRBinding instance_of_this_method = (ILRuntimeTest.TestFramework.TestCLRBinding)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.String @name = (System.String)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.String @obj = (System.String)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestCLRBinding instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestCLRBinding>(__frameBase, ref __curPrim, __mStack);
+            System.String @name = ILIntepreter.ReadNeoCLRReference<System.String>(__frameBase, ref __curPrim, __mStack);
+            System.String @obj = ILIntepreter.ReadNeoCLRReference<System.String>(__frameBase, ref __curPrim, __mStack);
             instance_of_this_method.LoadAsset<System.String>(@name, @obj);
         }
 #else
@@ -305,8 +305,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestCLRBinding instance_of_this_method = (ILRuntimeTest.TestFramework.TestCLRBinding)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.String @name = (System.String)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestCLRBinding instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestCLRBinding>(__frameBase, ref __curPrim, __mStack);
+            System.String @name = ILIntepreter.ReadNeoCLRReference<System.String>(__frameBase, ref __curPrim, __mStack);
             System.Int32 @obj = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
             instance_of_this_method.LoadAsset<System.Int32>(@name, @obj);
         }
@@ -339,7 +339,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestCLRBinding instance_of_this_method = (ILRuntimeTest.TestFramework.TestCLRBinding)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestCLRBinding instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestCLRBinding>(__frameBase, ref __curPrim, __mStack);
             instance_of_this_method.MissingMethod();
         }
 #else
@@ -364,8 +364,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestCLRBinding instance_of_this_method = (ILRuntimeTest.TestFramework.TestCLRBinding)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            ILRuntimeTest.TestFramework.ClassInheritanceTestAdaptor.Adaptor @obj = (ILRuntimeTest.TestFramework.ClassInheritanceTestAdaptor.Adaptor)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestCLRBinding instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestCLRBinding>(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.ClassInheritanceTestAdaptor.Adaptor @obj = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.ClassInheritanceTestAdaptor.Adaptor>(__frameBase, ref __curPrim, __mStack);
             instance_of_this_method.MissingMethodGeneric<ILRuntimeTest.TestFramework.ClassInheritanceTestAdaptor.Adaptor>(@obj);
         }
 #else
@@ -394,8 +394,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestCLRBinding instance_of_this_method = (ILRuntimeTest.TestFramework.TestCLRBinding)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            ILRuntimeTest.TestFramework.MissingType @obj = (ILRuntimeTest.TestFramework.MissingType)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestCLRBinding instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestCLRBinding>(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.MissingType @obj = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.MissingType>(__frameBase, ref __curPrim, __mStack);
             instance_of_this_method.Emit<ILRuntimeTest.TestFramework.MissingType>(@obj);
         }
 #else
@@ -424,8 +424,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestCLRBinding instance_of_this_method = (ILRuntimeTest.TestFramework.TestCLRBinding)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            ILRuntimeTest.TestFramework.MissingType @obj = (ILRuntimeTest.TestFramework.MissingType)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestCLRBinding instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestCLRBinding>(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.MissingType @obj = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.MissingType>(__frameBase, ref __curPrim, __mStack);
             instance_of_this_method.MissingMethodGeneric<ILRuntimeTest.TestFramework.MissingType>(@obj);
         }
 #else
@@ -449,7 +449,6 @@ namespace ILRuntime.Runtime.Generated
         }
 #endif
 
-
 #if ENABLE_NEO_MODE
         static void ValidateNeoSmallPrimitiveArgs_8_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
@@ -461,9 +460,9 @@ namespace ILRuntime.Runtime.Generated
             System.UInt16 @us = ILIntepreter.ReadNeoUInt16(__frameBase, ref __curPrim);
             System.Boolean @flag = ILIntepreter.ReadNeoBoolean(__frameBase, ref __curPrim);
             System.Char @ch = ILIntepreter.ReadNeoChar(__frameBase, ref __curPrim);
-            System.Int32 @tail = ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
+            System.Int32 @tail = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
             var result_of_this_method = ILRuntimeTest.TestFramework.TestCLRBinding.ValidateNeoSmallPrimitiveArgs(@b, @sb, @s, @us, @flag, @ch, @tail);
-            if (__retDst != null) *(int*)__retDst = result_of_this_method;
+            if (__retDst != null) *(int*)__retDst = (int)result_of_this_method;
         }
 #else
         static StackObject* ValidateNeoSmallPrimitiveArgs_8(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -476,22 +475,23 @@ namespace ILRuntime.Runtime.Generated
             System.Int32 @tail = ptr_of_this_method->Value;
 
             ptr_of_this_method = __esp - 2;
-            System.Char @ch = (System.Char)ptr_of_this_method->Value;
+            System.Char @ch = (char)ptr_of_this_method->Value;
 
             ptr_of_this_method = __esp - 3;
             System.Boolean @flag = ptr_of_this_method->Value == 1;
 
             ptr_of_this_method = __esp - 4;
-            System.UInt16 @us = (System.UInt16)ptr_of_this_method->Value;
+            System.UInt16 @us = (ushort)ptr_of_this_method->Value;
 
             ptr_of_this_method = __esp - 5;
-            System.Int16 @s = (System.Int16)ptr_of_this_method->Value;
+            System.Int16 @s = (short)ptr_of_this_method->Value;
 
             ptr_of_this_method = __esp - 6;
-            System.SByte @sb = (System.SByte)ptr_of_this_method->Value;
+            System.SByte @sb = (sbyte)ptr_of_this_method->Value;
 
             ptr_of_this_method = __esp - 7;
-            System.Byte @b = (System.Byte)ptr_of_this_method->Value;
+            System.Byte @b = (byte)ptr_of_this_method->Value;
+
 
             var result_of_this_method = ILRuntimeTest.TestFramework.TestCLRBinding.ValidateNeoSmallPrimitiveArgs(@b, @sb, @s, @us, @flag, @ch, @tail);
 
@@ -533,24 +533,9 @@ namespace ILRuntime.Runtime.Generated
         static void Ctor_0_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
-            int __curPrim = 0;
-            if (isNewObj)
-            {
-                __curPrim += 4; // Skip retRefBase
-            }
-            else
-            {
-                // TODO: Constructor binding for non-newObj (e.g. value type init) in Neo
-            }
+            int __curPrim = isNewObj ? 4 : 0;
             ILRuntimeTest.TestFramework.TestCLRBinding result_of_this_method = new ILRuntimeTest.TestFramework.TestCLRBinding();
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* Ctor_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -558,7 +543,7 @@ namespace ILRuntime.Runtime.Generated
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* __ret = __esp - 0;
 
-            if(!isNewObj) 
+            if(!isNewObj)
             {
                 StackObject* ptr_of_this_method = __esp - 1;
                 ILRuntimeTest.TestFramework.TestCLRBinding __this = (ILRuntimeTest.TestFramework.TestCLRBinding)typeof(ILRuntimeTest.TestFramework.TestCLRBinding).CheckCLRTypes(__intp.RetriveObject(ptr_of_this_method, __mStack));

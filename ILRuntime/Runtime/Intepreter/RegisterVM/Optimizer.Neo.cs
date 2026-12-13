@@ -188,9 +188,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             op.Operand2 = sz;
                             op.Operand3 = (dstReg >= 0 && dstReg < localInfos.Length) ? localInfos[dstReg].RefOffset : 0;
                             op.Operand4 = isStandaloneRef ? -1 : ((srcReg >= 0 && srcReg < localInfos.Length) ? localInfos[srcReg].RefOffset : 0);
-                            if (srcRef != 0 && NeoValueLayout.IsInlineValue(srcType))
+                            if (srcRef != 0 && (NeoValueLayout.IsInlineValue(srcType) || isBoxedClrValue && srcType.IsValueType))
                             {
                                 op.Code = OpCodeREnum.Move_Value;
+                                op.Operand4 = localInfos[srcReg].RefOffset;
                                 op.Operand2 = CacheNeoValueLayout(srcType, ref valueLayouts);
                             }
                             if (localInfos[srcReg].IsRef)
@@ -434,6 +435,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         }
                         break;
                     case OpCodeREnum.Ldtoken:
+                        // Operand3 holds the declaring type in the original field token.
+                        if (op.Operand == 0)
+                            op.Operand4 = op.Operand3;
                         op.Operand3 = localInfos[op.Register1].RefOffset;
                         LowerR1(ref op, localInfos);
                         break;
@@ -702,6 +706,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             op.DstOffset = (ushort)localInfos[r1].Offset;
                             op.SrcOffset = (ushort)localInfos[r2].Offset;
                             int fpo = op.Operand2 & 0xFFFF;
+                            var layout = domain.GetType(op.Operand).NeoValueLayout;
+                            op.Operand = layout.Size;
+                            op.Operand3 = (layout.ReferenceCount << 16) | (op.Operand3 & 0xFFFF);
                             op.Operand2 = (localInfos[r1].RefOffset << 16) | fpo;
                             if (localInfos[r2].IsRef)
                                 op.Operand4 = -1 - localInfos[r2].RefOffset;
@@ -757,6 +764,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         op.Operand3 = localInfos[op.Register1].RefOffset;
                         LowerR1(ref op, localInfos);
                         break;
+                    case OpCodeREnum.Switch:
                     case OpCodeREnum.Throw:
                         LowerR1(ref op, localInfos);
                         break;
@@ -898,7 +906,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
                                     if ((isNewobj && constructedType.IsDelegate && p == 1) ||
                                         clrMethod.MethodInfo?.DeclaringType == typeof(System.Reflection.MethodBase) &&
-                                        clrMethod.Name == "GetMethodFromHandle")
+                                        clrMethod.Name == "GetMethodFromHandle" ||
+                                        clrMethod.MethodInfo?.DeclaringType == typeof(System.Runtime.CompilerServices.RuntimeHelpers) &&
+                                        clrMethod.Name == "InitializeArray" && p == 1)
                                         paramType = domain.ObjectType;
                                     paramInfos[dstIndex] = AllocateNeoCallParamSlot(paramType, ref curPrim, ref curRef, domain);
                                 }
@@ -930,7 +940,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
                                     if (srcInfo.IsRef != dstInfo.IsRef)
                                         throw new InvalidProgramException(
-                                            "Neo call argument Ref Slot layout does not match the callee parameter ABI.");
+                                            $"Neo argument {p} ({argumentType}) does not match the Ref Slot ABI of {targetMethod}.");
                                     if (dstInfo.IsRef && (srcInfo.Size != 8 || dstInfo.Size != 8 ||
                                         srcInfo.RefCount != 0 || dstInfo.RefCount != 0))
                                         throw new InvalidProgramException(
@@ -942,7 +952,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                         primDst.Add((ushort)dstInfo.Offset);
                                         primSize.Add((ushort)dstInfo.Size);
                                     }
-                                    if (targetMethod is ILMethod && dstInfo.RefCount != 0 && NeoValueLayout.IsInlineValue(argumentType))
+                                    if (targetMethod is ILMethod && dstInfo.RefCount != 0 && argumentType.IsValueType &&
+                                        !argumentType.IsByRef && !argumentType.IsPrimitive && !argumentType.IsEnum)
                                     {
                                         valueArguments ??= new List<(NeoValueLayout, StackSlotInfo, int)>();
                                         valueArguments.Add((argumentType.NeoValueLayout, dstInfo, srcInfo.RefOffset));
@@ -958,8 +969,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 }
 
                                 NeoCallParamMap map = new NeoCallParamMap();
-                                if (targetMethod is CLRMethod member && member.DeclearingType.IsInterface &&
-                                    domain.IsNeoInterface(member.DeclearingType.TypeForCLR) && op.Code == OpCodeREnum.Callvirt)
+                                if (op.Code == OpCodeREnum.Callvirt && targetMethod.DeclearingType.IsInterface &&
+                                    (targetMethod is ILMethod || domain.IsNeoInterface(targetMethod.DeclearingType.TypeForCLR)))
                                 {
                                     map.InterfaceSources = new StackSlotInfo[pCnt];
                                     for (int p = 0; p < pCnt; p++) map.InterfaceSources[p] = localInfos[srcRegs[p]];

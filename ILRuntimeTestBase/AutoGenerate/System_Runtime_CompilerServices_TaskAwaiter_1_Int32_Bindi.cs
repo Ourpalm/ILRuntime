@@ -99,10 +99,18 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Runtime.CompilerServices.TaskAwaiter<System.Int32> instance_of_this_method = default(System.Runtime.CompilerServices.TaskAwaiter<System.Int32>);
-            // TODO: ValueType instance in Neo
+            System.Runtime.CompilerServices.TaskAwaiter<System.Int32> __copy = default;
+            ref var instance_of_this_method = ref __intp.NeoBoundReceiver(__frameBase, __mStack, ref __copy, out bool __commit);
+            __curPrim = 8;
+            try
+            {
             var result_of_this_method = instance_of_this_method.IsCompleted;
             if (__retDst != null) *(int*)__retDst = result_of_this_method ? 1 : 0;
+            }
+            finally
+            {
+                if (__commit) __intp.WriteRef(__frameBase, __mStack, __copy);
+            }
         }
 #else
         static StackObject* get_IsCompleted_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -132,10 +140,18 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Runtime.CompilerServices.TaskAwaiter<System.Int32> instance_of_this_method = default(System.Runtime.CompilerServices.TaskAwaiter<System.Int32>);
-            // TODO: ValueType instance in Neo
+            System.Runtime.CompilerServices.TaskAwaiter<System.Int32> __copy = default;
+            ref var instance_of_this_method = ref __intp.NeoBoundReceiver(__frameBase, __mStack, ref __copy, out bool __commit);
+            __curPrim = 8;
+            try
+            {
             var result_of_this_method = instance_of_this_method.GetResult();
             if (__retDst != null) *(int*)__retDst = (int)result_of_this_method;
+            }
+            finally
+            {
+                if (__commit) __intp.WriteRef(__frameBase, __mStack, __copy);
+            }
         }
 #else
         static StackObject* GetResult_1(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)

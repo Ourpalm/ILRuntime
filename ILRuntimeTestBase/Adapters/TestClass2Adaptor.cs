@@ -56,11 +56,23 @@ namespace ILRuntimeTest
                         {
                             using (var ctx = domain.BeginInvoke(method))
                             {
+#if ENABLE_NEO_MODE
+                                int __ref0 = ctx.PutRefInt32(arg);
+#else
                                 ctx.PushInteger(arg);
+#endif
                                 ctx.PushObject(instance);
+#if ENABLE_NEO_MODE
+                                ctx.PushReference(__ref0);
+#else
                                 ctx.PushReference(0);
+#endif
                                 ctx.Invoke();
+#if ENABLE_NEO_MODE
+                                arg = ctx.ReadRefInt32(__ref0);
+#else
                                 arg = ctx.ReadInteger(0);
+#endif
                             }
                         }
                         finally

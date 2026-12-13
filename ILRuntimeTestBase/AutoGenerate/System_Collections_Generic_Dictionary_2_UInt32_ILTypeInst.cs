@@ -59,9 +59,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.Dictionary<System.UInt32, ILRuntime.Runtime.Intepreter.ILTypeInstance> instance_of_this_method = (System.Collections.Generic.Dictionary<System.UInt32, ILRuntime.Runtime.Intepreter.ILTypeInstance>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.Generic.Dictionary<System.UInt32, ILRuntime.Runtime.Intepreter.ILTypeInstance> instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.Dictionary<System.UInt32, ILRuntime.Runtime.Intepreter.ILTypeInstance>>(__frameBase, ref __curPrim, __mStack);
             System.UInt32 @key = ILIntepreter.ReadNeoUInt32(__frameBase, ref __curPrim);
-            ILRuntime.Runtime.Intepreter.ILTypeInstance @value = (ILRuntime.Runtime.Intepreter.ILTypeInstance)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntime.Runtime.Intepreter.ILTypeInstance @value = ILIntepreter.ReadNeoCLRReference<ILRuntime.Runtime.Intepreter.ILTypeInstance>(__frameBase, ref __curPrim, __mStack);
             instance_of_this_method.Add(@key, @value);
         }
 #else
@@ -93,9 +93,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.Dictionary<System.UInt32, ILRuntime.Runtime.Intepreter.ILTypeInstance> instance_of_this_method = (System.Collections.Generic.Dictionary<System.UInt32, ILRuntime.Runtime.Intepreter.ILTypeInstance>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.Generic.Dictionary<System.UInt32, ILRuntime.Runtime.Intepreter.ILTypeInstance> instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.Dictionary<System.UInt32, ILRuntime.Runtime.Intepreter.ILTypeInstance>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = instance_of_this_method.GetEnumerator();
-            // TODO: CLR value type return in reflection fallback: Step 13
+            if (__retDst != null) __intp.WriteNeoStructResult(__method, __retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* GetEnumerator_1(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -119,24 +119,9 @@ namespace ILRuntime.Runtime.Generated
         static void Ctor_0_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
-            int __curPrim = 0;
-            if (isNewObj)
-            {
-                __curPrim += 4; // Skip retRefBase
-            }
-            else
-            {
-                // TODO: Constructor binding for non-newObj (e.g. value type init) in Neo
-            }
+            int __curPrim = isNewObj ? 4 : 0;
             System.Collections.Generic.Dictionary<System.UInt32, ILRuntime.Runtime.Intepreter.ILTypeInstance> result_of_this_method = new System.Collections.Generic.Dictionary<System.UInt32, ILRuntime.Runtime.Intepreter.ILTypeInstance>();
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* Ctor_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -144,7 +129,7 @@ namespace ILRuntime.Runtime.Generated
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             StackObject* __ret = __esp - 0;
 
-            if(!isNewObj) 
+            if(!isNewObj)
             {
                 StackObject* ptr_of_this_method = __esp - 1;
                 System.Collections.Generic.Dictionary<System.UInt32, ILRuntime.Runtime.Intepreter.ILTypeInstance> __this = (System.Collections.Generic.Dictionary<System.UInt32, ILRuntime.Runtime.Intepreter.ILTypeInstance>)typeof(System.Collections.Generic.Dictionary<System.UInt32, ILRuntime.Runtime.Intepreter.ILTypeInstance>).CheckCLRTypes(__intp.RetriveObject(ptr_of_this_method, __mStack));

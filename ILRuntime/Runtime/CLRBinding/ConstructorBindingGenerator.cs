@@ -240,7 +240,7 @@ namespace ILRuntime.Runtime.CLRBinding
             sb.AppendLine();
             if (!type.IsValueType)
             {
-                sb.AppendLine("            if(!isNewObj) ");
+                sb.AppendLine("            if(!isNewObj)");
                 sb.AppendLine("            {");
                 if (paramCnt > 0)
                     sb.AppendLine($"                ptr_of_this_method = __esp - {paramCnt + 1};");

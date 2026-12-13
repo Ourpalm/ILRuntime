@@ -1,6 +1,7 @@
 ﻿using ILRuntimeTest.TestBase;
 using System;
 using System.Collections.Generic;
+using System.IO;
 
 namespace ILRuntimeTestCLI
 {
@@ -34,8 +35,16 @@ namespace ILRuntimeTestCLI
 
         static int Run(string[] args, TestSession session)
         {
+            if (args.Length == 2 && args[0] == "--generate-bindings")
+            {
+                var assembly = Path.GetFullPath(args[1]);
+                Directory.SetCurrentDirectory(AppContext.BaseDirectory);
+                TestSession.GenerateBindings(assembly);
+                return 0;
+            }
             if(args.Length <3)
             {
+                Console.WriteLine("Usage: ILRuntimeTestCLI --generate-bindings path");
                 Console.WriteLine("Usage: ILRuntimeTestCLI path patchPath useRegister[true|false] [nameFilter]");
                 return -1;
             }

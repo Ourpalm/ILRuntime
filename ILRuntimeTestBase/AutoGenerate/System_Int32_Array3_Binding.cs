@@ -52,7 +52,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Int32[,,] instance_of_this_method = (System.Int32[,,])ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Int32[,,] instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Int32[,,]>(__frameBase, ref __curPrim, __mStack);
             System.Int32 a1 = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
             System.Int32 a2 = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
             System.Int32 a3 = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
@@ -92,27 +92,12 @@ namespace ILRuntime.Runtime.Generated
         static void Ctor_0_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
-            int __curPrim = 0;
-            if (isNewObj)
-            {
-                __curPrim += 4; // Skip retRefBase
-            }
-            else
-            {
-                // TODO: Constructor binding for non-newObj (e.g. value type init) in Neo
-            }
+            int __curPrim = isNewObj ? 4 : 0;
             System.Int32 a1 = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
             System.Int32 a2 = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
             System.Int32 a3 = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
             System.Int32[,,] result_of_this_method = new System.Int32[a1, a2, a3];
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* Ctor_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -130,7 +115,7 @@ namespace ILRuntime.Runtime.Generated
             System.Int32 a1 = ptr_of_this_method->Value;
 
 
-            if(!isNewObj) 
+            if(!isNewObj)
             {
                 ptr_of_this_method = __esp - 4;
                 System.Int32[,,] __this = (System.Int32[,,])typeof(System.Int32[,,]).CheckCLRTypes(__intp.RetriveObject(ptr_of_this_method, __mStack));

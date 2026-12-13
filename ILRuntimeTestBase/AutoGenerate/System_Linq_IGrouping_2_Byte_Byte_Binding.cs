@@ -45,7 +45,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Linq.IGrouping<System.Byte, System.Byte> instance_of_this_method = (System.Linq.IGrouping<System.Byte, System.Byte>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Linq.IGrouping<System.Byte, System.Byte> instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Linq.IGrouping<System.Byte, System.Byte>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = instance_of_this_method.Key;
             if (__retDst != null) *(int*)__retDst = (byte)result_of_this_method;
         }

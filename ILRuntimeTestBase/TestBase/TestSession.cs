@@ -25,6 +25,18 @@ namespace ILRuntimeTest.TestBase
 
         public ILRuntime.Runtime.Enviorment.AppDomain Appdomain => _app;
 
+        public static void GenerateBindings(string assemblyPath)
+        {
+            var domain = new ILRuntime.Runtime.Enviorment.AppDomain();
+            using (var stream = File.OpenRead(assemblyPath))
+            {
+                domain.LoadAssembly(stream);
+                ILRuntimeHelper.Init(domain);
+                var output = Path.Combine("..", "..", "..", "..", "ILRuntimeTestBase", "AutoGenerate");
+                ILRuntime.Runtime.CLRBinding.BindingCodeGenerator.GenerateBindingCode(domain, output);
+            }
+        }
+
         public void Load(string assemblyPath, string patchPath, bool useRegister)
         {
             fs = new FileStream(assemblyPath, FileMode.Open, FileAccess.Read);

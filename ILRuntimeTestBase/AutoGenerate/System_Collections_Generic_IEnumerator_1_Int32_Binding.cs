@@ -45,7 +45,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Collections.Generic.IEnumerator<System.Int32> instance_of_this_method = (System.Collections.Generic.IEnumerator<System.Int32>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Collections.Generic.IEnumerator<System.Int32> instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Collections.Generic.IEnumerator<System.Int32>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = instance_of_this_method.Current;
             if (__retDst != null) *(int*)__retDst = (int)result_of_this_method;
         }

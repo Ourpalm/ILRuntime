@@ -23,12 +23,20 @@ namespace TestCases
         [ILRuntimeTest(IsToDo = true)]
         public static void Test01()
         {
-            TestVector3 vec = new TestVector3(100, 1, 0);
-            TestVector3.One.X += vec.X;
+            var original = TestVector3.One;
+            try
+            {
+                TestVector3 vec = new TestVector3(100, 1, 0);
+                TestVector3.One.X += vec.X;
 
-            Console.WriteLine(TestVector3.One.ToString());
-            if (TestVector3.One.X == 1)
-                throw new Exception();
+                Console.WriteLine(TestVector3.One.ToString());
+                if (TestVector3.One.X == 1)
+                    throw new Exception();
+            }
+            finally
+            {
+                TestVector3.One = original;
+            }
         }
 
         public static void Test02()

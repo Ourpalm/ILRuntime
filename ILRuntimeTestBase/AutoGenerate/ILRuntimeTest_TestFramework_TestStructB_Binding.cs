@@ -92,10 +92,10 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestStructA @a = default(ILRuntimeTest.TestFramework.TestStructA);
-            // TODO: CLR value type reflection fallback: Step 13
+            int __curRef = 0;
+            ILRuntimeTest.TestFramework.TestStructA @a = __intp.ReadNeoBoundArgument<ILRuntimeTest.TestFramework.TestStructA>(__method, 0, __frameBase, __mStack, ref __curPrim, ref __curRef);
             var result_of_this_method = ILRuntimeTest.TestFramework.TestStructB.GetOne(@a);
-            // TODO: CLR value type return in reflection fallback: Step 13
+            if (__retDst != null) __intp.WriteNeoStructResult(__method, __retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* GetOne_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)

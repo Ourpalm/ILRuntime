@@ -1938,6 +1938,173 @@ namespace ILRuntime.Runtime.Enviorment
                 ILIntepreter.CommitNeoReferenceResult(destination, refs, destinationRefBase, result);
         }
 
+        internal static void EnumGetValuesNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int referenceBase)
+        {
+            int offset = 0;
+            var type = (Type)ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var logical = type as ILRuntimeType;
+            Array values;
+            if (logical == null)
+            {
+                var wrapper = type as ILRuntimeWrapperType;
+                values = Enum.GetValues(wrapper == null ? type : wrapper.RealType);
+            }
+            else
+            {
+                var il = logical.ILType;
+                if (!il.IsEnum) throw new ArgumentException("Expected an enum type.");
+                var constants = il.TypeDefinition.Fields.Where(f => f.IsStatic && f.HasConstant)
+                    .Select(f => f.Constant).ToArray();
+                // Enum.GetValues orders by unsigned magnitude, including signed underlying types.
+                var keys = new ulong[constants.Length];
+                for (int i = 0; i < constants.Length; i++)
+                    keys[i] = constants[i] is ulong ? (ulong)constants[i] : unchecked((ulong)Convert.ToInt64(constants[i]));
+                Array.Sort(keys, constants);
+                values = Array.CreateInstance(il.TypeForCLR, constants.Length);
+                for (int i = 0; i < constants.Length; i++)
+                    values.SetValue(constants[i], i);
+            }
+            if (destination != null)
+                ILIntepreter.CommitNeoReferenceResult(destination, refs, referenceBase, values);
+        }
+
+        internal static void EnumToObjectNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int referenceBase)
+        {
+            int offset = 0;
+            var type = (Type)ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            int value = ILIntepreter.ReadNeoInt32(arguments, ref offset);
+            var logical = type as ILRuntimeType;
+            object result;
+            if (logical == null)
+            {
+                var wrapper = type as ILRuntimeWrapperType;
+                result = Enum.ToObject(wrapper == null ? type : wrapper.RealType, value);
+            }
+            else
+            {
+                if (!logical.ILType.IsEnum) throw new ArgumentException("Expected an enum type.");
+                var boxed = new ILEnumTypeInstance(logical.ILType) { Boxed = true };
+                long bits = value;
+                if (!BitConverter.IsLittleEndian)
+                    throw new PlatformNotSupportedException("Neo enum conversion requires little-endian storage.");
+                fixed (byte* data = boxed.Primitives)
+                    Unsafe.CopyBlockUnaligned(data, &bits, (uint)boxed.Primitives.Length);
+                result = boxed;
+            }
+            if (destination != null)
+                ILIntepreter.CommitNeoReferenceResult(destination, refs, referenceBase, result);
+        }
+
+        internal static void EnumHasFlagNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int referenceBase)
+        {
+            int offset = 0;
+            var receiver = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var flag = ILIntepreter.ReadNeoReference(arguments, ref offset, refs) ?? throw new ArgumentNullException("flag");
+            var value = receiver as ILEnumTypeInstance;
+            bool result;
+            if (value == null)
+                result = ((Enum)receiver).HasFlag((Enum)flag);
+            else
+            {
+                var mask = flag as ILEnumTypeInstance;
+                if (mask == null || mask.Type != value.Type) throw new ArgumentException("Enum types must match.");
+                result = true;
+                for (int i = 0; i < value.Primitives.Length; i++)
+                    result &= (value.Primitives[i] & mask.Primitives[i]) == mask.Primitives[i];
+            }
+            if (destination != null) *(int*)destination = result ? 1 : 0;
+        }
+
+        internal static void EnumCompareNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int referenceBase)
+        {
+            int offset = 0;
+            var receiver = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var argument = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var value = receiver as ILEnumTypeInstance;
+            int result;
+            if (value == null)
+                result = ((Enum)receiver).CompareTo(argument);
+            else if (argument == null)
+                result = 1;
+            else
+            {
+                var other = argument as ILEnumTypeInstance;
+                if (other == null || other.Type != value.Type) throw new ArgumentException("Enum types must match.");
+                var underlying = value.Type.FieldTypes[0];
+                fixed (byte* left = value.Primitives, right = other.Primitives)
+                    result = ((IComparable)intp.ReadValue(left, underlying, refs, 0))
+                        .CompareTo(intp.ReadValue(right, underlying, refs, 0));
+            }
+            if (destination != null) *(int*)destination = result;
+        }
+
+        internal static void CreateInstanceNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
+        {
+            if (method.MethodInfo.IsGenericMethod)
+            {
+                var type = method.GenericArguments[0];
+                object value = type is ILType ? ((ILType)type).Instantiate() : Activator.CreateInstance(type.TypeForCLR);
+                if (destination != null)
+                    intp.WriteValue(destination, method.ReturnType, value, refs, destinationRefBase);
+                return;
+            }
+
+            int offset = 0;
+            var target = (Type)ILIntepreter.ReadNeoReference(arguments, ref offset, refs)
+                ?? throw new ArgumentNullException("type");
+            object[] args = method.ParameterCount == 2
+                ? (object[])ILIntepreter.ReadNeoReference(arguments, ref offset, refs) : null;
+            var logical = target as ILRuntimeType;
+            object result = logical != null
+                ? args == null ? logical.ILType.Instantiate() : logical.ILType.Instantiate(args)
+                : args == null ? Activator.CreateInstance(target) : Activator.CreateInstance(target, args);
+            if (destination != null)
+                ILIntepreter.CommitNeoReferenceResult(destination, refs, destinationRefBase, result);
+        }
+
+        internal static void InitializeArrayNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
+        {
+            int offset = 0;
+            var array = (Array)ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var field = (ILRuntime.Mono.Cecil.FieldDefinition)ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var bytes = field.InitialValue;
+            int count = Buffer.ByteLength(array);
+            if (field.RVA == 0 || bytes.Length < count)
+                throw new ArgumentException($"Invalid array initializer {field.FullName}.");
+            if (!BitConverter.IsLittleEndian)
+                throw new PlatformNotSupportedException("Neo array initialization requires little-endian storage.");
+            Buffer.BlockCopy(bytes, 0, array, 0, count);
+        }
+
+        internal static void TypeGetTypeNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int referenceBase)
+        {
+            int offset = 0;
+            string name = (string)ILIntepreter.ReadNeoReference(arguments, ref offset, refs)
+                ?? throw new ArgumentNullException("typeName");
+            var type = intp.AppDomain.GetType(name);
+            if (destination != null)
+                ILIntepreter.CommitNeoReferenceResult(destination, refs, referenceBase, type == null ? null : type.ReflectionType);
+        }
+
+        internal static void ObjectGetTypeNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
+        {
+            int offset = 0;
+            var instance = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var interpreted = instance as ILTypeInstance;
+            var result = interpreted != null && interpreted.Type != null
+                ? interpreted.Type.ReflectionType : instance.GetType();
+            if (destination != null)
+                ILIntepreter.CommitNeoReferenceResult(destination, refs, destinationRefBase, result);
+        }
+
         internal static void GetMethodFromHandleNeo(ILIntepreter intp, byte* arguments, AutoList refs,
             CLRMethod method, bool isNewObj, byte* destination, int destinationRefBase)
         {
@@ -2013,6 +2180,24 @@ namespace ILRuntime.Runtime.Enviorment
             IType t = ToIType(type, domain);
             intp.Free(p);
 
+            return ILIntepreter.PushObject(ret, mStack, MakeGenericType(domain, t, param), true);
+        }
+
+#if ENABLE_NEO_MODE
+        internal static void TypeMakeGenericTypeNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int referenceBase)
+        {
+            int offset = 0;
+            var type = (Type)ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var parameters = (Type[])ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            var result = MakeGenericType(intp.AppDomain, ToIType(type, intp.AppDomain), parameters);
+            if (destination != null)
+                ILIntepreter.CommitNeoReferenceResult(destination, refs, referenceBase, result);
+        }
+#endif
+
+        static Type MakeGenericType(AppDomain domain, IType t, Type[] param)
+        {
             if (!t.HasGenericParameter)
                 throw new NotSupportedException(string.Format("{0} is not a generic type", t.FullName));
             ILType iltype = t as ILType;
@@ -2023,7 +2208,7 @@ namespace ILRuntime.Runtime.Enviorment
                 {
                     arr[i] = new KeyValuePair<string, IType>(iltype.TypeDefinition.GenericParameters[i].Name, ToIType(param[i], domain));
                 }
-                return ILIntepreter.PushObject(ret, mStack, t.MakeGenericInstance(arr).ReflectionType, true);
+                return t.MakeGenericInstance(arr).ReflectionType;
             }
             CLRType clrType = t as CLRType;
             if(clrType != null)
@@ -2033,7 +2218,7 @@ namespace ILRuntime.Runtime.Enviorment
                 {
                     arr[i] = new KeyValuePair<string, IType>("!", ToIType(param[i], domain));
                 }
-                return ILIntepreter.PushObject(ret, mStack, t.MakeGenericInstance(arr).ReflectionType, true);
+                return t.MakeGenericInstance(arr).ReflectionType;
             }
             throw new NotImplementedException();
         }

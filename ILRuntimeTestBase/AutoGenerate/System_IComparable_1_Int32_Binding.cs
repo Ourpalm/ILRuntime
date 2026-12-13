@@ -45,7 +45,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.IComparable<System.Int32> instance_of_this_method = (System.IComparable<System.Int32>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.IComparable<System.Int32> instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.IComparable<System.Int32>>(__frameBase, ref __curPrim, __mStack);
             System.Int32 @other = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
             var result_of_this_method = instance_of_this_method.CompareTo(@other);
             if (__retDst != null) *(int*)__retDst = (int)result_of_this_method;

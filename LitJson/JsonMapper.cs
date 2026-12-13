@@ -1077,6 +1077,11 @@ namespace LitJson
                 if(i.Name == "ToObject" && i.IsGenericMethodDefinition)
                 {
                     var param = i.GetParameters();
+#if ENABLE_NEO_MODE
+                    if (param.Length == 1 && (param[0].ParameterType == typeof(string) ||
+                        param[0].ParameterType == typeof(JsonReader) || param[0].ParameterType == typeof(TextReader)))
+                        appdomain.RegisterCLRMethodRedirectionNeo(i, JsonToObjectNeo);
+#endif
                     if(param[0].ParameterType == typeof(string))
                     {
                         appdomain.RegisterCLRMethodRedirection(i, JsonToObject);
@@ -1092,6 +1097,21 @@ namespace LitJson
                 }
             }
         }
+
+#if ENABLE_NEO_MODE
+        static unsafe void JsonToObjectNeo(ILIntepreter intp, byte* arguments, AutoList refs,
+            CLRMethod method, bool isNewObj, byte* destination, int referenceBase)
+        {
+            int offset = 0;
+            object input = ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
+            Type parameter = method.Parameters[0].TypeForCLR;
+            JsonReader reader = parameter == typeof(string) ? new JsonReader((string)input)
+                : parameter == typeof(TextReader) ? new JsonReader((TextReader)input) : (JsonReader)input;
+            var type = method.GenericArguments[0];
+            var result = ReadValue(type.ReflectionType, reader);
+            intp.WriteNeoResult(method.ReturnType, destination, refs, referenceBase, result);
+        }
+#endif
 
         public unsafe static StackObject* JsonToObject(ILIntepreter intp, StackObject* esp, AutoList mStack, CLRMethod method, bool isNewObj)
         {

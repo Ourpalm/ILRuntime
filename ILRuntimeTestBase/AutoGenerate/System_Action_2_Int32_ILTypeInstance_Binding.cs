@@ -45,9 +45,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Action<System.Int32, ILRuntime.Runtime.Intepreter.ILTypeInstance> instance_of_this_method = (System.Action<System.Int32, ILRuntime.Runtime.Intepreter.ILTypeInstance>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Action<System.Int32, ILRuntime.Runtime.Intepreter.ILTypeInstance> instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Action<System.Int32, ILRuntime.Runtime.Intepreter.ILTypeInstance>>(__frameBase, ref __curPrim, __mStack);
             System.Int32 @arg1 = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
-            ILRuntime.Runtime.Intepreter.ILTypeInstance @arg2 = (ILRuntime.Runtime.Intepreter.ILTypeInstance)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntime.Runtime.Intepreter.ILTypeInstance @arg2 = ILIntepreter.ReadNeoCLRReference<ILRuntime.Runtime.Intepreter.ILTypeInstance>(__frameBase, ref __curPrim, __mStack);
             instance_of_this_method.Invoke(@arg1, @arg2);
         }
 #else

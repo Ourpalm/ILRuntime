@@ -26,6 +26,8 @@ namespace ILRuntime.Runtime.CLRBinding
 
         internal static bool ShouldSkipMethod(this Type type, MethodBase i)
         {
+            if (i.IsDefined(typeof(SkipCLRBindingGenerationAttribute), false))
+                return true;
             if (i.IsPrivate)
                 return true;
             if (i.IsGenericMethodDefinition)
@@ -157,6 +159,11 @@ namespace ILRuntime.Runtime.CLRBinding
                         else if (pt == typeof(uint)) { sb.AppendLine($"            {realClsName} {varName} = ILIntepreter.ReadNeoUInt32(__frameBase, ref __curPrim);"); }
                         else if (pt == typeof(ulong)) { sb.AppendLine($"            {realClsName} {varName} = ILIntepreter.ReadNeoUInt64(__frameBase, ref __curPrim);"); }
                         else if (pt == typeof(char)) { sb.AppendLine($"            {realClsName} {varName} = ILIntepreter.ReadNeoChar(__frameBase, ref __curPrim);"); }
+                        else if (pt == typeof(IntPtr) || pt == typeof(UIntPtr))
+                        {
+                            string read = pt == typeof(IntPtr) ? "ReadNeoInt" : "ReadNeoUInt";
+                            sb.AppendLine($"            {realClsName} {varName} = IntPtr.Size == 8 ? ({realClsName})ILIntepreter.{read}64(__frameBase, ref __curPrim) : ({realClsName})ILIntepreter.{read}32(__frameBase, ref __curPrim);");
+                        }
                         else 
                         { 
                             sb.AppendLine($"            {realClsName} {varName} = default({realClsName});");
@@ -165,7 +172,7 @@ namespace ILRuntime.Runtime.CLRBinding
                     }
                     else
                     {
-                        sb.AppendLine($"            {realClsName} {varName} = ({realClsName})ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);");
+                        sb.AppendLine($"            {realClsName} {varName} = ILIntepreter.ReadNeoCLRReference<{realClsName}>(__frameBase, ref __curPrim, __mStack);");
                     }
                 }
             }
@@ -318,6 +325,8 @@ namespace ILRuntime.Runtime.CLRBinding
                 {
                     return "*(ulong*)&ptr_of_this_method->Value";
                 }
+                else if (type == typeof(IntPtr) || type == typeof(UIntPtr))
+                    return $"({realClsName})StackObject.ToObject(ptr_of_this_method, __domain, __mStack)";
                 else
                     throw new NotImplementedException();
             }
@@ -466,6 +475,8 @@ namespace ILRuntime.Runtime.CLRBinding
                 else if (type == typeof(uint)) sb.AppendLine("            if (__retDst != null) *(uint*)__retDst = (uint)result_of_this_method;");
                 else if (type == typeof(ulong)) sb.AppendLine("            if (__retDst != null) *(ulong*)__retDst = (ulong)result_of_this_method;");
                 else if (type == typeof(char)) sb.AppendLine("            if (__retDst != null) *(int*)__retDst = (char)result_of_this_method;");
+                else if (type == typeof(IntPtr) || type == typeof(UIntPtr))
+                    sb.AppendLine($"            if (__retDst != null) *({type.Name}*)__retDst = result_of_this_method;");
                 else sb.AppendLine($"            throw new NotImplementedException(\"Primitive return {type.Name}\");");
             }
             else if (type.IsValueType)
@@ -474,19 +485,17 @@ namespace ILRuntime.Runtime.CLRBinding
             }
             else
             {
-                sb.AppendLine(@"            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }");
+                sb.AppendLine("            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);");
             }
         }
 
         internal static void GetReturnValueCode(this Type type, StringBuilder sb, Enviorment.AppDomain domain)
         {
+            if (type == typeof(IntPtr) || type == typeof(UIntPtr))
+            {
+                sb.AppendLine("            return ILIntepreter.PushObject(__ret, __mStack, result_of_this_method);");
+                return;
+            }
             if (type.IsPrimitive)
             {
                 if (type == typeof(int))

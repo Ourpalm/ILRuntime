@@ -23,6 +23,20 @@ namespace ILRuntime.Runtime.Enviorment
             public string OverrideString;
         }
 
+        static void EmitReferenceArgument(StringBuilder sb, Type element, string neo, string legacy)
+        {
+            if (element == typeof(int) || element == typeof(long))
+            {
+                sb.AppendLine("#if ENABLE_NEO_MODE");
+                sb.AppendLine("                                " + neo);
+                sb.AppendLine("#else");
+                sb.AppendLine("                                " + legacy.TrimStart());
+                sb.AppendLine("#endif");
+            }
+            else
+                sb.AppendLine(legacy);
+        }
+
         public static string GenerateCrossBindingAdapterCode(Type baseType, string nameSpace, List<Type> valueTypeBinders = null)
         {
             StringBuilder sb = new StringBuilder();
@@ -546,7 +560,9 @@ namespace ");
             {
                 if (p.ParameterType.IsByRef)
                 {
-                    sb.AppendLine(GetPushString(p.ParameterType.GetElementType(), p.Name));
+                    var element = p.ParameterType.GetElementType();
+                    EmitReferenceArgument(sb, element, $"int __ref{idx} = ctx.PutRef{element.Name}({p.Name});",
+                        GetPushString(element, p.Name));
                     refIndex[p] = idx++;
                 }
             }
@@ -555,7 +571,9 @@ namespace ");
             {
                 if (p.ParameterType.IsByRef)
                 {
-                    sb.AppendLine(string.Format("                                ctx.PushReference({0});", refIndex[p]));
+                    var element = p.ParameterType.GetElementType();
+                    EmitReferenceArgument(sb, element, $"ctx.PushReference(__ref{refIndex[p]});",
+                        $"ctx.PushReference({refIndex[p]});");
                 }
                 else
                 {
@@ -571,7 +589,9 @@ namespace ");
                 {
                     p.ParameterType.GetClassName(out clsName, out realClsName, out isByRef, true);
 
-                    sb.AppendLine(GetReadString(p.ParameterType.GetElementType(), realClsName, refIndex[p].ToString(), p.Name));
+                    var element = p.ParameterType.GetElementType();
+                    EmitReferenceArgument(sb, element, $"{p.Name} = ctx.ReadRef{element.Name}(__ref{refIndex[p]});",
+                        GetReadString(element, realClsName, refIndex[p].ToString(), p.Name));
                 }
             }
             sb.AppendLine("                            }");

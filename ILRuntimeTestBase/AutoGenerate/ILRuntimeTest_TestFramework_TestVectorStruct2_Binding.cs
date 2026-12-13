@@ -29,10 +29,14 @@ namespace ILRuntime.Runtime.Generated
             Type[] args;
             Type type = typeof(ILRuntimeTest.TestFramework.TestVectorStruct2);
 
+            field = type.GetField("A", flag);
+            app.RegisterCLRFieldGetter(field, get_A_0);
+            app.RegisterCLRFieldSetter(field, set_A_0);
+            app.RegisterCLRFieldBinding(field, CopyToStack_A_0, AssignFromStack_A_0);
             field = type.GetField("Vector", flag);
-            app.RegisterCLRFieldGetter(field, get_Vector_0);
-            app.RegisterCLRFieldSetter(field, set_Vector_0);
-            app.RegisterCLRFieldBinding(field, CopyToStack_Vector_0, AssignFromStack_Vector_0);
+            app.RegisterCLRFieldGetter(field, get_Vector_1);
+            app.RegisterCLRFieldSetter(field, set_Vector_1);
+            app.RegisterCLRFieldBinding(field, CopyToStack_Vector_1, AssignFromStack_Vector_1);
 
             app.RegisterCLRMemberwiseClone(type, PerformMemberwiseClone);
 
@@ -88,12 +92,40 @@ namespace ILRuntime.Runtime.Generated
         }
 
 
-        static object get_Vector_0(ref object o)
+        static object get_A_0(ref object o)
+        {
+            return ((ILRuntimeTest.TestFramework.TestVectorStruct2)o).A;
+        }
+
+        static StackObject* CopyToStack_A_0(ref object o, ILIntepreter __intp, StackObject* __ret, AutoList __mStack)
+        {
+            var result_of_this_method = ((ILRuntimeTest.TestFramework.TestVectorStruct2)o).A;
+            return ILIntepreter.PushObject(__ret, __mStack, result_of_this_method);
+        }
+
+        static void set_A_0(ref object o, object v)
+        {
+            ILRuntimeTest.TestFramework.TestVectorStruct2 ins =(ILRuntimeTest.TestFramework.TestVectorStruct2)o;
+            ins.A = (ILRuntimeTest.TestFramework.TestVectorStruct3)v;
+            o = ins;
+        }
+
+        static StackObject* AssignFromStack_A_0(ref object o, ILIntepreter __intp, StackObject* ptr_of_this_method, AutoList __mStack)
+        {
+            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
+            ILRuntimeTest.TestFramework.TestVectorStruct3 @A = (ILRuntimeTest.TestFramework.TestVectorStruct3)typeof(ILRuntimeTest.TestFramework.TestVectorStruct3).CheckCLRTypes(StackObject.ToObject(ptr_of_this_method, __domain, __mStack), (ILRuntime.CLR.Utils.Extensions.TypeFlags)16);
+            ILRuntimeTest.TestFramework.TestVectorStruct2 ins =(ILRuntimeTest.TestFramework.TestVectorStruct2)o;
+            ins.A = @A;
+            o = ins;
+            return ptr_of_this_method;
+        }
+
+        static object get_Vector_1(ref object o)
         {
             return ((ILRuntimeTest.TestFramework.TestVectorStruct2)o).Vector;
         }
 
-        static StackObject* CopyToStack_Vector_0(ref object o, ILIntepreter __intp, StackObject* __ret, AutoList __mStack)
+        static StackObject* CopyToStack_Vector_1(ref object o, ILIntepreter __intp, StackObject* __ret, AutoList __mStack)
         {
             var result_of_this_method = ((ILRuntimeTest.TestFramework.TestVectorStruct2)o).Vector;
             if (ILRuntime.Runtime.Generated.CLRBindings.s_ILRuntimeTest_TestFramework_TestVector3_Binding_Binder != null) {
@@ -104,14 +136,14 @@ namespace ILRuntime.Runtime.Generated
             }
         }
 
-        static void set_Vector_0(ref object o, object v)
+        static void set_Vector_1(ref object o, object v)
         {
             ILRuntimeTest.TestFramework.TestVectorStruct2 ins =(ILRuntimeTest.TestFramework.TestVectorStruct2)o;
             ins.Vector = (ILRuntimeTest.TestFramework.TestVector3)v;
             o = ins;
         }
 
-        static StackObject* AssignFromStack_Vector_0(ref object o, ILIntepreter __intp, StackObject* ptr_of_this_method, AutoList __mStack)
+        static StackObject* AssignFromStack_Vector_1(ref object o, ILIntepreter __intp, StackObject* ptr_of_this_method, AutoList __mStack)
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             ILRuntimeTest.TestFramework.TestVector3 @Vector = new ILRuntimeTest.TestFramework.TestVector3();

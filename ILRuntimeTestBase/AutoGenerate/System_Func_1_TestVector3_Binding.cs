@@ -45,9 +45,9 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.Func<ILRuntimeTest.TestFramework.TestVector3> instance_of_this_method = (System.Func<ILRuntimeTest.TestFramework.TestVector3>)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            System.Func<ILRuntimeTest.TestFramework.TestVector3> instance_of_this_method = ILIntepreter.ReadNeoCLRReference<System.Func<ILRuntimeTest.TestFramework.TestVector3>>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = instance_of_this_method.Invoke();
-            // TODO: CLR value type return in reflection fallback: Step 13
+            if (__retDst != null) __intp.WriteNeoStructResult(__method, __retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* Invoke_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)

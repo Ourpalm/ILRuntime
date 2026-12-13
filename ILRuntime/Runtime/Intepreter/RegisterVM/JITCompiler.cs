@@ -678,21 +678,6 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
             int localsPrimStart = offset;
             int localsRefStart = refOffset;
-            Dictionary<int, int[]> forcedValueLayouts = null;
-            for (int i = 0; i < frame.CodeBody.Length; i++)
-            {
-                var op = frame.CodeBody[i];
-                if (op.Code == OpCodeREnum.Ldfld_Value && op.Register1 >= 0)
-                {
-                    if (forcedValueLayouts == null)
-                        forcedValueLayouts = new Dictionary<int, int[]>();
-                    forcedValueLayouts[op.Register1] = new int[]
-                    {
-                        op.Operand,
-                        (op.Operand3 >> 16) & 0xFFFF
-                    };
-                }
-            }
 
             // 2) Local + stack register slots
             //
@@ -707,18 +692,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             {
                 StackSlotInfo slot = default;
                 IType regType = (registerTypes != null && reg < registerTypes.Length) ? registerTypes[reg] : null;
-                int[] forcedLayout;
-                if (forcedValueLayouts != null && forcedValueLayouts.TryGetValue(reg, out forcedLayout))
-                {
-                    offset = AlignNeoOffset(offset, forcedLayout[0] >= 8 ? 8 : 4);
-                    slot.Offset = offset;
-                    slot.RefOffset = refOffset;
-                    slot.Size = forcedLayout[0];
-                    slot.RefCount = forcedLayout[1];
-                    offset += slot.Size;
-                    refOffset += slot.RefCount;
-                }
-                else if (regType != null)
+                if (regType != null)
                 {
                     slot = AllocateSlotForType(regType, ref offset, ref refOffset);
                     if (!slot.IsRef && !regType.IsPrimitive && !regType.IsValueType)
@@ -1015,6 +989,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             OpCodeR op = new OpCodeR();
             var code = ins.OpCode;
             var token = ins.Operand;
+#if ENABLE_NEO_MODE
+            ILType unboxResult = null;
+#endif
             op.Code = (OpCodeREnum)code.Code;
             bool hasRet;
             switch (code.Code)
@@ -1198,17 +1175,70 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             block.InstructionMapping.Remove(constrainIdx);
                             hasConstrained = false;
                         }
-                        if (hasConstrained && appdomain.GetType(lst[constrainIdx].Operand) is CLRType { IsNeoNullable: true } nullable &&
-                            nullable.GetVirtualMethod(m) is CLRMethod overrideMethod && overrideMethod.NullableBinding != null)
+                        var valueType = hasConstrained ? appdomain.GetType(lst[constrainIdx].Operand) as CLRType : null;
+                        var overrideMethod = valueType != null && valueType.IsValueType ? valueType.GetVirtualMethod(m) as CLRMethod : null;
+                        if (overrideMethod != null &&
+                            (overrideMethod.NullableBinding != null ||
+                             overrideMethod.MethodInfo.DeclaringType == valueType.TypeForCLR && overrideMethod.MethodInfo.IsVirtual))
                         {
                             m = overrideMethod;
+                            appdomain.CacheMethod(m);
                             op.Operand2 = m.GetHashCode();
+                            op.Code = OpCodeREnum.Call;
                             lst.RemoveAt(constrainIdx);
                             block.InstructionMapping.Remove(constrainIdx);
                             hasConstrained = false;
                         }
+                        if (hasConstrained)
+                        {
+                            var prefix = lst[constrainIdx];
+                            var constrainedType = appdomain.GetType(prefix.Operand);
+                            var implementation = constrainedType.IsValueType && constrainedType is ILType
+                                ? constrainedType.GetVirtualMethod(m) as ILMethod : null;
+                            if (implementation != null && implementation.DeclearingType == constrainedType)
+                            {
+                                m = implementation;
+                                appdomain.CacheMethod(m);
+                                op.Operand2 = m.GetHashCode();
+                                op.Code = OpCodeREnum.Call;
+                                isILMethod = true;
+                                lst.RemoveAt(constrainIdx);
+                                block.InstructionMapping.Remove(constrainIdx);
+                                hasConstrained = false;
+                            }
+                            else if (!constrainedType.IsValueType || m.DeclearingType == appdomain.ObjectType ||
+                                constrainedType.IsEnum && m.DeclearingType.TypeForCLR == typeof(Enum))
+                            {
+                                // ECMA-335 III.2.1: dereference a class receiver, or
+                                // box a value when it inherits the object implementation.
+                                prefix.Code = OpCodeREnum.Ldobj;
+                                prefix.Register1 = prefix.Register2 = (short)(baseRegIdx - pCnt);
+                                lst[constrainIdx] = prefix;
+                                if (constrainedType.IsValueType)
+                                {
+                                    prefix.Code = OpCodeREnum.Box;
+                                    lst.Add(prefix);
+                                }
+                                hasConstrained = false;
+                            }
+                        }
                         if (m is CLRMethod bound && bound.NullableBinding != null)
                             op.Code = OpCodeREnum.Call;
+                        if (m is CLRMethod && !m.IsConstructor && !m.IsDelegateInvoke && ((CLRMethod)m).NullableBinding == null)
+                        {
+                            var call = (MethodReference)token;
+                            for (int i = 0; i < m.ParameterCount; i++)
+                            {
+                                if (!(m.Parameters[i] is CLRType) || m.Parameters[i].TypeForCLR != typeof(ILTypeInstance)) continue;
+                                var argument = GetNeoGenericStruct(call, call.Parameters[i].ParameterType);
+                                if (argument == null) continue;
+                                short reg = (short)(baseRegIdx - m.ParameterCount + i);
+                                lst.Add(new OpCodeR { Code = OpCodeREnum.Box, Register1 = reg,
+                                    Register2 = reg, Operand = argument.GetHashCode() });
+                            }
+                            if (m.ReturnType is CLRType && m.ReturnType.TypeForCLR == typeof(ILTypeInstance))
+                                unboxResult = GetNeoGenericStruct(call, call.ReturnType);
+                        }
 #endif
                         bool needInline = canInline && !hasConstrained;
                         if (needInline)
@@ -1220,6 +1250,25 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             var inlineBody = toInline.BodyRegister;
                             if (inlineBody == null || inlineBody.Length > Optimizer.MaximalInlineInstructionCount / 2)
                                 needInline = false;
+#if ENABLE_NEO_MODE
+                            // The inliner remaps registers but does not transfer local
+                            // declarations. Address-taken locals require that layout.
+                            // A boxed value parameter also needs the call's independent copy.
+                            for (int i = 0; needInline && i < toInline.ParameterCount; i++)
+                            {
+                                var parameter = toInline.Parameters[i] as CLRType;
+                                if (parameter != null && parameter.IsValueType && !parameter.IsByRef &&
+                                    parameter.StructStorage == StructStorage.Boxed)
+                                    needInline = false;
+                            }
+                            for (int i = 0; needInline && i < inlineBody.Length; i++)
+                            {
+                                var inlineCode = inlineBody[i].Code;
+                                if (inlineCode == OpCodeREnum.Ldloca || inlineCode == OpCodeREnum.Ldloca_S ||
+                                    inlineCode == OpCodeREnum.Ldarga || inlineCode == OpCodeREnum.Ldarga_S)
+                                    needInline = false;
+                            }
+#endif
                         }
                         if (!needInline)
                         {
@@ -1644,85 +1693,24 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     op.Register2 = (short)(baseRegIdx - 1);
                     {
                         var offset = appdomain.GetFieldOffset(token, declaringType, method, out IType type, out IType fieldType);
-                        if (type is ILType)
+                        var owner = type as CLRType;
+                        if (type is ILType || owner != null && owner.StructStorage == StructStorage.Inline)
                         {
                             op.Code = GetLdfldCodeForType(fieldType);
-                            if (op.Code == OpCodeREnum.Ldfld_Value)
+                            op.Operand2 = offset.PrimitiveOffset;
+                            op.Operand3 = offset.ReferenceOffset;
+                            if (op.Code == OpCodeREnum.Ldfld_Value || op.Code == OpCodeREnum.Ldfld_Ref)
                             {
-                                int fieldPrimitiveSize;
-                                int fieldReferenceCount;
-                                if (fieldType is ILType ilFieldType)
-                                {
-                                    fieldPrimitiveSize = ilFieldType.TotalPrimitiveSize;
-                                    fieldReferenceCount = ilFieldType.TotalReferenceCount;
-                                }
-                                else if (fieldType is CLRType clrFieldType &&
-                                         clrFieldType.StructStorage == StructStorage.Inline)
-                                {
-                                    fieldPrimitiveSize = clrFieldType.TotalPrimitiveSize;
-                                    fieldReferenceCount = clrFieldType.TotalReferenceCount;
-                                }
-                                else
-                                {
-                                    throw new InvalidOperationException(
-                                        "Neo Ldfld_Value requires an Inline value type.");
-                                }
-                                op.Operand = fieldPrimitiveSize;
-                                op.Operand2 = offset.PrimitiveOffset;
-                                op.Operand3 = ((fieldReferenceCount & 0xFFFF) << 16) | (offset.ReferenceOffset & 0xFFFF);
-                            }
-                            else
-                            {
-                                op.Operand2 = offset.PrimitiveOffset;
-                                op.Operand3 = offset.ReferenceOffset;
-                            }
-                            if (op.Code == OpCodeREnum.Ldfld_Ref && fieldType.IsValueType)
-                            {
+                                // Keep the type token until register specialization has
+                                // assigned a distinct slot to each incompatible layout.
                                 appdomain.CacheType(fieldType);
                                 op.Operand = fieldType.GetHashCode();
                             }
-                            // Candidate only. LowerNeoOffsets makes the final receiver
-                            // decision from StackSlotInfo.IsRef:
-                            //   < 0 Ref Slot, > 0 same-frame inline, 0 heap object.
-                            op.Operand4 = (type.IsValueType && !type.IsEnum) ? 1 : 0;
-                        }
-                        else if (type is CLRType clrRecvT && clrRecvT.StructStorage == StructStorage.Inline)
-                        {
-                            // CLR Inline value type receiver: field byte offset is already resolved in offset.
-                            op.Code = GetLdfldCodeForType(fieldType);
-                            if (op.Code == OpCodeREnum.Ldfld_Value)
-                            {
-                                // Nested value-type field: encode Operand = fieldType.TotalPrimitiveSize
-                                // and pack ReferenceCount + ReferenceOffset into Operand3, matching the
-                                // ILType Ldfld_Value encoding so the runtime handler branches uniformly.
-                                int fieldPrimSize;
-                                int fieldRefCount;
-                                if (fieldType is ILType ilFieldType)
-                                {
-                                    fieldPrimSize = ilFieldType.TotalPrimitiveSize;
-                                    fieldRefCount = ilFieldType.TotalReferenceCount;
-                                }
-                                else
-                                {
-                                    var clrFieldType = (CLRType)fieldType;
-                                    fieldPrimSize = clrFieldType.TotalPrimitiveSize;
-                                    fieldRefCount = clrFieldType.TotalReferenceCount;
-                                }
-                                op.Operand = fieldPrimSize;
-                                op.Operand2 = offset.PrimitiveOffset;
-                                op.Operand3 = ((fieldRefCount & 0xFFFF) << 16) | (offset.ReferenceOffset & 0xFFFF);
-                            }
-                            else
-                            {
-                                op.Operand2 = offset.PrimitiveOffset;
-                                op.Operand3 = offset.ReferenceOffset;
-                            }
-                            op.Operand4 = 1; // inline direct candidate
+                            op.Operand4 = type.IsValueType && !type.IsEnum ? 1 : 0;
                         }
                         else
                         {
-                            if (fieldType.IsPrimitive || !fieldType.IsValueType)
-                                op.Code = GetLdfldCodeForType(fieldType);
+                            // CLR field identifiers are not byte offsets, even on IL-derived objects.
                             op.OperandLong = ((long)type.GetHashCode() << 32) | (uint)offset.PrimitiveOffset;
                             op.Operand4 = 0;
                         }
@@ -1744,19 +1732,14 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #if ENABLE_NEO_MODE
                     {
                         var offset = appdomain.GetFieldOffset(token, declaringType, method, out IType type, out IType fieldType);
-                        op.Operand = method.GetTypeTokenHashCode(((FieldReference)token).FieldType);
+                        appdomain.CacheType(fieldType);
+                        op.Operand = fieldType.GetHashCode();
                         op.Operand2 = offset.PrimitiveOffset;
                         op.Operand3 = offset.ReferenceOffset;
-                        // A boxed CLR value-type field is represented by an mStack index
-                        // in the containing inline value. Ldflda must materialize a
-                        // (objectIndex, 0) Ref Slot for the following field access.
-                        if (fieldType is CLRType clrField &&
-                            clrField.StructStorage == StructStorage.Boxed)
-                            op.Operand4 = 2;
-                        else if (fieldType.IsValueType)
-                            op.Operand4 = 3;
-                        else
-                            op.Operand4 = 0;
+                        // A CLR base field uses the adaptor even if the receiver
+                        // register holds the derived IL type.
+                        appdomain.CacheType(type);
+                        op.Operand4 = type.GetHashCode();
                     }
 #else
                     op.OperandLong = appdomain.GetStaticFieldIndex(token, declaringType, method);
@@ -1835,8 +1818,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         }
                         else
                         {
-                            if (fieldType.IsPrimitive || !fieldType.IsValueType)
-                                op.Code = GetStfldCodeForType(fieldType);
+                            // Preserve the CLR declaring type for address and adaptor resolution.
                             op.OperandLong = ((long)type.GetHashCode() << 32) | (uint)offset.PrimitiveOffset;
                             op.Operand4 = 0;
                         }
@@ -1917,6 +1899,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             };
             block.InstructionMapping.Add(lst.Count, s);
             lst.Add(op);
+#if ENABLE_NEO_MODE
+            if (unboxResult != null)
+                lst.Add(new OpCodeR { Code = OpCodeREnum.Unbox_Any, Register1 = op.Register1,
+                    Register2 = op.Register1, Operand = unboxResult.GetHashCode() });
+#endif
             if (!block.NeedLoadConstantElimination)
                 block.NeedLoadConstantElimination = Optimizer.IsLoadConstant(op.Code);
         }
@@ -1925,6 +1912,19 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         {
             bool invalidToken;
             int pCnt = 0;
+#if ENABLE_NEO_MODE
+            // The shared resolver elides calls to object::.ctor on an existing
+            // receiver. A newobj still needs a real allocation and a result slot.
+            var constructor = token as MethodReference;
+            if (op.Code == OpCodeREnum.Newobj && constructor != null && constructor.Name == ".ctor" &&
+                constructor.DeclaringType.MetadataType == MetadataType.Object && constructor.Parameters.Count == 0)
+            {
+                m = appdomain.ObjectType.GetConstructor(new List<IType>());
+                appdomain.CacheMethod(m);
+                invalidToken = true;
+            }
+            else
+#endif
             m = appdomain.GetMethod(token, declaringType, method, out invalidToken);
             toInline = null;
             canInline = false;

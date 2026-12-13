@@ -15,6 +15,8 @@ namespace ILRuntimeTest.TestFramework
         public static void Record(int value) => trace = trace * 10 + value;
         public static void Mark() => Record(3);
         public static int Trace() => trace;
+        // CheckDelegateReuse inspects CLRMethod's reflection argument cache.
+        [ILRuntime.Runtime.CLRBinding.SkipCLRBindingGeneration]
         public static int Call(Func<int, int> callback, int argument) => callback(argument);
 
         public static void CallByRef(Func<int, int> callback, ref int value, out int result)

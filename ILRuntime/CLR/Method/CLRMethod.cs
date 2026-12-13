@@ -476,6 +476,8 @@ namespace ILRuntime.CLR.Method
                     {
                         int offset = 0;
                         instance = ILIntepreter.ReadNeoReference(targetBase, ref offset, mStack);
+                        if (isConstructor && instance is ILTypeInstance)
+                            instance = ((ILTypeInstance)instance).CLRInstance;
                     }
                 }
                 for (int i = 0; i < paramCount; i++)
@@ -487,7 +489,8 @@ namespace ILRuntime.CLR.Method
                         ? interpreter.ReadAddress(*(int*)source, *(int*)(source + 4), pt.ElementType, mStack)
                         : interpreter.ReadValue(source, pt, mStack, argumentRefBase < 0 ? 0 : argumentRefBase + slot.RefOffset);
                     var argumentType = pt.IsByRef ? pt.ElementType : pt;
-                    if (param[i] is IDelegateAdapter && argumentType is CLRType && argumentType.IsDelegate)
+                    if (param[i] is ILTypeInstance && argumentType is CLRType &&
+                        !argumentType.TypeForCLR.IsInstanceOfType(param[i]))
                         param[i] = argumentType.TypeForCLR.CheckCLRTypes(param[i]);
                 }
                 try

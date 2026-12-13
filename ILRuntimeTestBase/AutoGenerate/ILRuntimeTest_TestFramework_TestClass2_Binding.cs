@@ -87,7 +87,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestClass2 instance_of_this_method = (ILRuntimeTest.TestFramework.TestClass2)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestClass2 instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestClass2>(__frameBase, ref __curPrim, __mStack);
             instance_of_this_method.VMethod1();
         }
 #else
@@ -112,9 +112,18 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestClass2 instance_of_this_method = (ILRuntimeTest.TestFramework.TestClass2)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
-            System.Int32 @arg = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
+            ILRuntimeTest.TestFramework.TestClass2 instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestClass2>(__frameBase, ref __curPrim, __mStack);
+            int __refOffset1 = (__curPrim + 7) & ~7;
+            __curPrim = __refOffset1 + 8;
+            System.Int32 @arg = __intp.ReadRef<System.Int32>(__frameBase + __refOffset1, __mStack);
+            try
+            {
             instance_of_this_method.VMethod3(ref @arg);
+            }
+            finally
+            {
+                __intp.WriteRef(__frameBase + __refOffset1, __mStack, @arg);
+            }
         }
 #else
         static StackObject* VMethod3_1(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -188,7 +197,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestClass2 instance_of_this_method = (ILRuntimeTest.TestFramework.TestClass2)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestClass2 instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestClass2>(__frameBase, ref __curPrim, __mStack);
             System.Int32 @arg1 = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
             var result_of_this_method = instance_of_this_method.AbMethod2(@arg1);
             if (__retDst != null) *(float*)__retDst = (float)result_of_this_method;
@@ -220,7 +229,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestClass2 @obj = (ILRuntimeTest.TestFramework.TestClass2)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestClass2 @obj = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestClass2>(__frameBase, ref __curPrim, __mStack);
             ILRuntimeTest.TestFramework.TestClass2.Register(@obj);
         }
 #else
@@ -247,14 +256,7 @@ namespace ILRuntime.Runtime.Generated
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
             var result_of_this_method = ILRuntimeTest.TestFramework.TestClass2.Alloc();
-            if (__retDst != null)
-            {
-                if (__retRefBase >= __mStack.Count)
-                    __mStack.Add(result_of_this_method);
-                else
-                    __mStack[__retRefBase] = result_of_this_method;
-                *(int*)__retDst = __retRefBase;
-            }
+            if (__retDst != null) ILIntepreter.WriteNeoCLRReference(__retDst, __mStack, __retRefBase, result_of_this_method);
         }
 #else
         static StackObject* Alloc_4(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -279,7 +281,7 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            ILRuntimeTest.TestFramework.TestClass2 instance_of_this_method = (ILRuntimeTest.TestFramework.TestClass2)ILIntepreter.ReadNeoReference(__frameBase, ref __curPrim, __mStack);
+            ILRuntimeTest.TestFramework.TestClass2 instance_of_this_method = ILIntepreter.ReadNeoCLRReference<ILRuntimeTest.TestFramework.TestClass2>(__frameBase, ref __curPrim, __mStack);
             var result_of_this_method = instance_of_this_method.VMethod2();
             if (__retDst != null) *(int*)__retDst = result_of_this_method ? 1 : 0;
         }
