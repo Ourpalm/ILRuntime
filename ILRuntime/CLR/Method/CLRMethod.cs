@@ -279,7 +279,7 @@ namespace ILRuntime.CLR.Method
         {
             get
             {
-                return Parameters.Count;
+                return ParametersCLR.Length;
             }
         }
 

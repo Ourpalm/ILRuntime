@@ -1991,8 +1991,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 sz = *(int*)(frameBase + ip->OperandOffset);
                                 otherObject = ((object[])mStack[objIndex])[sz];
                                 dstIdx = frameRefBase + ip->Operand3;
-                                mStack[dstIdx] = otherObject;
-                                *(int*)(frameBase + ip->DstOffset) = otherObject == null ? -1 : dstIdx;
+                                WriteNeoCLRReference(frameBase + ip->DstOffset, mStack, dstIdx, otherObject);
                                 break;
                             case OpCodeREnum.Ldelem_Any:
                                 objIndex = *(int*)(frameBase + ip->SrcOffset);

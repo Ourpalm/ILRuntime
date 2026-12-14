@@ -180,6 +180,13 @@ namespace ILRuntime.Reflection
 
         public override object Invoke(object obj, BindingFlags invokeAttr, Binder binder, object[] parameters, CultureInfo culture)
         {
+#if ENABLE_NEO_MODE
+            // ILRuntime callers use a single null placeholder for parameterless methods.
+            if (method.ParameterCount == 0 && parameters?.Length == 1 && parameters[0] == null)
+                parameters = null;
+            if ((parameters?.Length ?? 0) != method.ParameterCount)
+                throw new TargetParameterCountException();
+#endif
             if (method.HasThis)
             {
                 var res = appdomain.Invoke(method, obj, parameters);
