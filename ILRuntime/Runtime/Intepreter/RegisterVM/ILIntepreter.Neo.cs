@@ -693,14 +693,8 @@ namespace ILRuntime.Runtime.Intepreter
             byte* source = frameBase + slot.Offset;
             if (type.IsPrimitive || type.IsEnum)
                 return Unsafe.ReadUnaligned<T>(source);
-            if (type is CLRType clr && clr.IsValueType && clr.StructStorage == StructStorage.Inline && slot.RefCount == 0)
-            {
-                T value = default;
-                Unsafe.CopyBlockUnaligned(ref Unsafe.As<T, byte>(ref value), ref *source, (uint)slot.Size);
-                return value;
-            }
             int argumentRefBase = resultRefBase + NeoConstructorRefCount((CLRType)constructor.DeclearingType);
-            return (T)ReadValue(source, type, refs, argumentRefBase + slot.RefOffset);
+            return ReadValue<T>(source, type, refs, argumentRefBase + slot.RefOffset);
         }
 
         void WriteNeoConstructorResult(CLRMethod constructor, byte* destination, AutoList refs, int refBase, object value)
@@ -715,9 +709,9 @@ namespace ILRuntime.Runtime.Intepreter
         public void WriteNeoConstructorResult<T>(CLRMethod constructor, byte* destination, AutoList refs, int refBase, T value)
         {
             var type = (CLRType)constructor.DeclearingType;
-            if (!type.IsPrimitive && !type.IsEnum && type.StructStorage == StructStorage.Inline && type.TotalReferenceCount == 0)
+            if (NeoValueLayout.IsInlineValue(type) && !type.IsNeoNullable)
             {
-                Unsafe.CopyBlockUnaligned(ref *destination, ref Unsafe.As<T, byte>(ref value), (uint)type.TotalPrimitiveSize);
+                WriteValue(destination, type, ref value, refs, refBase);
                 return;
             }
             WriteNeoConstructorResult(constructor, destination, refs, refBase, (object)value);

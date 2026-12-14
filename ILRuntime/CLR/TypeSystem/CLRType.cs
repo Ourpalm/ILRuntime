@@ -99,6 +99,11 @@ namespace ILRuntime.CLR.TypeSystem
             }
         }
 
+        // Inline values with managed fields use separate reference slots. Only matching
+        // sequential layouts can be read or written as a single CLR value.
+        bool hasDirectClrLayout;
+        internal bool HasDirectClrLayout => StructStorage == StructStorage.Inline && hasDirectClrLayout;
+
         /// <summary>
         /// Total primitive byte size of this value type's Inline layout. Returns 4 (mStack index size) for
         /// Boxed and NotValueType classifications.
@@ -1183,6 +1188,7 @@ namespace ILRuntime.CLR.TypeSystem
             totalPrimitiveSize = MemoryLayoutHelpers.AlignUp(primitiveOffset, maxAlignment);
             if (totalPrimitiveSize < 1) totalPrimitiveSize = 1;
             totalReferenceCount = referenceOffset;
+            hasDirectClrLayout = referenceOffset == 0 && clrType.IsLayoutSequential && !isPrimitive && !isEnum;
             inlineRefFieldInfos = refFieldInfos.ToArray();
             this.MaxAlignment = maxAlignment;
         }

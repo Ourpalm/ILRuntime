@@ -429,7 +429,7 @@ namespace ILRuntime.Runtime.Intepreter
                 CommitNeoReferenceResult(destination, refs, root,
                     stack.TemporaryResult.Destination == root ? stack.StoreTemporary(stack.TemporaryResult.Owner, value) : value);
             else
-                CopyBoxedClrObjectToFrameStatic(value, type, destination, refs, root);
+                WriteValue(destination, type, ref value, refs, root);
         }
 
         // An actual CLR field obtained via reflection is a copy, as is an inline value
@@ -473,12 +473,35 @@ namespace ILRuntime.Runtime.Intepreter
 
         public T ReadRef<T>(byte* slot, AutoList refs)
         {
-            return (T)ReadAddress(*(int*)slot, *(int*)(slot + 4), AppDomain.GetType(typeof(T)), refs);
+            int index = *(int*)slot, offset = *(int*)(slot + 4);
+            var type = AppDomain.GetType(typeof(T));
+            if (type is CLRType clr && NeoValueLayout.IsInlineValue(clr) && !clr.IsNeoNullable)
+            {
+                ref byte address = ref ResolveNeoValueAddress(index, offset, clr.TotalPrimitiveSize,
+                    clr.TotalReferenceCount, refs, out var ownerRefs, out int root);
+                if (!Unsafe.IsNullRef(ref address))
+                    fixed (byte* source = &address)
+                        return ReadValue<T>(source, clr, ownerRefs, root);
+            }
+            return (T)ReadAddress(index, offset, type, refs);
         }
 
         public void WriteRef<T>(byte* slot, AutoList refs, T value)
         {
-            WriteAddress(*(int*)slot, *(int*)(slot + 4), AppDomain.GetType(typeof(T)), value, refs);
+            int index = *(int*)slot, offset = *(int*)(slot + 4);
+            var type = AppDomain.GetType(typeof(T));
+            if (type is CLRType clr && NeoValueLayout.IsInlineValue(clr) && !clr.IsNeoNullable)
+            {
+                ref byte address = ref ResolveNeoValueAddress(index, offset, clr.TotalPrimitiveSize,
+                    clr.TotalReferenceCount, refs, out var ownerRefs, out int root);
+                if (!Unsafe.IsNullRef(ref address))
+                {
+                    fixed (byte* destination = &address)
+                        WriteValue(destination, clr, ref value, ownerRefs, root);
+                    return;
+                }
+            }
+            WriteAddress(index, offset, type, value, refs);
         }
 
         // CLR may reorder managed fields even on sequential structs. Neo offsets

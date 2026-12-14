@@ -34,6 +34,9 @@ namespace ILRuntimeTest.TestFramework
             // value type register
 
             app.RegisterValueTypeBinder(typeof(TestVector3), new TestVector3Binder());
+#if ENABLE_NEO_MODE
+            app.RegisterValueTypeBinder(typeof(NeoStep13cCLRHost.Pair), new NeoStep13cCLRHost.PairBinder());
+#endif
             app.RegisterValueTypeBinder(typeof(TestVectorStruct), new TestVectorStructBinder());
             app.RegisterValueTypeBinder(typeof(TestVectorStruct2), new TestVectorStruct2Binder());
             app.RegisterValueTypeBinder(typeof(System.Collections.Generic.KeyValuePair<uint, ILRuntime.Runtime.Intepreter.ILTypeInstance>), new KeyValuePairUInt32ILTypeInstanceBinder());

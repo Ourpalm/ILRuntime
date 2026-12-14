@@ -29,7 +29,7 @@ namespace ILRuntime.Runtime.Intepreter
             }
             if (type.IsPrimitive || type.IsEnum)
                 return Unsafe.ReadUnaligned<T>(arguments + slot.Offset);
-            return (T)ReadValue(arguments + slot.Offset, type, refs, neoRedirectArgumentRefBase + slot.RefOffset);
+            return ReadValue<T>(arguments + slot.Offset, type, refs, neoRedirectArgumentRefBase + slot.RefOffset);
         }
 
         public T? ReadNeoBoundNullableArgument<T>(CLRMethod method, int index, byte* arguments, AutoList refs,

@@ -15,6 +15,19 @@ using AutoList = ILRuntime.Other.UncheckedList<object>;
 #endif
 namespace ILRuntime.Runtime.Enviorment
 {
+#if ENABLE_NEO_MODE
+    /// <summary>
+    /// Optional implementation on a registered ValueTypeBinder for Neo inline structs.
+    /// Bytes point to the start of the value. Reference slots start at referenceBase.
+    /// Use CLRType field offsets, write every field and never retain the supplied storage.
+    /// </summary>
+    public unsafe interface INeoValueTypeBinder<T>
+    {
+        T ReadValue(byte* bytes, IList<object> references, int referenceBase);
+        void WriteValue(ref T value, byte* bytes, IList<object> references, int referenceBase);
+    }
+#endif
+
     public unsafe abstract class ValueTypeBinder
     {
         protected CLRType clrType;

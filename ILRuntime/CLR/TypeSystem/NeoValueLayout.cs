@@ -1,6 +1,7 @@
 #if ENABLE_NEO_MODE
 using System;
 using System.Collections.Generic;
+using ILRuntime.Runtime.Intepreter;
 
 namespace ILRuntime.CLR.TypeSystem
 {
@@ -31,6 +32,26 @@ namespace ILRuntime.CLR.TypeSystem
         internal readonly int Size, Alignment, ReferenceCount;
         internal readonly Reference[] References;
         internal readonly bool IsNullable;
+
+        // BeginInvoke rotates through interpreters. Reuse temporary cells by layout
+        // so the next invocation can reuse them even on another interpreter.
+        Stack<ILIntepreter.NeoValueOwner> invocationCells;
+
+        internal ILIntepreter.NeoValueOwner RentInvocationCell()
+        {
+            var pool = System.Threading.LazyInitializer.EnsureInitialized(ref invocationCells);
+            lock (pool)
+                if (pool.Count != 0) return pool.Pop();
+            return new ILIntepreter.NeoValueOwner(Type, this);
+        }
+
+        internal void ReturnInvocationCell(ILIntepreter.NeoValueOwner cell)
+        {
+            for (int i = 0; i < cell.References.Count; i++)
+                cell.References[i] = null;
+            lock (invocationCells)
+                invocationCells.Push(cell);
+        }
 
         internal NeoValueLayout(IType type)
         {

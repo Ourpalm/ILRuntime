@@ -3,6 +3,7 @@ using System;
 using System.Runtime.CompilerServices;
 using ILRuntime.CLR.TypeSystem;
 using ILRuntime.Other;
+using ILRuntime.Runtime.Enviorment;
 using ILRuntime.Runtime.Intepreter.OpCodes;
 using ILRuntime.Runtime.Intepreter.RegisterVM;
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
@@ -15,6 +16,44 @@ namespace ILRuntime.Runtime.Intepreter
 {
     public unsafe partial class ILIntepreter
     {
+        // The same CLR type may occur in several domains with different binders.
+        // Only the CLR layout is intrinsic to T. The Neo layout belongs to clr.
+        static bool CanCopyInline(CLRType clr, int size, bool containsReferences) =>
+            clr.HasDirectClrLayout && !containsReferences && clr.TotalPrimitiveSize == size;
+
+        internal T ReadValue<T>(byte* source, IType type, AutoList refs, int referenceBase)
+        {
+            if (type is CLRType clr && clr.TypeForCLR == typeof(T) && clr.IsValueType && !clr.IsNeoNullable)
+            {
+                if (clr.IsPrimitive || clr.IsEnum ||
+                    CanCopyInline(clr, Unsafe.SizeOf<T>(), RuntimeHelpers.IsReferenceOrContainsReferences<T>()))
+                    return Unsafe.ReadUnaligned<T>(source);
+                if (clr.ValueTypeBinder is INeoValueTypeBinder<T> binder)
+                    return binder.ReadValue(source, refs, referenceBase);
+            }
+            return (T)ReadValue(source, type, refs, referenceBase);
+        }
+
+        internal void WriteValue<T>(byte* destination, IType type, ref T value, AutoList refs, int referenceBase)
+        {
+            if (type is CLRType clr && clr.TypeForCLR == typeof(T) && clr.IsValueType && !clr.IsNeoNullable)
+            {
+                if (clr.IsPrimitive || clr.IsEnum ||
+                    CanCopyInline(clr, Unsafe.SizeOf<T>(), RuntimeHelpers.IsReferenceOrContainsReferences<T>()))
+                {
+                    Unsafe.WriteUnaligned(destination, value);
+                    return;
+                }
+                if (clr.ValueTypeBinder is INeoValueTypeBinder<T> binder)
+                {
+                    Unsafe.InitBlockUnaligned(destination, 0, (uint)clr.TotalPrimitiveSize);
+                    binder.WriteValue(ref value, destination, refs, referenceBase);
+                    return;
+                }
+            }
+            WriteValue(destination, type, value, refs, referenceBase);
+        }
+
         internal sealed class NeoValueOwner
         {
             static readonly AutoList EmptyReferences = new AutoList(0);

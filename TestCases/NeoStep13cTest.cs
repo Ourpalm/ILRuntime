@@ -32,6 +32,19 @@ namespace TestCases
             => NeoStep13cCLRHost.TestBeginInvokeVoid(TestSession.LastSession.Appdomain);
 
         public static void MixedReferences() => NeoStep13cCLRHost.TestMixedRefs(TestSession.LastSession.Appdomain);
+        public static void ReferenceIndices() => NeoStep13cCLRHost.TestReferenceIndices(TestSession.LastSession.Appdomain);
+        public static void InlineReadRef() => NeoStep13cCLRHost.TestInlineReadRef(TestSession.LastSession.Appdomain);
+        public static void InlineMarshalling() => NeoStep13cCLRHost.TestInlineMarshalling(TestSession.LastSession.Appdomain);
+
+        public static void RedirectPair()
+        {
+            var target = new NeoStep13cCLRHost.Pair { Number = 1, Text = "original" };
+            var previous = NeoStep13cCLRHost.ExchangePair(ref target,
+                new NeoStep13cCLRHost.Pair { Number = 2, Text = "left" },
+                new NeoStep13cCLRHost.Pair { Number = 3, Text = "right" });
+            if (previous.Number != 1 || previous.Text != "original" || target.Number != 2 || target.Text != "right")
+                throw new Exception("Incorrect ref argument, value argument or return reference slot");
+        }
 
         static float ChangeCopy(TestVector3NoBinding value) => ++value.x;
 
@@ -128,6 +141,23 @@ namespace TestCases
         }
 
         public static void Increment(ref int x) { x = x + 1; }
+        public static TestVector3 MarshalInline(ref TestVector3 first, ref TestVector3 second,
+            ref int delta, ref NeoStep13cCLRHost.Pair pair, TestVector3 input,
+            NeoStep13cCLRHost.Counter counter, DayOfWeek day, NeoStep13cCLRHost.Pair next)
+        {
+            pair.Number += next.Number;
+            pair.Text = next.Text;
+            first.X += counter.Value;
+            second.X += (int)day;
+            delta++;
+            return input;
+        }
+        public static void UpdateInline(ref TestVector3 vector, ref NeoStep13cCLRHost.Counter counter, ref int delta)
+        {
+            vector.Y += delta;
+            counter.Value += delta;
+            delta++;
+        }
         public static NeoStep13cColor GetGreen() { return NeoStep13cColor.Green; }
     }
 
@@ -135,6 +165,12 @@ namespace TestCases
     {
         int _base;
         public void SetBase(int v) { _base = v; }
+        public void Update(int delta, ref int x, ref long total, ref int alias)
+        {
+            x += delta;
+            total += alias;
+            alias *= 2;
+        }
         public int Add(int x) { return _base + x; }
     }
 }

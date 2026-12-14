@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+#if ENABLE_NEO_MODE
+using System.Runtime.CompilerServices;
+#endif
 using System.Text;
 using ILRuntime.CLR.Method;
 using ILRuntime.CLR.TypeSystem;
@@ -200,10 +203,11 @@ namespace ILRuntime.Runtime.Enviorment
         // clobber the ref-arg region — it sits behind the callee's frameBase.
         //
         // Consequently, once PushInt32/PushObject/PushReference/Invoke has been called (i.e.
-        // frameStarted == true), further PutRefIntXX are refused: reallocating the region
+        // frameStarted == true), further PutRef* calls are refused: reallocating the region
         // would move frameBase and invalidate any offsets already handed out.
         byte* stackBase;
         int refArgCursor;
+        int referenceCount;
         bool frameStarted;
         readonly int referenceBase;
 
@@ -222,6 +226,7 @@ namespace ILRuntime.Runtime.Enviorment
             this.hasReturn = method.ReturnType != null && method.ReturnType != domain.VoidType;
             this.stackBase = (byte*)intp.Stack.StackBase;
             this.refArgCursor = 0;
+            this.referenceCount = 0;
             this.frameStarted = false;
             referenceBase = intp.Stack.ManagedStack.Count;
         }
@@ -232,7 +237,7 @@ namespace ILRuntime.Runtime.Enviorment
 
         // Materializes the callee InvocationFrame. Idempotent. Called by every Push*/Invoke path.
         // Once invoked, the frameBase byte offset is frozen and no further ref-arg cells may
-        // be allocated (attempted PutRefIntXX will throw).
+        // be allocated (attempted PutRef* calls will throw).
         void EnsureFrameStarted()
         {
             if (frameStarted) return;
@@ -264,7 +269,7 @@ namespace ILRuntime.Runtime.Enviorment
         public void PushValueType<T>(ref T obj)
         {
             EnsureFrameStarted();
-            frame.PushObject(obj);
+            frame.PushValueType(ref obj);
             paramCnt++;
         }
 
@@ -283,26 +288,44 @@ namespace ILRuntime.Runtime.Enviorment
             }
         }
 
-        // Root the cell before Begin so nested calls and exception unwinding preserve it.
-        public Reference<T> PutRef<T>(int parameter, T value)
+        IType GetReferenceElementType(int parameterIndex, Type valueType)
         {
             if (frameStarted) throw new InvalidOperationException("Allocate references before pushing arguments.");
-            var formal = method.Parameters[parameter];
-            if (!formal.IsByRef) throw new ArgumentException("Expected a by-reference parameter.", nameof(parameter));
+            if ((uint)parameterIndex >= (uint)method.ParameterCount)
+                throw new ArgumentOutOfRangeException(nameof(parameterIndex));
+            var formal = method.Parameters[parameterIndex];
+            if (!formal.IsByRef)
+                throw new ArgumentException("Expected a by-reference parameter.", nameof(parameterIndex));
             var type = formal.ElementType;
+            if (type.TypeForCLR != valueType)
+                throw new ArgumentException($"Parameter {parameterIndex} expects ref {type.FullName}, got ref {valueType}.", nameof(parameterIndex));
+            return type;
+        }
+
+        /// <summary>Allocates a reference cell before any arguments are pushed.</summary>
+        /// <param name="parameterIndex">Zero-based declared parameter index, counting by-value parameters and excluding this.</param>
+        /// <param name="value">Initial value of the cell.</param>
+        public Reference<T> PutRef<T>(int parameterIndex, T value)
+        {
+            var type = GetReferenceElementType(parameterIndex, typeof(T));
+            if (type is ILType && value is ILTypeInstance instance && !instance.Type.CanAssignTo(type))
+                throw new ArgumentException($"Expected an instance of {type.FullName}.", nameof(value));
             var layout = type.NeoValueLayout;
             if (type.IsPrimitive || type.IsEnum)
             {
                 int offset = MemoryLayoutHelpers.AlignUp(refArgCursor, layout.Alignment);
-                intp.WriteValue(stackBase + offset, type, value, intp.Stack.ManagedStack, 0);
+                if (Unsafe.SizeOf<T>() != layout.Size || RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+                    throw new InvalidOperationException("Reference element layout mismatch.");
+                Unsafe.WriteUnaligned(stackBase + offset, value);
                 refArgCursor = offset + layout.Size;
                 return new Reference<T>(-1, offset, type);
             }
-            var cell = new ILIntepreter.NeoValueOwner(type, layout);
-            fixed (byte* data = cell.Bytes)
-                intp.WriteValue(data, type, value, cell.References, 0);
+            var cell = layout.RentInvocationCell();
             var roots = intp.Stack.ManagedStack;
             roots.Add(cell);
+            referenceCount++;
+            fixed (byte* data = cell.Bytes)
+                intp.WriteValue(data, type, ref value, cell.References, 0);
             return new Reference<T>(roots.Count - 1, 0, type);
         }
 
@@ -315,32 +338,39 @@ namespace ILRuntime.Runtime.Enviorment
 
         public T ReadRef<T>(Reference<T> handle)
         {
+            // PutRef validates T against the element type. Only primitives and enums use stack cells.
             if (handle.Index == -1)
-                return (T)intp.ReadValue(stackBase + handle.Offset, handle.Type, intp.Stack.ManagedStack, 0);
+                return Unsafe.ReadUnaligned<T>(stackBase + handle.Offset);
             var cell = (ILIntepreter.NeoValueOwner)intp.Stack.ManagedStack[handle.Index];
+            if (cell.Type != handle.Type)
+                throw new InvalidOperationException("Reference handle does not match the cell type.");
             fixed (byte* data = cell.Bytes)
             {
+                if (cell.Type is CLRType clr && clr.IsValueType)
+                    return intp.ReadValue<T>(data, clr, cell.References, 0);
                 object value = intp.ReadValue(data, cell.Type, cell.References, 0);
                 return value is T result ? result : (T)typeof(T).CheckCLRTypes(value);
             }
         }
 
-        public int PutRefInt32(int value)
+        /// <summary>Allocates an Int32 reference cell and returns its offset handle.</summary>
+        /// <param name="parameterIndex">Zero-based declared parameter index, counting by-value parameters and excluding this.</param>
+        /// <param name="value">Initial value of the cell.</param>
+        public int PutRefInt32(int parameterIndex, int value)
         {
-            if (frameStarted)
-                throw new InvalidOperationException(
-                    "Neo InvocationContext: PutRefInt32 must be called before any Push*/Invoke; the callee frame has already started.");
+            GetReferenceElementType(parameterIndex, typeof(int));
             int handle = (refArgCursor + 3) & ~3;
             *(int*)(stackBase + handle) = value;
             refArgCursor = handle + 4;
             return handle;
         }
 
-        public int PutRefInt64(long value)
+        /// <summary>Allocates an Int64 reference cell and returns its offset handle.</summary>
+        /// <param name="parameterIndex">Zero-based declared parameter index, counting by-value parameters and excluding this.</param>
+        /// <param name="value">Initial value of the cell.</param>
+        public int PutRefInt64(int parameterIndex, long value)
         {
-            if (frameStarted)
-                throw new InvalidOperationException(
-                    "Neo InvocationContext: PutRefInt64 must be called before any Push*/Invoke; the callee frame has already started.");
+            GetReferenceElementType(parameterIndex, typeof(long));
             int handle = (refArgCursor + 7) & ~7;
             *(long*)(stackBase + handle) = value;
             refArgCursor = handle + 8;
@@ -371,7 +401,7 @@ namespace ILRuntime.Runtime.Enviorment
                 case InvocationTypes.Long: PushLong<T>(val); break;
                 case InvocationTypes.Float: PushFloat<T>(val); break;
                 case InvocationTypes.Double: PushDouble<T>(val); break;
-                case InvocationTypes.Enum: PushObject(val, false); break;
+                case InvocationTypes.Enum:
                 case InvocationTypes.ValueType: PushValueType<T>(ref val); break;
                 default: PushObject(val); break;
             }
@@ -393,7 +423,7 @@ namespace ILRuntime.Runtime.Enviorment
         // entry returns. Retire just the previous frame, keeping the lease.
         internal void AdvanceDelegate(ILMethod target)
         {
-            if (!invocated || refArgCursor != 0)
+            if (!invocated || refArgCursor != 0 || referenceCount != 0)
                 throw new InvalidOperationException("Cannot advance an unfinished or byref invocation.");
             frame.AdvanceDelegate(target);
             method = target;
@@ -432,7 +462,8 @@ namespace ILRuntime.Runtime.Enviorment
                 case InvocationTypes.Long: return frame.ReadInt64<T>(index);
                 case InvocationTypes.Float: return frame.ReadSingle<T>(index);
                 case InvocationTypes.Double: return frame.ReadDouble<T>(index);
-                case InvocationTypes.ValueType: return (T)frame.ReadObject(index);
+                case InvocationTypes.Enum:
+                case InvocationTypes.ValueType: return frame.ReadValueType<T>(index);
                 default: return (T)frame.ReadObject(index);
             }
         }
@@ -445,7 +476,8 @@ namespace ILRuntime.Runtime.Enviorment
                 case InvocationTypes.Long: return frame.ReadInt64<T>();
                 case InvocationTypes.Float: return frame.ReadSingle<T>();
                 case InvocationTypes.Double: return frame.ReadDouble<T>();
-                case InvocationTypes.ValueType: return (T)frame.ReadObject();
+                case InvocationTypes.Enum:
+                case InvocationTypes.ValueType: return frame.ReadValueType<T>();
                 default: return (T)frame.ReadObject();
             }
         }
@@ -472,12 +504,26 @@ namespace ILRuntime.Runtime.Enviorment
         public bool ReadBool() { CheckReturnValue(); return frame.ReadInt32() != 0; }
         public bool ReadBool(int index) { CheckInvoked(); return frame.ReadInt32(index) != 0; }
 
-        public T ReadValueType<T>() { CheckReturnValue(); return (T)frame.ReadObject(); }
-        public T ReadValueType<T>(int index) { CheckInvoked(); return (T)frame.ReadObject(index); }
+        public T ReadValueType<T>() { CheckReturnValue(); return frame.ReadValueType<T>(); }
+        public T ReadValueType<T>(int index) { CheckInvoked(); return frame.ReadValueType<T>(index); }
 
-        public T ReadObject<T>() { CheckReturnValue(); return (T)typeof(T).CheckCLRTypes(frame.ReadObject()); }
+        public T ReadObject<T>()
+        {
+            CheckReturnValue();
+            if (typeof(T).IsValueType && method.ReturnType is CLRType clr && clr.TypeForCLR == typeof(T))
+                return frame.ReadValueType<T>();
+            return (T)typeof(T).CheckCLRTypes(frame.ReadObject());
+        }
         public object ReadObject(Type type) { CheckReturnValue(); return type.CheckCLRTypes(frame.ReadObject()); }
-        public T ReadObject<T>(int index) { CheckInvoked(); return (T)typeof(T).CheckCLRTypes(frame.ReadObject(index)); }
+        public T ReadObject<T>(int index)
+        {
+            CheckInvoked();
+            int parameterIndex = method.HasThis ? index - 1 : index;
+            if (typeof(T).IsValueType && parameterIndex >= 0 &&
+                method.Parameters[parameterIndex] is CLRType clr && clr.TypeForCLR == typeof(T))
+                return frame.ReadValueType<T>(index);
+            return (T)typeof(T).CheckCLRTypes(frame.ReadObject(index));
+        }
 
         public void Dispose()
         {
@@ -486,6 +532,11 @@ namespace ILRuntime.Runtime.Enviorment
             if (intp != null)
             {
                 var roots = intp.Stack.ManagedStack;
+                for (int i = 0; i < referenceCount; i++)
+                {
+                    var cell = (ILIntepreter.NeoValueOwner)roots[referenceBase + i];
+                    cell.Type.NeoValueLayout.ReturnInvocationCell(cell);
+                }
                 roots.RemoveRange(referenceBase, roots.Count - referenceBase);
                 domain.FreeILIntepreter(intp);
             }

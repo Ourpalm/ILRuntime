@@ -1,5 +1,7 @@
 using System;
 using System.Reflection;
+using System.Collections.Generic;
+using ILRuntime.Runtime.Stack;
 using ILRuntime.Runtime.Enviorment;
 using ILRuntime.Runtime.Intepreter;
 using AppDomain = ILRuntime.Runtime.Enviorment.AppDomain;
@@ -17,6 +19,144 @@ namespace ILRuntimeTest.TestFramework
     public static class NeoStep13cCLRHost
     {
         public struct Pair { public int Number; public string Text; }
+
+        [ILRuntime.Runtime.CLRBinding.SkipCLRBindingGeneration]
+        public static Pair ExchangePair(ref Pair target, Pair left, Pair right)
+        {
+#if ENABLE_NEO_MODE
+            throw new InvalidOperationException("Expected the Neo redirection.");
+#else
+            var previous = target;
+            target = new Pair { Number = left.Number, Text = right.Text };
+            return previous;
+#endif
+        }
+
+#if ENABLE_NEO_MODE
+        internal unsafe sealed class PairBinder : ValueTypeBinder<Pair>, INeoValueTypeBinder<Pair>
+        {
+            public override void RegisterCLRRedirection(AppDomain appdomain)
+            {
+                appdomain.RegisterCLRMethodRedirectionNeo(typeof(NeoStep13cCLRHost).GetMethod(nameof(ExchangePair)),
+                    (intp, frame, refs, method, isNewObj, result, resultBase) =>
+                    {
+                        int bytes = 8, roots = 0;
+                        var previous = intp.ReadRef<Pair>(frame, refs);
+                        var left = intp.ReadNeoBoundArgument<Pair>(method, 1, frame, refs, ref bytes, ref roots);
+                        var right = intp.ReadNeoBoundArgument<Pair>(method, 2, frame, refs, ref bytes, ref roots);
+                        intp.WriteRef(frame, refs, new Pair { Number = left.Number, Text = right.Text });
+                        if (result != null) intp.WriteNeoStructResult(method, result, refs, resultBase, previous);
+                    });
+            }
+
+            public Pair ReadValue(byte* bytes, IList<object> references, int referenceBase)
+            {
+                return new Pair { Number = *(int*)bytes, Text = (string)references[referenceBase] };
+            }
+
+            public void WriteValue(ref Pair value, byte* bytes, IList<object> references, int referenceBase)
+            {
+                *(int*)bytes = value.Number;
+                references[referenceBase] = value.Text;
+            }
+
+            public override void CopyValueTypeToStack(ref Pair value, StackObject* ptr, IList<object> refs)
+                => throw new NotSupportedException("Neo must not use Legacy stack slots.");
+            public override void AssignFromStack(ref Pair value, StackObject* ptr, IList<object> refs)
+                => throw new NotSupportedException("Neo must not use Legacy stack slots.");
+        }
+#endif
+
+        [ILRuntime.Other.ILRuntimeBlittable]
+        public struct Counter
+        {
+            public long Value;
+            public void Increment() => Value++;
+        }
+
+        public static void TestInlineReadRef(AppDomain app)
+        {
+#if ENABLE_NEO_MODE
+            var method = ResolveIL(app, "TestCases.NeoStep13cTargets", "UpdateInline", 3);
+            using (var ctx = app.BeginInvoke(method))
+            {
+                var vector = ctx.PutRef(0, new TestVector3(1, 2, 3));
+                var counter = ctx.PutRef(1, new Counter { Value = 1L << 34 });
+                var delta = ctx.PutRef(2, 4);
+                ctx.PushReference(vector);
+                ctx.PushReference(counter);
+                ctx.PushReference(delta);
+                ctx.Invoke();
+                var v = ctx.ReadRef(vector);
+                if (v.X != 1 || v.Y != 6 || v.Z != 3 ||
+                    ctx.ReadRef(counter).Value != (1L << 34) + 4 || ctx.ReadRef(delta) != 5)
+                    throw new Exception("Incorrect inline reference writeback");
+#if NET8_0_OR_GREATER
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                long sum = 0;
+                for (int i = 0; i < 128; i++)
+                    sum += (long)ctx.ReadRef(vector).Y + ctx.ReadRef(counter).Value + ctx.ReadRef(delta);
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                AssertEqual("Repeated ReadRef", 128 * ((1L << 34) + 15), sum);
+                AssertEqual("ReadRef allocated bytes", 0L, allocated);
+#endif
+            }
+#endif
+        }
+
+        public static void TestInlineMarshalling(AppDomain app)
+        {
+#if ENABLE_NEO_MODE
+            var method = ResolveIL(app, "TestCases.NeoStep13cTargets", "MarshalInline", 8);
+            for (int i = 0; i < 32; i++)
+            {
+                using (var ctx = app.BeginInvoke(method))
+                {
+                    var input = new TestVector3(i, 2, 3);
+                    var counter = new Counter { Value = 7 };
+#if NET8_0_OR_GREATER
+                    long start = GC.GetAllocatedBytesForCurrentThread();
+#endif
+                    var first = ctx.PutRef(0, input);
+                    var second = ctx.PutRef(1, new TestVector3(8, 9, 10));
+                    var delta = ctx.PutRef(2, i);
+                    var pair = ctx.PutRef(3, new Pair { Number = i, Text = "before" });
+                    ctx.PushReference(first);
+                    ctx.PushReference(second);
+                    ctx.PushReference(delta);
+                    ctx.PushReference(pair);
+                    ctx.PushParameter(input);
+                    ctx.PushValueType(ref counter);
+                    ctx.PushParameter(DayOfWeek.Tuesday);
+                    ctx.PushParameter(new Pair { Number = 4, Text = "after" });
+#if NET8_0_OR_GREATER
+                    long written = GC.GetAllocatedBytesForCurrentThread() - start;
+#endif
+                    ctx.Invoke();
+#if NET8_0_OR_GREATER
+                    start = GC.GetAllocatedBytesForCurrentThread();
+#endif
+                    var result = ctx.ReadResult<TestVector3>();
+                    var a = ctx.ReadRef(first);
+                    var b = ctx.ReadRef(second);
+                    var d = ctx.ReadRef(delta);
+                    var p = ctx.ReadRef(pair);
+                    var result2 = ctx.ReadValueType<TestVector3>();
+#if NET8_0_OR_GREATER
+                    long read = GC.GetAllocatedBytesForCurrentThread() - start;
+                    if (i > 0)
+                    {
+                        AssertEqual("Argument allocations", 0L, written);
+                        AssertEqual("Result allocations", 0L, read);
+                    }
+#endif
+                    if (a.X != i + 7 || b.X != 10 || result.X != i || result2.Z != 3 || d != i + 1 ||
+                        p.Number != i + 4 || p.Text != "after")
+                        throw new Exception("Incorrect invocation arguments or result");
+                }
+            }
+#endif
+        }
 
         public static T Echo<T>(T value) => value;
         [ILRuntime.Runtime.CLRBinding.SkipCLRBindingGeneration]
@@ -154,11 +294,45 @@ namespace ILRuntimeTest.TestFramework
             var m = ResolveIL(app, "TestCases.NeoStep13cTargets", "Increment", 1);
             using (var ctx = app.BeginInvoke(m))
             {
-                int handle = ctx.PutRefInt32(41);
+                int handle = ctx.PutRefInt32(parameterIndex: 0, value: 41);
                 ctx.PushReference(handle);
                 ctx.Invoke();
                 int updated = ctx.ReadRefInt32(handle);
                 AssertEqual("TestPushReferenceIncrement writeback", 42, updated);
+            }
+#endif
+        }
+
+        public static void TestReferenceIndices(AppDomain app)
+        {
+#if ENABLE_NEO_MODE
+            var method = ResolveIL(app, "TestCases.NeoStep13cInstanceTarget", "Update", 4);
+            var instance = ((ILRuntime.CLR.TypeSystem.ILType)method.DeclearingType).Instantiate();
+            using (var ctx = app.BeginInvoke(method))
+            {
+                try { ctx.PutRef(-1, 1); throw new Exception("Accepted negative index"); }
+                catch (ArgumentOutOfRangeException) { }
+                try { ctx.PutRefInt64(4, 1); throw new Exception("Accepted index past last parameter"); }
+                catch (ArgumentOutOfRangeException) { }
+                try { ctx.PutRefInt32(0, 1); throw new Exception("Accepted by-value parameter"); }
+                catch (ArgumentException) { }
+                try { ctx.PutRefInt32(2, 1); throw new Exception("Accepted Int32 for Int64"); }
+                catch (ArgumentException) { }
+                try { ctx.PutRefInt64(1, 1); throw new Exception("Accepted Int64 for Int32"); }
+                catch (ArgumentException) { }
+                try { ctx.PutRef(1, 1L); throw new Exception("Accepted generic Int64 for Int32"); }
+                catch (ArgumentException) { }
+
+                int x = ctx.PutRefInt32(parameterIndex: 1, value: 10);
+                int total = ctx.PutRefInt64(parameterIndex: 2, value: 1L << 34);
+                ctx.PushObject(instance);
+                ctx.PushInteger(3);
+                ctx.PushReference(x);
+                ctx.PushReference(total);
+                ctx.PushReference(x);
+                ctx.Invoke();
+                AssertEqual("Shared Int32", 26, ctx.ReadRefInt32(x));
+                AssertEqual("Int64", (1L << 34) + 13, ctx.ReadRefInt64(total));
             }
 #endif
         }

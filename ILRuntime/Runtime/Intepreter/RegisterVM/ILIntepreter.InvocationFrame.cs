@@ -194,6 +194,61 @@ namespace ILRuntime.Runtime.Intepreter
                 WriteObjectInternal(nextParamIdx++, value);
             }
 
+            internal void PushValueType<T>(ref T value)
+            {
+                int index = nextParamIdx;
+                var slot = method.CompiledFrame.ParamInfos[index];
+                if (GetParamType(index) is CLRType clr && !slot.IsRef && clr.TypeForCLR == typeof(T))
+                {
+                    byte* dst = frameBase + slot.Offset;
+                    if (clr.IsEnum)
+                    {
+                        // Sub-int enums occupy widened registers, including sign extension.
+                        switch (Type.GetTypeCode(typeof(T)))
+                        {
+                            case TypeCode.SByte: *(int*)dst = Unsafe.As<T, sbyte>(ref value); break;
+                            case TypeCode.Byte: *(int*)dst = Unsafe.As<T, byte>(ref value); break;
+                            case TypeCode.Int16: *(int*)dst = Unsafe.As<T, short>(ref value); break;
+                            case TypeCode.UInt16: *(int*)dst = Unsafe.As<T, ushort>(ref value); break;
+                            default: Unsafe.WriteUnaligned(dst, value); break;
+                        }
+                        nextParamIdx++;
+                        return;
+                    }
+                    if (NeoValueLayout.IsInlineValue(clr) && !clr.IsNeoNullable)
+                    {
+                        intp.WriteValue(dst, clr, ref value, mStack, calleeRefBase + slot.RefOffset);
+                        nextParamIdx++;
+                        return;
+                    }
+                }
+                PushObject(value);
+            }
+
+            internal T ReadValueType<T>()
+            {
+                if (!executed) throw new InvalidOperationException("Execute must be called before reading the return value.");
+                if (method.ReturnType is CLRType clr && clr.TypeForCLR == typeof(T))
+                {
+                    if (clr.IsEnum || NeoValueLayout.IsInlineValue(clr) && !clr.IsNeoNullable)
+                        return intp.ReadValue<T>(retDst, clr, mStack, retRefBase);
+                }
+                return (T)ReadObject();
+            }
+
+            internal T ReadValueType<T>(int index)
+            {
+                if (!executed) throw new InvalidOperationException("Execute must be called before reading parameter values.");
+                var slot = method.CompiledFrame.ParamInfos[index];
+                if (!slot.IsRef && GetParamType(index) is CLRType clr && clr.TypeForCLR == typeof(T))
+                {
+                    byte* src = frameBase + slot.Offset;
+                    if (clr.IsEnum || NeoValueLayout.IsInlineValue(clr) && !clr.IsNeoNullable)
+                        return intp.ReadValue<T>(src, clr, mStack, calleeRefBase + slot.RefOffset);
+                }
+                return (T)ReadArgument(index);
+            }
+
             public void PushInt32(int value)
             {
                 WriteInt32(nextParamIdx++, value);
