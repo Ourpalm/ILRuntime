@@ -1,5 +1,7 @@
 # ILRuntime Neo Step 13c — Handoff
 
+> 2026-12-14 补充：本文 §2.1 记录的是原设计。实际提交中的 `PushReference(int)` 使用字节偏移 handle。详见 [InvocationContext 引用参数交接](invocation-context-handoff.md)。
+
 ## 交付概述
 
 Step 13c 把 Neo 模式下的三个 CLR ↔ IL 外部反射入口(`InvocationContext.Invoke`、`DelegateAdapter.ILInvokeSub`、`CLRRedirections.MethodInfoInvoke`)从 `#if ENABLE_NEO_MODE` 分支下的 fail-fast NotImpl 迁移到走 `InvocationFrame`,并把 `InvocationContext` 本身在 Neo 分支下改造为 **`ref struct`**,消除 `StackObject* esp` 语义。同时补齐了 `InvocationFrame.ReadGenericPrimitive<T>` 的读向 zero-boxing 通道,以及新增 `PushReference(int paramIndex)` 用于外部 CLR 侧调用 ref/out 参数的 IL 方法。

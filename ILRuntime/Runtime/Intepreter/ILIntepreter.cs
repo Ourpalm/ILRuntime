@@ -6008,7 +6008,11 @@ namespace ILRuntime.Runtime.Intepreter
                 var dst = ILIntepreter.ResolveReference(esp);
                 var vt = domain.GetTypeByIndex(dst->Value);
 
-                if (obj == null)//Nothing to do
+                // Generated ref/out bindings erase IL structs to ILTypeInstance.
+                // A CLR default(T) must replace the previous value in the destination.
+                if (obj == null && vt is ILType il && il.IsValueType && !il.IsEnum)
+                    obj = il.Instantiate(false);
+                if (obj == null)
                     return;
                 if (obj is ILTypeInstance)
                 {

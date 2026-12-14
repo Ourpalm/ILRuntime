@@ -286,7 +286,9 @@ namespace ILRuntime.Runtime.Intepreter
             object value = ReadNeoReference(frameBase, ref curPrim, mStack);
             if (typeof(T) == typeof(Type) && value is ILRuntime.Reflection.ILRuntimeWrapperType)
                 value = ((ILRuntime.Reflection.ILRuntimeWrapperType)value).RealType;
-            if (value is ILTypeInstance && !(value is T))
+            // Like legacy bindings, expose the CLR adaptor even when the formal
+            // type already accepts the IL wrapper (e.g. System.Object).
+            if (value is ILTypeInstance && typeof(T) != typeof(ILTypeInstance))
                 value = typeof(T).CheckCLRTypes(value);
             return (T)value;
         }
@@ -855,11 +857,9 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 // Delegate adapters carry a CLR-facing target and have no IL vtable.
                 var clr = declaredMethod as CLRMethod;
-                if (clr != null && clr.MethodInfo.DeclaringType == typeof(object) &&
-                    clr.Name == nameof(object.ToString) && instance.CLRInstance is CrossBindingAdaptorType)
-                    return instance.Type.ToStringMethod;
                 if (clr != null && (instance.Type == null || !clr.MethodInfo.IsVirtual ||
-                    instance.Boxed && clr.MethodInfo.DeclaringType == typeof(object) ||
+                    (instance.Boxed || instance.CLRInstance is CrossBindingAdaptorType) &&
+                    clr.MethodInfo.DeclaringType == typeof(object) ||
                     clr.DeclearingType.IsInterface && instance.CLRInstance is CrossBindingAdaptorType &&
                     clr.DeclearingType.TypeForCLR.IsInstanceOfType(instance.CLRInstance)))
                     return declaredMethod;
@@ -1832,7 +1832,11 @@ namespace ILRuntime.Runtime.Intepreter
                                     fieldIns.ManagedObjects[ReferenceOffset(fieldIns.Type, dstIdx, fieldIns is ILTypeStaticInstance)] = srcIdx < 0 ? null : mStack[srcIdx];
                                 }
                                 else if (obj is NeoValueOwner storedOwner)
-                                    storedOwner.References[ReferenceOffset(storedOwner.Type, dstIdx)] = srcIdx < 0 ? null : mStack[srcIdx];
+                                {
+                                    int root = ReferenceOffset(storedOwner.Type, dstIdx);
+                                    storedOwner.References[root] = srcIdx < 0 ? null : mStack[srcIdx];
+                                    Unsafe.WriteUnaligned(ref storedOwner.Bytes[dstIdx], srcIdx < 0 ? -1 : root);
+                                }
                                 else if ((array = obj as Array) != null)
                                     StoreNeoArrayIndirect(array, dstIdx, code, frameBase + ip->SrcOffset, mStack);
                                 else
@@ -3238,18 +3242,6 @@ namespace ILRuntime.Runtime.Intepreter
                                         targetRetRefBase = frameRefBase + ip->Operand3;
                                     }
 
-                                    // A direct base.ToString() must not re-enter the IL override via CLR virtual dispatch.
-                                    if (targetMethod.DeclearingType == AppDomain.ObjectType && targetMethod.Name == nameof(object.ToString))
-                                    {
-                                        int offset = 0;
-                                        var self = ReadNeoReference(targetBase, ref offset, mStack);
-                                        var interpreted = self as ILTypeInstance;
-                                        string name = interpreted == null ? self.GetType().ToString() : interpreted.Type.FullName;
-                                        if (retDstPtr != null)
-                                            CommitNeoReferenceResult(retDstPtr, mStack, targetRetRefBase, name);
-                                        ip++;
-                                        continue;
-                                    }
                                     if (!InvokeNeoPreparedCall(targetMethod, ref map, targetBase, mStack, frameRefBase,
                                         retDstPtr, targetRetRefBase, out unhandledException, calleeRefBase, temporaryReturn))
                                         return null;

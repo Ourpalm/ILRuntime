@@ -16,6 +16,56 @@ namespace ILRuntimeTest.TestFramework
     // The IL-side wrapper does not need to inspect a return value.
     public static class NeoStep13cCLRHost
     {
+        public struct Pair { public int Number; public string Text; }
+
+        public static T Echo<T>(T value) => value;
+        [ILRuntime.Runtime.CLRBinding.SkipCLRBindingGeneration]
+        public static void Replace<T>(ref T value, T next, out T old)
+        {
+            old = value;
+            value = next;
+        }
+
+        public static void CallMixed(TestClass2 obj)
+        {
+            float number = 1.5f;
+            int count = 3;
+            var day = DayOfWeek.Monday;
+            var pair = new Pair { Number = 7, Text = "in" };
+            int result = obj.Mixed(ref number, ref count, out string text, ref day, ref pair);
+            if (number != 4.5f || count != 4 || text != "in" || day != DayOfWeek.Tuesday ||
+                pair.Number != 8 || pair.Text != "out" || result != 12)
+                throw new Exception($"Generated adapter ref/out writeback {number}, {count}, {text}, {day}, {pair.Number}, {pair.Text}, {result}");
+        }
+
+        public static void TestMixedRefs(AppDomain app)
+        {
+#if ENABLE_NEO_MODE
+            var method = ResolveIL(app, "TestCases.NeoStep13cTargets", "Mixed", 6);
+            using (var ctx = app.BeginInvoke(method))
+            {
+                var a = ctx.PutRef(0, (byte)2);
+                var b = ctx.PutRef(1, 1L << 34);
+                var c = ctx.PutRef(2, "before");
+                var d = ctx.PutRef(3, 2.25);
+                var e = ctx.PutRef(4, new TestVector3NoBinding { x = 7 });
+                var f = ctx.PutRef(5, method.Parameters[5].ElementType is ILRuntime.CLR.TypeSystem.ILType il
+                    ? il.Instantiate(false) : throw new Exception("Expected IL struct"));
+                ctx.PushReference(a);
+                ctx.PushReference(b);
+                ctx.PushReference(c);
+                ctx.PushReference(d);
+                ctx.PushReference(e);
+                ctx.PushReference(f);
+                ctx.Invoke();
+                if (ctx.ReadRef(a) != 3 || ctx.ReadRef(b) != (1L << 34) + 3 || ctx.ReadRef(c) != null ||
+                    ctx.ReadRef(d) != 6.75 || ctx.ReadRef(e).x != 8 || (int)ctx.ReadRef(f)[0] != 9 ||
+                    (string)ctx.ReadRef(f)[1] != "before")
+                    throw new Exception("Mixed ref/out writeback");
+            }
+#endif
+        }
+
         // BeginInvoke → PushInteger x2 → Invoke → ReadResult<int>
         public static void TestBeginInvokeAddInts(AppDomain app)
         {

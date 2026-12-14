@@ -30,6 +30,16 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 for (int i = 0; i < body.Length; i++)
                 {
                     var opcode = body[i];
+#if ENABLE_NEO_MODE
+                    // Caller temporaries have no declaration for the inlined local.
+                    if (opcode.Code == OpCodeREnum.Ldloca || opcode.Code == OpCodeREnum.Ldloca_S ||
+                        opcode.Code == OpCodeREnum.Ldarga || opcode.Code == OpCodeREnum.Ldarga_S)
+                    {
+                        var source = method.CompiledFrame.LocalTypes[opcode.Register2];
+                        method.AppDomain.CacheType(source);
+                        opcode.Operand = source.GetHashCode();
+                    }
+#endif
                     short r1 = 0;
                     short r2 = 0;
                     short r3 = 0;

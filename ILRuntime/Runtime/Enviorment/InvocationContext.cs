@@ -205,6 +205,7 @@ namespace ILRuntime.Runtime.Enviorment
         byte* stackBase;
         int refArgCursor;
         bool frameStarted;
+        readonly int referenceBase;
 
         // Non-generic converter initialization keeps parity with legacy AppDomain setup.
         internal static void InitializeDefaultConverters() => InvocationContextShared.InitializeDefaultConverters();
@@ -222,6 +223,7 @@ namespace ILRuntime.Runtime.Enviorment
             this.stackBase = (byte*)intp.Stack.StackBase;
             this.refArgCursor = 0;
             this.frameStarted = false;
+            referenceBase = intp.Stack.ManagedStack.Count;
         }
 
         internal ILIntepreter Intepreter => intp;
@@ -266,16 +268,63 @@ namespace ILRuntime.Runtime.Enviorment
             paramCnt++;
         }
 
-        // Allocate a caller-owned 4-byte / 8-byte cell in the ref-arg region and initialize it
-        // with `value`. Returns a handle (an absolute byte offset from stack.StackBase) that
-        // must later be paired with:
-        //   * PushReference(handle) to emit the `(objectIndex=-1, offset=handle)` Ref Slot
-        //     into the next callee parameter position.
-        //   * ReadRefInt32/64(handle) to observe any writeback after Invoke.
-        //
-        // Must be called BEFORE any Push*/Invoke on this context, otherwise the callee frame
-        // has already been positioned and moving it would invalidate previously handed-out
-        // handles.
+        // Same (owner, offset) encoding as the callee's Ref Slot. Allocate all
+        // handles before starting the frame, then push them in argument order.
+        public readonly struct Reference<T>
+        {
+            internal readonly int Index;
+            internal readonly int Offset;
+            internal readonly IType Type;
+            internal Reference(int index, int offset, IType type)
+            {
+                Index = index;
+                Offset = offset;
+                Type = type;
+            }
+        }
+
+        // Root the cell before Begin so nested calls and exception unwinding preserve it.
+        public Reference<T> PutRef<T>(int parameter, T value)
+        {
+            if (frameStarted) throw new InvalidOperationException("Allocate references before pushing arguments.");
+            var formal = method.Parameters[parameter];
+            if (!formal.IsByRef) throw new ArgumentException("Expected a by-reference parameter.", nameof(parameter));
+            var type = formal.ElementType;
+            var layout = type.NeoValueLayout;
+            if (type.IsPrimitive || type.IsEnum)
+            {
+                int offset = MemoryLayoutHelpers.AlignUp(refArgCursor, layout.Alignment);
+                intp.WriteValue(stackBase + offset, type, value, intp.Stack.ManagedStack, 0);
+                refArgCursor = offset + layout.Size;
+                return new Reference<T>(-1, offset, type);
+            }
+            var cell = new ILIntepreter.NeoValueOwner(type, layout);
+            fixed (byte* data = cell.Bytes)
+                intp.WriteValue(data, type, value, cell.References, 0);
+            var roots = intp.Stack.ManagedStack;
+            roots.Add(cell);
+            return new Reference<T>(roots.Count - 1, 0, type);
+        }
+
+        public void PushReference<T>(Reference<T> handle)
+        {
+            EnsureFrameStarted();
+            frame.PushByRefSlot(handle.Index, handle.Offset);
+            paramCnt++;
+        }
+
+        public T ReadRef<T>(Reference<T> handle)
+        {
+            if (handle.Index == -1)
+                return (T)intp.ReadValue(stackBase + handle.Offset, handle.Type, intp.Stack.ManagedStack, 0);
+            var cell = (ILIntepreter.NeoValueOwner)intp.Stack.ManagedStack[handle.Index];
+            fixed (byte* data = cell.Bytes)
+            {
+                object value = intp.ReadValue(data, cell.Type, cell.References, 0);
+                return value is T result ? result : (T)typeof(T).CheckCLRTypes(value);
+            }
+        }
+
         public int PutRefInt32(int value)
         {
             if (frameStarted)
@@ -435,7 +484,11 @@ namespace ILRuntime.Runtime.Enviorment
             if (frameStarted)
                 frame.Dispose();
             if (intp != null)
+            {
+                var roots = intp.Stack.ManagedStack;
+                roots.RemoveRange(referenceBase, roots.Count - referenceBase);
                 domain.FreeILIntepreter(intp);
+            }
             intp = null;
             domain = null;
             method = null;

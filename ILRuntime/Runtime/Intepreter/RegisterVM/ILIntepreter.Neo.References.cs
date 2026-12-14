@@ -61,9 +61,16 @@ namespace ILRuntime.Runtime.Intepreter
                 index = anchor;
                 offset = 0;
             }
-            else if (index >= 0 && refs[index] is NeoValueOwner)
+            else if (index >= 0 && refs[index] is NeoValueOwner owner)
             {
-                refs[anchor] = refs[index];
+                // A boxed field lives on the CLR object, not in the four-byte reference slot.
+                if (receiverType is CLRType { StructStorage: StructStorage.Boxed })
+                {
+                    refs[anchor] = CreateCLRFieldAddressFallback(index, offset, owner, receiverType);
+                    offset = 0;
+                }
+                else
+                    refs[anchor] = owner;
                 index = anchor;
             }
             else if (index >= 0 && !(refs[index] is ILTypeInstance) &&
@@ -292,6 +299,12 @@ namespace ILRuntime.Runtime.Intepreter
             *(int*)destination = value == null ? -1 : referenceBase;
         }
 
+        // CLR generic methods see IL structs as ILTypeInstance. The referenced
+        // local still owns inline storage, including its independent reference slots.
+        static bool IsErasedStruct(IType formal, IType local) =>
+            formal.TypeForCLR == typeof(ILTypeInstance) && local is ILType &&
+            local.IsValueType && !local.IsEnum && !local.IsByRef;
+
         internal object ReadAddress(int index, int offset, IType type, AutoList refs, object anchoredOwner = null)
         {
             if (type is CLRType { IsNeoNullable: true } nullableType)
@@ -304,7 +317,12 @@ namespace ILRuntime.Runtime.Intepreter
             if (index == -1)
             {
                 if (!type.IsValueType && !type.IsPrimitive)
-                    return refs[FrameReferenceIndex(offset)];
+                {
+                    int root = FrameReferenceIndex(offset, 1, out var local);
+                    if (IsErasedStruct(type, local))
+                        return ReadValue((byte*)stack.StackBase + offset, local, refs, root);
+                    return refs[root];
+                }
                 return ReadValue((byte*)stack.StackBase + offset, type, refs,
                     type.IsPrimitive || type.IsEnum ? 0 : FrameReferenceIndex(offset));
             }
@@ -347,15 +365,18 @@ namespace ILRuntime.Runtime.Intepreter
                 {
                     IType localType;
                     root = FrameReferenceIndex(offset, 1, out localType);
-                    // CLR generic collections erase IL structs to ILTypeInstance.
-                    // An out parameter still targets the original inline local.
-                    var local = localType as ILType;
-                    if (type.TypeForCLR == typeof(ILTypeInstance) && local != null &&
-                        local.IsValueType && !local.IsEnum && !local.IsByRef)
+                    if (IsErasedStruct(type, localType))
                     {
-                        type = local;
-                        if (value == null) value = local.Instantiate(false);
-                        else if (((ILTypeInstance)value).Type != local) throw new InvalidCastException();
+                        type = localType;
+                        // default(T) from e.g. Dictionary.TryGetValue on a miss.
+                        if (value == null)
+                        {
+                            var layout = type.NeoValueLayout;
+                            ClearNeoValue((byte*)stack.StackBase + offset, layout.Size, refs, root, layout.ReferenceCount);
+                            RebaseNeoValueReferences(type, (byte*)stack.StackBase + offset, refs, root);
+                            return;
+                        }
+                        if (((ILTypeInstance)value).Type != type) throw new InvalidCastException();
                     }
                 }
                 WriteValue((byte*)stack.StackBase + offset, type, value, refs, root);

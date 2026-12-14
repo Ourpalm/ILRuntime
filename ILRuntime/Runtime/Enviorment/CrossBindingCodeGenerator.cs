@@ -23,18 +23,13 @@ namespace ILRuntime.Runtime.Enviorment
             public string OverrideString;
         }
 
-        static void EmitReferenceArgument(StringBuilder sb, Type element, string neo, string legacy)
+        static void EmitReferenceArgument(StringBuilder sb, string neo, string legacy)
         {
-            if (element == typeof(int) || element == typeof(long))
-            {
-                sb.AppendLine("#if ENABLE_NEO_MODE");
-                sb.AppendLine("                                " + neo);
-                sb.AppendLine("#else");
-                sb.AppendLine("                                " + legacy.TrimStart());
-                sb.AppendLine("#endif");
-            }
-            else
-                sb.AppendLine(legacy);
+            sb.AppendLine("#if ENABLE_NEO_MODE");
+            sb.AppendLine("                                " + neo);
+            sb.AppendLine("#else");
+            sb.AppendLine("                                " + legacy.TrimStart());
+            sb.AppendLine("#endif");
         }
 
         public static string GenerateCrossBindingAdapterCode(Type baseType, string nameSpace, List<Type> valueTypeBinders = null)
@@ -126,9 +121,14 @@ namespace ");
                     if (!isInvokingToString)
                     {
                         isInvokingToString = true;
-                        string res = instance.ToString();
-                        isInvokingToString = false;
-                        return res;
+                        try
+                        {
+                            return instance.ToString();
+                        }
+                        finally
+                        {
+                            isInvokingToString = false;
+                        }
                     }
                     else
                         return instance.Type.FullName;
@@ -422,7 +422,7 @@ namespace ");
             return sb.ToString();
         }
 
-        static string GetParametersTypeString(ParameterInfo[] param, Type returnType)
+        static string GetParametersTypeString(ParameterInfo[] param)
         {
             StringBuilder sb = new StringBuilder();
             bool first = true;
@@ -440,15 +440,6 @@ namespace ");
                 sb.Append(")");
                 if (isByRef)
                     sb.Append(".MakeByRefType()");
-            }
-            if (returnType != typeof(void))
-            {
-                if (!first)
-                    sb.Append(", ");
-                string clsName, realClsName;
-                bool isByRef;
-                returnType.GetClassName(out clsName, out realClsName, out isByRef, true);
-                sb.Append(realClsName);
             }
             return sb.ToString();
         }
@@ -511,7 +502,7 @@ namespace ");
             sb.AppendLine(string.Format("            class {0}_{1}Info : CrossBindingMethodInfo", funcName, index));
             sb.Append(@"            {
                 static Type[] pTypes = new Type[] {");
-            sb.Append(GetParametersTypeString(param, returnType));
+            sb.Append(GetParametersTypeString(param));
             sb.AppendLine("};");
             sb.AppendLine();
             sb.AppendLine(string.Format("                public {0}_{1}Info()", funcName, index));
@@ -561,7 +552,7 @@ namespace ");
                 if (p.ParameterType.IsByRef)
                 {
                     var element = p.ParameterType.GetElementType();
-                    EmitReferenceArgument(sb, element, $"int __ref{idx} = ctx.PutRef{element.Name}({p.Name});",
+                    EmitReferenceArgument(sb, $"var __ref{idx} = ctx.PutRef({p.Position}, {p.Name});",
                         GetPushString(element, p.Name));
                     refIndex[p] = idx++;
                 }
@@ -571,8 +562,7 @@ namespace ");
             {
                 if (p.ParameterType.IsByRef)
                 {
-                    var element = p.ParameterType.GetElementType();
-                    EmitReferenceArgument(sb, element, $"ctx.PushReference(__ref{refIndex[p]});",
+                    EmitReferenceArgument(sb, $"ctx.PushReference(__ref{refIndex[p]});",
                         $"ctx.PushReference({refIndex[p]});");
                 }
                 else
@@ -590,7 +580,7 @@ namespace ");
                     p.ParameterType.GetClassName(out clsName, out realClsName, out isByRef, true);
 
                     var element = p.ParameterType.GetElementType();
-                    EmitReferenceArgument(sb, element, $"{p.Name} = ctx.ReadRef{element.Name}(__ref{refIndex[p]});",
+                    EmitReferenceArgument(sb, $"{p.Name} = ctx.ReadRef(__ref{refIndex[p]});",
                         GetReadString(element, realClsName, refIndex[p].ToString(), p.Name));
                 }
             }
@@ -604,8 +594,7 @@ namespace ");
                 sb.AppendLine("                       return __res;");
             sb.AppendLine("                    }");
             if (hasReturn)
-                sb.AppendLine(@"                    else
-                        return default(TResult);");
+                sb.AppendLine($"                    else throw new MissingMethodException(\"{funcName}\");");
             sb.AppendLine(@"                }
 
                 public override void Invoke(ILTypeInstance instance)
@@ -682,13 +671,20 @@ namespace ");
             {
                 if (p.IsOut)
                 {
-                    sb.AppendLine(string.Format("                    {0} = default({1});", p.Name, p.ParameterType.GetElementType().FullName));
+                    sb.AppendLine($"                    {p.Name} = default;");
                 }
             }
         }
 
         static string GetPushString(Type type, string argName)
         {
+            if (type == typeof(IntPtr) || type == typeof(UIntPtr))
+                return $"                            ctx.PushObject({argName});";
+            if (type.IsEnum)
+            {
+                var underlying = Enum.GetUnderlyingType(type);
+                return GetPushString(underlying, $"({underlying.FullName}){argName}");
+            }
             if (type.IsPrimitive)
             {
                 if (type == typeof(int))
@@ -750,6 +746,14 @@ namespace ");
 
         static string GetReadString(Type type, string realClsName, string argName, string valName)
         {
+            if (type == typeof(IntPtr) || type == typeof(UIntPtr))
+                return $"                            {valName} = ctx.ReadObject<{realClsName}>({argName});";
+            if (type.IsEnum)
+            {
+                var underlying = Enum.GetUnderlyingType(type);
+                var read = underlying == typeof(long) || underlying == typeof(ulong) ? "ReadLong" : "ReadInteger";
+                return $"                            {valName} = ({realClsName})ctx.{read}({argName});";
+            }
             if (type.IsPrimitive)
             {
                 if (type == typeof(int))

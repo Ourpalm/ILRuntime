@@ -52,6 +52,23 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             {
                 OpCodeR op = body[i];
 
+                // A local first used by address (e.g. default(T)) has no preceding store.
+                if ((op.Code == OpCodeREnum.Ldloca || op.Code == OpCodeREnum.Ldloca_S ||
+                     op.Code == OpCodeREnum.Ldarga || op.Code == OpCodeREnum.Ldarga_S) && op.Operand != 0)
+                {
+                    var declared = appdomain.GetType(op.Operand);
+                    short slot = renameMap[op.Register2];
+                    if (currentTypes[slot] != null && !SlotLayoutCompatible(currentTypes[slot], declared))
+                    {
+                        slot = checked((short)nextVirtualReg++);
+                        renameMap[op.Register2] = slot;
+                        currentTypes.Add(declared);
+                    }
+                    else
+                        currentTypes[slot] = declared;
+                    op.Operand = 0;
+                }
+
                 // Remap source register operands. Use GetOpcodeSourceRegister so we only touch fields
                 // that actually carry register indices, not opcodes like Brtrue/Brfalse where the union
                 // slot aliases a branch target (op.Operand shares its low bytes with Register3).

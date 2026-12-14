@@ -1250,25 +1250,6 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             var inlineBody = toInline.BodyRegister;
                             if (inlineBody == null || inlineBody.Length > Optimizer.MaximalInlineInstructionCount / 2)
                                 needInline = false;
-#if ENABLE_NEO_MODE
-                            // The inliner remaps registers but does not transfer local
-                            // declarations. Address-taken locals require that layout.
-                            // A boxed value parameter also needs the call's independent copy.
-                            for (int i = 0; needInline && i < toInline.ParameterCount; i++)
-                            {
-                                var parameter = toInline.Parameters[i] as CLRType;
-                                if (parameter != null && parameter.IsValueType && !parameter.IsByRef &&
-                                    parameter.StructStorage == StructStorage.Boxed)
-                                    needInline = false;
-                            }
-                            for (int i = 0; needInline && i < inlineBody.Length; i++)
-                            {
-                                var inlineCode = inlineBody[i].Code;
-                                if (inlineCode == OpCodeREnum.Ldloca || inlineCode == OpCodeREnum.Ldloca_S ||
-                                    inlineCode == OpCodeREnum.Ldarga || inlineCode == OpCodeREnum.Ldarga_S)
-                                    needInline = false;
-                            }
-#endif
                         }
                         if (!needInline)
                         {

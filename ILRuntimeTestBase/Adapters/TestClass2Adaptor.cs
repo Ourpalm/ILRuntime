@@ -57,7 +57,7 @@ namespace ILRuntimeTest
                             using (var ctx = domain.BeginInvoke(method))
                             {
 #if ENABLE_NEO_MODE
-                                int __ref0 = ctx.PutRefInt32(arg);
+                                var __ref0 = ctx.PutRef(0, arg);
 #else
                                 ctx.PushInteger(arg);
 #endif
@@ -69,7 +69,7 @@ namespace ILRuntimeTest
 #endif
                                 ctx.Invoke();
 #if ENABLE_NEO_MODE
-                                arg = ctx.ReadRefInt32(__ref0);
+                                arg = ctx.ReadRef(__ref0);
 #else
                                 arg = ctx.ReadInteger(0);
 #endif
@@ -88,6 +88,127 @@ namespace ILRuntimeTest
                 }
             }
             VMethod3_2Info mVMethod3_2 = new VMethod3_2Info();
+            class Mixed_3Info : CrossBindingMethodInfo
+            {
+                static Type[] pTypes = new Type[] {typeof(System.Single).MakeByRefType(), typeof(System.Int32).MakeByRefType(), typeof(System.String).MakeByRefType(), typeof(System.DayOfWeek).MakeByRefType(), typeof(ILRuntimeTest.TestFramework.NeoStep13cCLRHost.Pair).MakeByRefType()};
+
+                public Mixed_3Info()
+                    : base("Mixed")
+                {
+
+                }
+
+                protected override Type ReturnType { get { return typeof(System.Int32); } }
+
+                protected override Type[] Parameters { get { return pTypes; } }
+                public System.Int32 Invoke(ILTypeInstance instance, ref System.Single number, ref System.Int32 count, out System.String text, ref System.DayOfWeek day, ref ILRuntimeTest.TestFramework.NeoStep13cCLRHost.Pair pair)
+                {
+                    EnsureMethod(instance);
+                    text = default;
+
+                    if (method != null)
+                    {
+                        invoking = true;
+                        System.Int32 __res = default(System.Int32);
+                        try
+                        {
+                            using (var ctx = domain.BeginInvoke(method))
+                            {
+#if ENABLE_NEO_MODE
+                                var __ref0 = ctx.PutRef(0, number);
+#else
+                                ctx.PushFloat(number);
+#endif
+#if ENABLE_NEO_MODE
+                                var __ref1 = ctx.PutRef(1, count);
+#else
+                                ctx.PushInteger(count);
+#endif
+#if ENABLE_NEO_MODE
+                                var __ref2 = ctx.PutRef(2, text);
+#else
+                                ctx.PushObject(text);
+#endif
+#if ENABLE_NEO_MODE
+                                var __ref3 = ctx.PutRef(3, day);
+#else
+                                ctx.PushInteger((System.Int32)day);
+#endif
+#if ENABLE_NEO_MODE
+                                var __ref4 = ctx.PutRef(4, pair);
+#else
+                                ctx.PushObject(pair);
+#endif
+                                ctx.PushObject(instance);
+#if ENABLE_NEO_MODE
+                                ctx.PushReference(__ref0);
+#else
+                                ctx.PushReference(0);
+#endif
+#if ENABLE_NEO_MODE
+                                ctx.PushReference(__ref1);
+#else
+                                ctx.PushReference(1);
+#endif
+#if ENABLE_NEO_MODE
+                                ctx.PushReference(__ref2);
+#else
+                                ctx.PushReference(2);
+#endif
+#if ENABLE_NEO_MODE
+                                ctx.PushReference(__ref3);
+#else
+                                ctx.PushReference(3);
+#endif
+#if ENABLE_NEO_MODE
+                                ctx.PushReference(__ref4);
+#else
+                                ctx.PushReference(4);
+#endif
+                                ctx.Invoke();
+                             __res = ctx.ReadInteger();
+#if ENABLE_NEO_MODE
+                                number = ctx.ReadRef(__ref0);
+#else
+                                number = ctx.ReadFloat(0);
+#endif
+#if ENABLE_NEO_MODE
+                                count = ctx.ReadRef(__ref1);
+#else
+                                count = ctx.ReadInteger(1);
+#endif
+#if ENABLE_NEO_MODE
+                                text = ctx.ReadRef(__ref2);
+#else
+                                text = ctx.ReadObject<System.String>(2);
+#endif
+#if ENABLE_NEO_MODE
+                                day = ctx.ReadRef(__ref3);
+#else
+                                day = (System.DayOfWeek)ctx.ReadInteger(3);
+#endif
+#if ENABLE_NEO_MODE
+                                pair = ctx.ReadRef(__ref4);
+#else
+                                pair = ctx.ReadObject<ILRuntimeTest.TestFramework.NeoStep13cCLRHost.Pair>(4);
+#endif
+                            }
+                        }
+                        finally
+                        {
+                            invoking = false;
+                        }
+                       return __res;
+                    }
+                    else throw new MissingMethodException("Mixed");
+                }
+
+                public override void Invoke(ILTypeInstance instance)
+                {
+                    throw new NotSupportedException();
+                }
+            }
+            Mixed_3Info mMixed_3 = new Mixed_3Info();
             CrossBindingMethodInfo mAbMethod1_3 = new CrossBindingMethodInfo("AbMethod1");
             CrossBindingFunctionInfo<System.Int32, System.Single> mAbMethod2_4 = new CrossBindingFunctionInfo<System.Int32, System.Single>("AbMethod2");
 
@@ -132,6 +253,14 @@ namespace ILRuntimeTest
                     mVMethod3_2.Invoke(this.instance, ref arg);
             }
 
+            public override System.Int32 Mixed(ref System.Single number, ref System.Int32 count, out System.String text, ref System.DayOfWeek day, ref ILRuntimeTest.TestFramework.NeoStep13cCLRHost.Pair pair)
+            {
+                if (mMixed_3.CheckShouldInvokeBase(this.instance))
+                    return base.Mixed(ref number, ref count, out text, ref day, ref pair);
+                else
+                    return mMixed_3.Invoke(this.instance, ref number, ref count, out text, ref day, ref pair);
+            }
+
             protected override void AbMethod1()
             {
                 mAbMethod1_3.Invoke(this.instance);
@@ -151,9 +280,14 @@ namespace ILRuntimeTest
                     if (!isInvokingToString)
                     {
                         isInvokingToString = true;
-                        string res = instance.ToString();
-                        isInvokingToString = false;
-                        return res;
+                        try
+                        {
+                            return instance.ToString();
+                        }
+                        finally
+                        {
+                            isInvokingToString = false;
+                        }
                     }
                     else
                         return instance.Type.FullName;

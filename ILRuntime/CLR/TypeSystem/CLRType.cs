@@ -980,9 +980,7 @@ namespace ILRuntime.CLR.TypeSystem
 
         public IMethod GetVirtualMethod(IMethod method)
         {
-            var m = method.ParameterCount == 0
-                ? GetMethod(method.Name, 0)
-                : GetMethod(method.Name, method.Parameters, null, method.ReturnType);
+            var m = GetMethod(method.Name, method.Parameters, null, method.ReturnType);
             if (m == null)
             {
                 return method;

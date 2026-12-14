@@ -46,6 +46,12 @@ namespace ILRuntimeTest.TestFramework
         {
             arg++;
         }
+        public virtual int Mixed(ref float number, ref int count, out string text, ref DayOfWeek day,
+            ref NeoStep13cCLRHost.Pair pair)
+        {
+            throw new NotImplementedException();
+        }
+
         protected abstract void AbMethod1();
 
         public abstract float AbMethod2(int arg1);
