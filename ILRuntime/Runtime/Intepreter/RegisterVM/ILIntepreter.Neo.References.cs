@@ -18,6 +18,7 @@ namespace ILRuntime.Runtime.Intepreter
         sealed class CLRFieldAddressFallback
         {
             internal int ParentIndex, ParentOffset;
+            internal int BoxedRoot = -1;
             internal object ParentOwner;
             internal IType ParentType;
             internal CLRType StaticType;
@@ -42,7 +43,7 @@ namespace ILRuntime.Runtime.Intepreter
         }
 
         void CreateFieldAddress(byte* destination, byte* receiver, int kind, int fieldOffset,
-            int anchor, IType receiverType, AutoList refs)
+            int anchor, IType receiverType, AutoList refs, ref CLRFieldAddressFallback lastBoxedField)
         {
             int index = kind == 3 ? -1 : *(int*)receiver;
             int offset = kind == 3 ? (int)(receiver - (byte*)stack.StackBase) :
@@ -61,9 +62,23 @@ namespace ILRuntime.Runtime.Intepreter
                 index = anchor;
                 offset = 0;
             }
+            else if (index >= 0 && refs[index] is ILTypeInstance il &&
+                receiverType is CLRType { StructStorage: StructStorage.Boxed })
+            {
+                // Cache the location within this invocation, never the box. A live ref must
+                // follow replacement of the struct, even after another address is taken.
+                if (lastBoxedField == null || lastBoxedField.ParentOwner != il ||
+                    lastBoxedField.ParentOffset != offset || lastBoxedField.ParentType != receiverType)
+                {
+                    lastBoxedField = CreateCLRFieldAddressFallback(index, offset, il, receiverType);
+                    lastBoxedField.BoxedRoot = ReferenceOffset(il.Type, offset, il is ILTypeStaticInstance);
+                }
+                refs[anchor] = lastBoxedField;
+                offset = 0;
+                index = anchor;
+            }
             else if (index >= 0 && refs[index] is NeoValueOwner owner)
             {
-                // A boxed field lives on the CLR object, not in the four-byte reference slot.
                 if (receiverType is CLRType { StructStorage: StructStorage.Boxed })
                 {
                     refs[anchor] = CreateCLRFieldAddressFallback(index, offset, owner, receiverType);
@@ -91,8 +106,25 @@ namespace ILRuntime.Runtime.Intepreter
                 refs[index] = owner;
                 return;
             }
-            if (address.StaticType == null)
-                WriteAddress(address.ParentIndex, address.ParentOffset, address.ParentType, owner, refs, address.ParentOwner);
+            CommitFieldParent(address, owner, refs);
+        }
+
+        object ReadFieldParent(CLRFieldAddressFallback address, AutoList refs)
+        {
+            if (address.BoxedRoot >= 0)
+                return ReadBoxedField((ILTypeInstance)address.ParentOwner, address.ParentOffset,
+                    address.BoxedRoot, (CLRType)address.ParentType);
+            return ReadAddress(address.ParentIndex, address.ParentOffset, address.ParentType, refs, address.ParentOwner);
+        }
+
+        void CommitFieldParent(CLRFieldAddressFallback address, object parent, AutoList refs)
+        {
+            if (address.StaticType != null) return;
+            // Reflection mutates the existing box. A binding can instead replace it.
+            if (address.BoxedRoot >= 0 &&
+                ReferenceEquals(((ILTypeInstance)address.ParentOwner).ManagedObjects[address.BoxedRoot], parent))
+                return;
+            WriteAddress(address.ParentIndex, address.ParentOffset, address.ParentType, parent, refs, address.ParentOwner);
         }
 
         static CLRFieldAddressFallback CreateCLRFieldAddressFallback(int index, int offset, object owner, IType type)
@@ -109,7 +141,7 @@ namespace ILRuntime.Runtime.Intepreter
         object ReadCLRFieldAddressFallback(CLRFieldAddressFallback address, int offset, AutoList refs)
         {
             object parent = address.StaticType == null
-                ? ReadAddress(address.ParentIndex, address.ParentOffset, address.ParentType, refs, address.ParentOwner) : null;
+                ? ReadFieldParent(address, refs) : null;
             var ownerType = address.StaticType ?? (CLRType)address.ParentType;
             return ownerType.GetFieldValue(address.StaticType != null ? offset : FieldHash(ownerType, offset), parent);
         }
@@ -117,11 +149,10 @@ namespace ILRuntime.Runtime.Intepreter
         void CommitCLRFieldAddressFallback(CLRFieldAddressFallback address, int offset, object value, AutoList refs)
         {
             object parent = address.StaticType == null
-                ? ReadAddress(address.ParentIndex, address.ParentOffset, address.ParentType, refs, address.ParentOwner) : null;
+                ? ReadFieldParent(address, refs) : null;
             var ownerType = address.StaticType ?? (CLRType)address.ParentType;
             ownerType.SetFieldValue(address.StaticType != null ? offset : FieldHash(ownerType, offset), ref parent, value);
-            if (address.StaticType == null)
-                WriteAddress(address.ParentIndex, address.ParentOffset, address.ParentType, parent, refs, address.ParentOwner);
+            CommitFieldParent(address, parent, refs);
         }
 
         int ReferenceOffset(IType type, int offset, bool isStatic = false)
@@ -305,6 +336,17 @@ namespace ILRuntime.Runtime.Intepreter
             formal.TypeForCLR == typeof(ILTypeInstance) && local is ILType &&
             local.IsValueType && !local.IsEnum && !local.IsByRef;
 
+        object ReadBoxedField(ILTypeInstance il, int offset, int root, CLRType boxed)
+        {
+            // A default struct has zeroed storage until its first address-based access.
+            if (il.ManagedObjects[root] == null)
+            {
+                fixed (byte* bytes = il.Primitives)
+                    WriteValue(bytes + offset, boxed, boxed.CreateZeroInitializedValue(), il.ManagedObjects, root);
+            }
+            return il.ManagedObjects[root];
+        }
+
         internal object ReadAddress(int index, int offset, IType type, AutoList refs, object anchoredOwner = null)
         {
             if (type is CLRType { IsNeoNullable: true } nullableType)
@@ -334,12 +376,17 @@ namespace ILRuntime.Runtime.Intepreter
             }
             if (owner is ILTypeInstance il)
             {
-                if (!type.IsValueType || !type.IsPrimitive && !type.IsEnum && type is CLRType &&
-                    ((CLRType)type).StructStorage == StructStorage.Boxed)
+                if (!type.IsValueType)
                     return il.ManagedObjects[ReferenceOffset(il.Type, offset, il is ILTypeStaticInstance)];
+                if (!type.IsPrimitive && !type.IsEnum && type is CLRType { StructStorage: StructStorage.Boxed } boxed)
+                {
+                    int root = ReferenceOffset(il.Type, offset, il is ILTypeStaticInstance);
+                    return ReadBoxedField(il, offset, root, boxed);
+                }
+                int referenceBase = type is CLRType { TotalReferenceCount: 0 } ? 0 :
+                    ReferenceOffset(il.Type, offset, il is ILTypeStaticInstance);
                 fixed (byte* bytes = il.Primitives)
-                    return ReadValue(bytes + offset, type, il.ManagedObjects,
-                        ReferenceOffset(il.Type, offset, il is ILTypeStaticInstance));
+                    return ReadValue(bytes + offset, type, il.ManagedObjects, referenceBase);
             }
             if (owner is Array array) { CheckNeoArrayIndex(array, offset); return array.GetValue(offset); }
             if (owner is CLRFieldAddressFallback address)
@@ -390,9 +437,14 @@ namespace ILRuntime.Runtime.Intepreter
             }
             else if (owner is ILTypeInstance il)
             {
+                int referenceBase = type is CLRType { TotalReferenceCount: 0 } ? 0 :
+                    ReferenceOffset(il.Type, offset, il is ILTypeStaticInstance);
+                // A mutating CLR instance method already updated its boxed receiver.
+                if (!type.IsPrimitive && !type.IsEnum && type is CLRType { StructStorage: StructStorage.Boxed } && value != null &&
+                    ReferenceEquals(il.ManagedObjects[referenceBase], value))
+                    return;
                 fixed (byte* bytes = il.Primitives)
-                    WriteValue(bytes + offset, type, value, il.ManagedObjects,
-                        ReferenceOffset(il.Type, offset, il is ILTypeStaticInstance));
+                    WriteValue(bytes + offset, type, value, il.ManagedObjects, referenceBase);
             }
             else if (owner is Array array)
             {

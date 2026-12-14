@@ -683,7 +683,13 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             short r1 = op.Register1;
                             short r2 = op.Register2;
                             if (op.Code == OpCodeREnum.Ldfld_Ref)
-                                op.Operand = localInfos[r1].RefOffset;
+                            {
+                                // A boxed struct loaded by value needs its own box. Preserve
+                                // that distinction from object fields in the slot encoding.
+                                int slot = localInfos[r1].RefOffset;
+                                op.Operand = domain.GetType(op.Operand) is CLRType { IsValueType: true, StructStorage: StructStorage.Boxed }
+                                    ? ~slot : slot;
+                            }
                             op.DstOffset = (ushort)localInfos[r1].Offset;
                             op.SrcOffset = (ushort)localInfos[r2].Offset;
                             // Ldfld/Stfld receiver 三态编码（design §2.5 / §15，Step 12b）：

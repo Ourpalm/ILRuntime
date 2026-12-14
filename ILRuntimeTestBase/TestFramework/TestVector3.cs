@@ -6,6 +6,40 @@ using ILRuntime.Other;
 
 namespace ILRuntimeTest.TestFramework
 {
+    // Keep this benchmark control free of both generated bindings and ValueTypeBinder.
+    public struct UnboundBenchmarkVector
+    {
+        public float X, Y, Z;
+
+        public void Normalize()
+        {
+            float d = (float)Math.Sqrt(X * X + Y * Y + Z * Z);
+            X = X / d;
+            Y = Y / d;
+            Z = Z / d;
+        }
+    }
+
+    // Neo infers inline storage from public fields and no declared instance methods.
+    public struct AutoInlineBenchmarkVector
+    {
+        public float X, Y, Z;
+    }
+
+    [ILRuntimeBlittable]
+    public struct BlittableBenchmarkVector
+    {
+        public float X, Y, Z;
+
+        public void Normalize()
+        {
+            float d = (float)Math.Sqrt(X * X + Y * Y + Z * Z);
+            X = X / d;
+            Y = Y / d;
+            Z = Z / d;
+        }
+    }
+
     public struct TestVector3NoBinding
     {
         public float x, y, z;

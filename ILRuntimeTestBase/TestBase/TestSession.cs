@@ -37,7 +37,7 @@ namespace ILRuntimeTest.TestBase
             }
         }
 
-        public void Load(string assemblyPath, string patchPath, bool useRegister)
+        public void LoadTestAssembly(string assemblyPath, int legacyJitFlags)
         {
             fs = new FileStream(assemblyPath, FileMode.Open, FileAccess.Read);
             {
@@ -53,7 +53,7 @@ namespace ILRuntimeTest.TestBase
 #if ENABLE_NEO_MODE
                 _app = new ILRuntime.Runtime.Enviorment.AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
 #else
-                _app = new ILRuntime.Runtime.Enviorment.AppDomain(useRegister ? ILRuntime.Runtime.ILRuntimeJITFlags.JITImmediately : ILRuntime.Runtime.ILRuntimeJITFlags.JITOnDemand);
+                _app = new ILRuntime.Runtime.Enviorment.AppDomain(legacyJitFlags);
 #endif
                 try
                 {
@@ -79,6 +79,11 @@ namespace ILRuntimeTest.TestBase
                 _app.InitializeBindings(true);
                 LoadTest();
             }
+        }
+
+        public void Load(string assemblyPath, string patchPath, bool useRegister)
+        {
+            LoadTestAssembly(assemblyPath, useRegister ? ILRuntime.Runtime.ILRuntimeJITFlags.JITImmediately : ILRuntime.Runtime.ILRuntimeJITFlags.JITOnDemand);
             using (fs = new FileStream(patchPath, FileMode.Open))
             {
                 var patch = AssemblyPatch.LoadFromStream(fs);

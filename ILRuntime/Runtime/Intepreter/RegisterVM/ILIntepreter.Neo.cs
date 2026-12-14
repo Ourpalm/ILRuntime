@@ -1056,7 +1056,7 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 ownerType = address.StaticType ?? (CLRType)address.ParentType;
                 owner = address.StaticType == null
-                    ? ReadAddress(address.ParentIndex, address.ParentOffset, address.ParentType, mStack, address.ParentOwner) : null;
+                    ? ReadFieldParent(address, mStack) : null;
                 if (address.StaticType == null) offset = FieldHash(ownerType, offset);
                 return;
             }
@@ -1126,6 +1126,7 @@ namespace ILRuntime.Runtime.Intepreter
 
             ref readonly var nf = ref method.CompiledFrame;
             OpCodeR[] body = nf.NeoExecuteBody;
+            CLRFieldAddressFallback lastBoxedField = null;
             AutoList mStack = stack.ManagedStack;
             int frameSize = nf.TotalStructSize;
             int temporaryReturn = stack.TemporaryResult.Destination == retRefBase ? stack.TemporaryResult.Owner : -1;
@@ -1314,7 +1315,7 @@ namespace ILRuntime.Runtime.Intepreter
                             case OpCodeREnum.Ldflda:
                                 CreateFieldAddress(frameBase + ip->DstOffset, frameBase + ip->SrcOffset,
                                     ip->Operand4, ip->Operand2, frameRefBase + ip->Operand3,
-                                    AppDomain.GetType(ip->Operand), mStack);
+                                    AppDomain.GetType(ip->Operand), mStack, ref lastBoxedField);
                                 break;
                             case OpCodeREnum.Ldsfld:
                                 t = AppDomain.GetType(ip->Operand2);
@@ -3931,7 +3932,13 @@ namespace ILRuntime.Runtime.Intepreter
                                     else
                                         obj = clrType.GetFieldValue(FieldHash(clrType, ip->Operand2), obj);
                                 }
-                                dstIdx = frameRefBase + ip->Operand;
+                                dstIdx = ip->Operand;
+                                if (dstIdx < 0)
+                                {
+                                    dstIdx = ~dstIdx;
+                                    obj = RuntimeHelpers.GetObjectValue(obj);
+                                }
+                                dstIdx += frameRefBase;
                                 if (dstIdx < 0 || dstIdx >= mStack.Count)
                                     throw new InvalidProgramException(
                                         string.Format("Neo Ldfld_Ref destination mStack index {0} is out of range [0,{1}).",
@@ -4808,7 +4815,8 @@ namespace ILRuntime.Runtime.Intepreter
             // The frame entry path zeroes the locals primitive region, and field
             // stores update only the ref region, so these placeholders remain zero.
             Unsafe.CopyBlock(ref payload, ref *frameBase, size);
-            WriteInlineReferencesToClrPayload(clrType, ref payload, mStack, refBase);
+            if (clrType.TotalReferenceCount != 0)
+                WriteInlineReferencesToClrPayload(clrType, ref payload, mStack, refBase);
         }
 
         // Copies CLR object payload into the Neo frame. Reference fields are never
@@ -4823,7 +4831,8 @@ namespace ILRuntime.Runtime.Intepreter
                 return;
 
             Unsafe.CopyBlock(ref *frameBase, ref payload, size);
-            CopyClrReferencesToFrame(clrType, ref payload, frameBase, mStack, refBase);
+            if (clrType.TotalReferenceCount != 0)
+                CopyClrReferencesToFrame(clrType, ref payload, frameBase, mStack, refBase);
         }
 
         static unsafe void WriteInlineReferencesToClrPayload(ILRuntime.CLR.TypeSystem.CLRType clrType,
@@ -4900,7 +4909,6 @@ namespace ILRuntime.Runtime.Intepreter
                 return;
 
             Unsafe.CopyBlock(ref *frameBase, ref payload, size);
-            CopyClrReferencesToFrame(clrType, ref payload, frameBase, mStack, refBase);
         }
 
         internal static unsafe void CopyClrObjectToFrameStatic<T>(ref T value, ILRuntime.CLR.TypeSystem.CLRType clrType,
@@ -4913,7 +4921,8 @@ namespace ILRuntime.Runtime.Intepreter
                 return;
 
             Unsafe.CopyBlock(ref *frameBase, ref payload, size);
-            CopyClrReferencesToFrame(clrType, ref payload, frameBase, mStack, refBase);
+            if (clrType.TotalReferenceCount != 0)
+                CopyClrReferencesToFrame(clrType, ref payload, frameBase, mStack, refBase);
         }
     }
 }

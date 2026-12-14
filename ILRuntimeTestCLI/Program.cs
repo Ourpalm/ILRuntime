@@ -33,8 +33,49 @@ namespace ILRuntimeTestCLI
             }
         }
 
+        static int Benchmark(string path, TestSession session, bool noJit)
+        {
+#if ENABLE_NEO_MODE
+            if (noJit)
+                throw new ArgumentException("--no-jit requires a Legacy build.");
+            const string mode = "Neo";
+#else
+            string mode = noJit ? "LegacyNoJIT" : "LegacyRegister";
+#endif
+            session.LoadTestAssembly(path, noJit ? ILRuntime.Runtime.ILRuntimeJITFlags.NoJIT : ILRuntime.Runtime.ILRuntimeJITFlags.JITImmediately);
+            const string suite = "TestCases.HotfixPerformance";
+            var app = session.Appdomain;
+            var type = app.LoadedTypes[suite];
+            var timer = new System.Diagnostics.Stopwatch();
+            var samples = new double[5];
+            foreach (var test in session.TestList)
+            {
+                if (!test.TestName.StartsWith(suite + ".", StringComparison.Ordinal))
+                    continue;
+                var name = test.TestName.Substring(suite.Length + 1);
+                var method = type.GetMethod(name, 0);
+                app.Invoke(method, null);
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    timer.Restart();
+                    var iterations = (int)app.Invoke(method, null);
+                    timer.Stop();
+                    samples[i] = (timer.ElapsedTicks * 1e9 / System.Diagnostics.Stopwatch.Frequency) / iterations;
+                }
+                Array.Sort(samples);
+                Console.WriteLine(FormattableString.Invariant($"BENCH {mode} {name} {samples[2]:F2} ns/op"));
+            }
+            return 0;
+        }
+
         static int Run(string[] args, TestSession session)
         {
+            if (args.Length > 0 && args[0] == "--benchmark")
+            {
+                if (args.Length != 2 && !(args.Length == 3 && args[2] == "--no-jit"))
+                    throw new ArgumentException("Usage: ILRuntimeTestCLI --benchmark path [--no-jit]");
+                return Benchmark(args[1], session, args.Length == 3);
+            }
             if (args.Length == 2 && args[0] == "--generate-bindings")
             {
                 var assembly = Path.GetFullPath(args[1]);
@@ -45,6 +86,7 @@ namespace ILRuntimeTestCLI
             if(args.Length <3)
             {
                 Console.WriteLine("Usage: ILRuntimeTestCLI --generate-bindings path");
+                Console.WriteLine("Usage: ILRuntimeTestCLI --benchmark path [--no-jit]");
                 Console.WriteLine("Usage: ILRuntimeTestCLI path patchPath useRegister[true|false] [nameFilter]");
                 return -1;
             }
