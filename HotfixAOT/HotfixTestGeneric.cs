@@ -164,6 +164,19 @@ namespace HotfixAOT
         }
     }
 
+    [ILRuntimePatch]
+    public class UnchangedGenericValuePair<TFirst, TSecond>
+    {
+        public readonly TFirst First;
+        public readonly TSecond Second;
+
+        public UnchangedGenericValuePair(TFirst first, TSecond second)
+        {
+            First = first;
+            Second = second;
+        }
+    }
+
     public class HotfixTestGenericTestCases
     {
         static bool Test01(bool patched)
@@ -232,6 +245,12 @@ namespace HotfixAOT
                 && previousText == "original" && text == (patched ? "replacement" : "original");
         }
 
+        static bool TestUnchangedGenericConstructor(bool patched)
+        {
+            var pair = new UnchangedGenericValuePair<int, string>(42, "original");
+            return pair.First == 42 && pair.Second == "original";
+        }
+
         public static IEnumerable<ITestCase> GetTestCases()
         {
             yield return new DelegateTestCase($"{nameof(HotfixTestGenericTestCases)}.{nameof(Test01)}", Test01);
@@ -241,6 +260,7 @@ namespace HotfixAOT
             yield return new DelegateTestCase($"{nameof(HotfixTestGenericTestCases)}.{nameof(Test05)}", Test05);
             yield return new DelegateTestCase($"{nameof(HotfixTestGenericTestCases)}.{nameof(Test06)}", Test06);
             yield return new DelegateTestCase($"{nameof(HotfixTestGenericTestCases)}.{nameof(TestGenericRefOut)}", TestGenericRefOut);
+            yield return new DelegateTestCase($"{nameof(HotfixTestGenericTestCases)}.{nameof(TestUnchangedGenericConstructor)}", TestUnchangedGenericConstructor);
         }
     }
 }

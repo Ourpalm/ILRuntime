@@ -11,6 +11,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using CecilExceptionHandler = ILRuntime.Mono.Cecil.Cil.ExceptionHandler;
+using CecilExceptionHandlerType = ILRuntime.Mono.Cecil.Cil.ExceptionHandlerType;
 
 namespace ILRuntime.Hybrid
 {
@@ -1014,12 +1016,9 @@ namespace ILRuntime.Hybrid
                 redirections.Add(new KeyValuePair<int, MethodRedirectionInjectionContext>(i.Index, mCtx));
             }
 
-            if (ctx.IsGenericType)
-            {
-                InjectGenericInstanceInitialization(ref ctx, initMethod);
-            }
-
             InjectIPatchableType(info, ref ctx, out var staticGetter, out var staticSetter);
+            if (ctx.IsGenericType)
+                InjectGenericInstanceInitialization(ref ctx, initMethod, staticGetter, staticSetter);
 
             var method = new MethodDefinition("__ApplyPatch", MethodAttributes.Assembly | MethodAttributes.Static, module.TypeSystem.Void);
             if (ctx.IsGenericType)
@@ -1045,7 +1044,7 @@ namespace ILRuntime.Hybrid
                 else
                     processor.Append(processor.Create(OpCodes.Stsfld, i.Value.ILMethod));
             }
-            if (staticGetter != null && staticSetter != null)
+            if (!ctx.IsGenericType && staticGetter != null && staticSetter != null)
             {
                 processor.Append(processor.Create(OpCodes.Ldsfld, appdomainField));
                 processor.Append(processor.Create(OpCodes.Ldtoken, info.Definition));
@@ -1086,9 +1085,12 @@ namespace ILRuntime.Hybrid
             processor.Append(elseMarker);
         }
 
-        void InjectGenericInstanceInitialization(ref TypeInjectionContext ctx, MethodDefinition method)
+        void InjectGenericInstanceInitialization(ref TypeInjectionContext ctx, MethodDefinition method,
+            MethodDefinition staticGetter, MethodDefinition staticSetter)
         {
             method.Body = new MethodBody(method);
+            VariableDefinition genericDefinition = new VariableDefinition(reflection.ILTypeType);
+            method.Body.Variables.Add(genericDefinition);
             VariableDefinition kvArr = new VariableDefinition(reflection.KeyValuePairArrayType);
             VariableDefinition typeArr = new VariableDefinition(reflection.ITypeArrayType);
             VariableDefinition type = new VariableDefinition(reflection.ITypeType);
@@ -1105,6 +1107,29 @@ namespace ILRuntime.Hybrid
             
             Instruction elseMark = processor.Create(OpCodes.Nop);
             processor.Append(processor.Create(OpCodes.Ldsfld, ctx.InitializedPatchHash));
+            processor.Append(processor.Create(OpCodes.Brfalse, elseMark));
+            if (staticGetter != null && staticSetter != null)
+            {
+                var getter = new MethodReference(staticGetter.Name, staticGetter.ReturnType, ctx.DeclaringTypeGenericInstance);
+                var setter = new MethodReference(staticSetter.Name, staticSetter.ReturnType, ctx.DeclaringTypeGenericInstance);
+                foreach (var parameter in staticGetter.Parameters)
+                    getter.Parameters.Add(new ParameterDefinition(parameter.ParameterType));
+                foreach (var parameter in staticSetter.Parameters)
+                    setter.Parameters.Add(new ParameterDefinition(parameter.ParameterType));
+                processor.Emit(OpCodes.Ldsfld, appdomainField);
+                processor.Emit(OpCodes.Ldtoken, ctx.DeclaringTypeGenericInstance);
+                processor.Emit(OpCodes.Call, reflection.GetTypeFromHandle);
+                processor.Emit(OpCodes.Ldnull);
+                processor.Emit(OpCodes.Ldftn, getter);
+                processor.Emit(OpCodes.Newobj, reflection.PatchGetFieldDelegateCtor);
+                processor.Emit(OpCodes.Ldnull);
+                processor.Emit(OpCodes.Ldftn, setter);
+                processor.Emit(OpCodes.Newobj, reflection.PatchSetFieldDelegateCtor);
+                processor.Emit(OpCodes.Callvirt, reflection.RegisterTypeStaticFieldAccessorMethod);
+            }
+            processor.Append(processor.Create(OpCodes.Ldsfld, ctx.ExtraFieldILTypeGenericDefinition));
+            processor.Append(processor.Create(OpCodes.Stloc, genericDefinition));
+            processor.Append(processor.Create(OpCodes.Ldloc, genericDefinition));
             processor.Append(processor.Create(OpCodes.Brfalse, elseMark));
             int gaCnt = ctx.DeclaringType.GenericParameters.Count;
             processor.Append(processor.Create(OpCodes.Ldc_I4_S, (sbyte)gaCnt));
@@ -1133,7 +1158,7 @@ namespace ILRuntime.Hybrid
                 processor.Append(processor.Create(OpCodes.Stelem_Any, reflection.ITypeType));
             }
 
-            processor.Append(processor.Create(OpCodes.Ldsfld, ctx.ExtraFieldILTypeGenericDefinition));
+            processor.Append(processor.Create(OpCodes.Ldloc, genericDefinition));
             processor.Append(processor.Create(OpCodes.Ldloc, kvArr));
             processor.Append(processor.Create(OpCodes.Callvirt, reflection.ILTypeMakeGenericInstanceMethod));
             processor.Append(processor.Create(OpCodes.Castclass, reflection.ILTypeType));
@@ -1179,7 +1204,7 @@ namespace ILRuntime.Hybrid
                 var cacheType = new TypeDefinition("", $"___@cache_{method.Name}_{methodInfo.Index}",
                     TypeAttributes.NestedAssembly | TypeAttributes.Sealed | TypeAttributes.Abstract,
                     module.TypeSystem.Object);
-                foreach (var gp in method.GenericParameters)
+                foreach (var gp in ctx.DeclaringType.GenericParameters.Concat(method.GenericParameters))
                 {
                     cacheType.GenericParameters.Add(new GenericParameter(gp.Name, cacheType));
                 }
@@ -1306,15 +1331,12 @@ namespace ILRuntime.Hybrid
                 processor.AppendInstruction(first, processor.Create(OpCodes.Call, baseMethod));
                 processor.AppendInstruction(first, processor.Create(OpCodes.Ret));
                 processor.AppendInstruction(first, callBaseMarker); 
-                processor.AppendInstruction(first, processor.Create(OpCodes.Ldarg_0));
-                processor.AppendInstruction(first, processor.Create(OpCodes.Ldc_I4_1));
-                processor.AppendInstruction(first, processor.Create(OpCodes.Stfld, invokingField));
             }
             processor.AppendInstruction(first, processor.Create(OpCodes.Ldsfld, appdomainField));
             if (method.HasGenericParameters)
             {
                 var cacheTypeInstance = methodCtx.GenericMethodCacheType.MakeGenericInstanceType(
-                    method.GenericParameters.ToArray());
+                    ctx.DeclaringType.GenericParameters.Cast<TypeReference>().Concat(method.GenericParameters).ToArray());
                 var cacheFieldRef = new FieldReference("method", reflection.IMethodType, cacheTypeInstance);
                 var useCache = processor.Create(OpCodes.Nop);
 
@@ -1405,14 +1427,15 @@ namespace ILRuntime.Hybrid
                 processor.AppendPushArgument(module, reflection, invokeCtx, p, paramIdx, first);
             }
 
-            processor.AppendInstruction(first, processor.Create(OpCodes.Ldloca, invokeCtx));
-            processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.InvocationCtxInvokeMethod));
+            var invokeStart = processor.Create(OpCodes.Ldloca, invokeCtx);
             if (isOverride)
             {
                 processor.AppendInstruction(first, processor.Create(OpCodes.Ldarg_0));
-                processor.AppendInstruction(first, processor.Create(OpCodes.Ldc_I4_0));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Ldc_I4_1));
                 processor.AppendInstruction(first, processor.Create(OpCodes.Stfld, invokingField));
             }
+            processor.AppendInstruction(first, invokeStart);
+            processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.InvocationCtxInvokeMethod));
 
             if (method.DeclaringType.IsValueType && !method.IsStatic)
             {
@@ -1439,8 +1462,38 @@ namespace ILRuntime.Hybrid
             {
                 processor.AppendReadReturnValue(module, method.ReturnType, reflection, invokeCtx, first);
             }
-            processor.AppendInstruction(first, processor.Create(OpCodes.Ldloca, invokeCtx));
-            processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.DisposeMethod));
+            if (isOverride)
+            {
+                VariableDefinition result = null;
+                if (hasReturn)
+                {
+                    result = new VariableDefinition(method.ReturnType);
+                    method.Body.Variables.Add(result);
+                    processor.AppendInstruction(first, processor.Create(OpCodes.Stloc, result));
+                }
+                var finallyStart = processor.Create(OpCodes.Ldarg_0);
+                var leaveTarget = hasReturn ? processor.Create(OpCodes.Ldloc, result) : processor.Create(OpCodes.Nop);
+                processor.AppendInstruction(first, processor.Create(OpCodes.Leave, leaveTarget));
+                processor.AppendInstruction(first, finallyStart);
+                processor.AppendInstruction(first, processor.Create(OpCodes.Ldc_I4_0));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Stfld, invokingField));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Ldloca, invokeCtx));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.DisposeMethod));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Endfinally));
+                processor.AppendInstruction(first, leaveTarget);
+                method.Body.ExceptionHandlers.Insert(0, new CecilExceptionHandler(CecilExceptionHandlerType.Finally)
+                {
+                    TryStart = invokeStart,
+                    TryEnd = finallyStart,
+                    HandlerStart = finallyStart,
+                    HandlerEnd = leaveTarget,
+                });
+            }
+            else
+            {
+                processor.AppendInstruction(first, processor.Create(OpCodes.Ldloca, invokeCtx));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.DisposeMethod));
+            }
             processor.AppendInstruction(first, processor.Create(OpCodes.Ret));
             processor.AppendInstruction(first, elseMarker);
 

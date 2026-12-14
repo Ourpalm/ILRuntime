@@ -51,6 +51,8 @@ namespace HotfixAOT
                 yield return i;
             foreach (var i in HotfixFieldDispatchTestCases.GetTestCases())
                 yield return i;
+            foreach (var i in HotfixInjectionTestCases.GetTestCases())
+                yield return i;
         }
     }
 }

@@ -357,6 +357,7 @@ namespace ILRuntime.Hybrid
                     var method = type.GetMethod(mi.Definition) as ILMethod;
                     if (method == null)
                         throw new Exception();
+                    var constructorInstructions = method.IsConstructor ? mi.Definition.Body.Instructions : null;
                     var body = method.Body;
                     mi.CodeBody = new OpCode[body.Length];
                     for (int idx = 0; idx < body.Length; idx++)
@@ -370,6 +371,17 @@ namespace ILRuntime.Hybrid
                             case OpCodeEnum.Ldvirtftn:
                             case OpCodeEnum.Callvirt:
                                 {
+                                    if (opcode.Code == OpCodeEnum.Call && constructorInstructions != null
+                                        && constructorInstructions[idx].Operand is MethodReference constructor
+                                        && constructor.Name == ".ctor"
+                                        && (constructor.DeclaringType.GetElementType().FullName == i.Definition.FullName
+                                            || constructor.DeclaringType.FullName == i.Definition.BaseType?.FullName))
+                                    {
+                                        // The injected constructor already ran the base or sibling constructor.
+                                        opcode.TokenInteger = 0;
+                                        opcode.TokenLong = constructor.Parameters.Count + 1;
+                                        break;
+                                    }
                                     var m = app.GetMethod(opcode.TokenInteger);
                                     if(m == null)
                                     {
