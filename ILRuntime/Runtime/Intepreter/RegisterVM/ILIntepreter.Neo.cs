@@ -3241,7 +3241,15 @@ namespace ILRuntime.Runtime.Intepreter
                                         targetRetRefBase = frameRefBase + ip->Operand3;
                                     }
 
-                                    if (!InvokeNeoPreparedCall(targetMethod, ref map, targetBase, mStack, frameRefBase,
+                                    // PrepareNeoCallFrame reserves refs only for non-delegate IL methods.
+                                    if (calleeRefBase >= 0 && !map.TemporaryResult && !map.ForwardResult)
+                                    {
+                                        ExecuteNeo((ILMethod)targetMethod, targetBase, retDstPtr, targetRetRefBase,
+                                            out unhandledException, calleeRefBase);
+                                        if (unhandledException)
+                                            return null;
+                                    }
+                                    else if (!InvokeNeoPreparedCall(targetMethod, ref map, targetBase, mStack, frameRefBase,
                                         retDstPtr, targetRetRefBase, out unhandledException, calleeRefBase, temporaryReturn))
                                         return null;
 
