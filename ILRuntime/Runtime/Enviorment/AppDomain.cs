@@ -82,6 +82,30 @@ namespace ILRuntime.Runtime.Enviorment
         List<IType> typesByIndex = new List<IType>();
         ThreadSafeDictionary<int, IType> mapTypeToken = new ThreadSafeDictionary<int, IType>();
         ThreadSafeDictionary<int, IMethod> mapMethod = new ThreadSafeDictionary<int, IMethod>();
+#if ENABLE_NEO_MODE
+        // Slot zero represents an ignored call (e.g. System.Object::.ctor).
+        readonly UncheckedList<IMethod> methodsByIndex = new UncheckedList<IMethod> { null };
+        readonly Dictionary<IMethod, int> methodIndices = new Dictionary<IMethod, int>(new ByReferenceKeyComparer<IMethod>());
+
+        internal IMethod[] NeoMethods => methodsByIndex.InnerArray;
+
+        internal int GetNeoMethodIndex(int tokenHash)
+        {
+            var method = GetMethod(tokenHash);
+            if (method == null)
+                return 0;
+            lock (methodsByIndex)
+            {
+                if (!methodIndices.TryGetValue(method, out int index))
+                {
+                    index = methodsByIndex.Count;
+                    methodsByIndex.Add(method);
+                    methodIndices.Add(method, index);
+                }
+                return index;
+            }
+        }
+#endif
         ThreadSafeDictionary<int, Exception> mapException = new ThreadSafeDictionary<int, Exception>();
         ThreadSafeDictionary<long, string> mapString = new ThreadSafeDictionary<long, string>();
         Dictionary<System.Reflection.MethodBase, CLRRedirectionDelegate> redirectMap = new Dictionary<System.Reflection.MethodBase, CLRRedirectionDelegate>();

@@ -1126,6 +1126,8 @@ namespace ILRuntime.Runtime.Intepreter
 
             ref readonly var nf = ref method.CompiledFrame;
             OpCodeR[] body = nf.NeoExecuteBody;
+            // All slots used by this body already exist and are never reused.
+            var methods = AppDomain.NeoMethods;
             CLRFieldAddressFallback lastBoxedField = null;
             AutoList mStack = stack.ManagedStack;
             int frameSize = nf.TotalStructSize;
@@ -2217,7 +2219,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 else if (ip->Operand == 1)
                                     token = AppDomain.GetType(ip->Operand2).ReflectionType;
                                 else if (ip->Operand == 2)
-                                    token = AppDomain.GetMethod(ip->Operand2) switch
+                                    token = methods[ip->Operand2] switch
                                     {
                                         ILMethod il => il.IsConstructor ? (System.Reflection.MethodBase)il.ReflectionConstructorInfo : il.ReflectionMethodInfo,
                                         CLRMethod clr => clr.IsConstructor ? (System.Reflection.MethodBase)clr.ConstructorInfo : clr.MethodInfo,
@@ -2230,7 +2232,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 break;
                             case OpCodeREnum.Ldftn:
                             case OpCodeREnum.Ldvirtftn:
-                                var function = AppDomain.GetMethod(ip->Operand2) ?? throw new MissingMethodException();
+                                var function = methods[ip->Operand2] ?? throw new MissingMethodException();
                                 if (code == OpCodeREnum.Ldvirtftn)
                                 {
                                     int receiver = *(int*)(frameBase + ip->SrcOffset);
@@ -3198,7 +3200,7 @@ namespace ILRuntime.Runtime.Intepreter
                             case OpCodeREnum.EventAdd:
                             case OpCodeREnum.EventRemove:
                                 {
-                                    var accessor = (ILMethod)AppDomain.GetMethod(ip->Operand2);
+                                    var accessor = (ILMethod)methods[ip->Operand2];
                                     int handlerOffset = ip->SrcOffset;
                                     var handler = ReadNeoReference(frameBase, ref handlerOffset, mStack);
                                     ILTypeInstance target;
@@ -3218,9 +3220,23 @@ namespace ILRuntime.Runtime.Intepreter
                                         : DelegateAdapter.RemoveDelegates(current, handler);
                                 }
                                 break;
+                            case OpCodeREnum.Call_CLR_Bound:
+                            case OpCodeREnum.Callvirt_CLR_Bound:
+                                {
+                                    var clr = (CLRMethod)methods[ip->Operand2];
+                                    CopyNeoCallArguments(ref nf.NeoCallParams[ip->Operand], frameBase, newEsp);
+                                    if (code == OpCodeREnum.Callvirt_CLR_Bound)
+                                        ReadNeoCallThis(ip, newEsp, mStack);
+
+                                    InvokeNeoRedirection(clr.RedirectionNeo, clr, false, newEsp, mStack,
+                                        ip->Register1 >= 0 ? frameBase + ip->DstOffset : null,
+                                        ip->Register1 >= 0 ? frameRefBase + ip->Operand3 : -1, -1);
+                                    ip++;
+                                    continue;
+                                }
                             case OpCodeREnum.Call:
                                 {
-                                    var targetMethod = AppDomain.GetMethod(ip->Operand2);
+                                    var targetMethod = methods[ip->Operand2];
                                     if (targetMethod == null)
                                     {
                                         ip++;
@@ -3258,7 +3274,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                             case OpCodeREnum.Newobj:
                                 {
-                                    var targetMethod = AppDomain.GetMethod(ip->Operand2);
+                                    var targetMethod = methods[ip->Operand2];
                                     if (targetMethod == null)
                                     {
                                         ip++;
@@ -3324,7 +3340,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                             case OpCodeREnum.Callvirt_IL:
                                 {
-                                    var targetMethod = AppDomain.GetMethod(ip->Operand2);
+                                    var targetMethod = methods[ip->Operand2];
                                     if (targetMethod == null)
                                     {
                                         ip++;
@@ -3361,7 +3377,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                             case OpCodeREnum.Callvirt_CLR:
                                 {
-                                    var targetMethod = AppDomain.GetMethod(ip->Operand2);
+                                    var targetMethod = methods[ip->Operand2];
                                     if (targetMethod == null)
                                     {
                                         ip++;
@@ -3384,7 +3400,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                             case OpCodeREnum.Callvirt:
                                 {
-                                    var targetMethod = AppDomain.GetMethod(ip->Operand2);
+                                    var targetMethod = methods[ip->Operand2];
                                     if (targetMethod == null)
                                     {
                                         ip++;

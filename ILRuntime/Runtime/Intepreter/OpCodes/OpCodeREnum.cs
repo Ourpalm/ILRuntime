@@ -1021,5 +1021,8 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
         Beq_Ref,
         Bne_Un_Ref,
         CheckCallReceiver,
+        // Executable Neo body only. Arguments retain the normal CLR binding ABI.
+        Call_CLR_Bound,
+        Callvirt_CLR_Bound,
     }
 }

@@ -583,6 +583,37 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 Console.WriteLine($"    {i}:{frame.NeoExecuteBody[i].ToString(method, isNeoMode: true)}");
             }
 #endif
+            // Only the executable copy uses indices. Inlining, async analysis and
+            // opcode formatting still consume method tokens.
+            foreach (ref var op in frame.NeoExecuteBody.AsSpan())
+            {
+                switch (op.Code)
+                {
+                    case OpCodeREnum.Call:
+                    case OpCodeREnum.Callvirt:
+                    case OpCodeREnum.Callvirt_IL:
+                    case OpCodeREnum.Callvirt_CLR:
+                    case OpCodeREnum.Newobj:
+                    case OpCodeREnum.EventAdd:
+                    case OpCodeREnum.EventRemove:
+                    case OpCodeREnum.Ldftn:
+                    case OpCodeREnum.Ldvirtftn:
+                    case OpCodeREnum.Ldtoken when op.Operand == 2:
+                        op.Operand2 = appdomain.GetNeoMethodIndex(op.Operand2);
+                        // Async result ownership is final only after AsyncTemporaries.Mark.
+                        if ((op.Code == OpCodeREnum.Call || op.Code == OpCodeREnum.Callvirt_CLR) &&
+                            appdomain.NeoMethods[op.Operand2] is CLRMethod clr &&
+                            !clr.IsDelegateInvoke && clr.RedirectionNeo != null)
+                        {
+                            ref var map = ref frame.NeoCallParams[op.Operand];
+                            if (map.ManagedArgumentCount == 0 && map.RedirectReceiverScratch.Size == 0 &&
+                                !map.TemporaryResult && !map.ForwardResult)
+                                op.Code = op.Code == OpCodeREnum.Call
+                                    ? OpCodeREnum.Call_CLR_Bound : OpCodeREnum.Callvirt_CLR_Bound;
+                        }
+                        break;
+                }
+            }
 #endif
 
         }
