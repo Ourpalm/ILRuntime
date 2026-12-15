@@ -1208,6 +1208,12 @@ namespace ILRuntime.Runtime.Intepreter
                 object otherObject = null;
                 Array array;
                 int sz, refCnt, srcIdx, dstIdx, srcRefOffset, dstRefOffset;
+                int targetRef, hash;
+                NeoValueOwner owner;
+                IMethod targetMethod, actualMethod;
+                ILMethod implementation;
+                int calleeRefBase, targetRetRefBase;
+                byte* retDstPtr;
                 // Ref Slot (managed pointer) working locals, shared across all
                 // ldloca/ldarga/ldflda/ldsflda/ldind/stind and Ref-Slot-receiver
                 // ldfld/stfld cases. Declared here (not per-case) for iOS/non-O3
@@ -1653,8 +1659,8 @@ namespace ILRuntime.Runtime.Intepreter
                                 {
                                     obj = fieldIns.ManagedObjects[ReferenceOffset(fieldIns.Type, dstIdx, fieldIns is ILTypeStaticInstance)];
                                 }
-                                else if (obj is NeoValueOwner loadedOwner)
-                                    obj = loadedOwner.References[ReferenceOffset(loadedOwner.Type, dstIdx)];
+                                else if ((owner = obj as NeoValueOwner) != null)
+                                    obj = owner.References[ReferenceOffset(owner.Type, dstIdx)];
                                 else if ((array = obj as Array) != null)
                                 {
                                     obj = array.GetValue(dstIdx);
@@ -1825,7 +1831,7 @@ namespace ILRuntime.Runtime.Intepreter
 #endif
                                 if (objIndex == -1)
                                 {
-                                    int targetRef = FrameReferenceIndex(dstIdx);
+                                    targetRef = FrameReferenceIndex(dstIdx);
                                     mStack[targetRef] = srcIdx < 0 ? null : mStack[srcIdx];
                                     Unsafe.WriteUnaligned(ref ResolveNeoFrameTarget(stackBase, dstIdx), srcIdx < 0 ? -1 : targetRef);
                                 }
@@ -1833,11 +1839,11 @@ namespace ILRuntime.Runtime.Intepreter
                                 {
                                     fieldIns.ManagedObjects[ReferenceOffset(fieldIns.Type, dstIdx, fieldIns is ILTypeStaticInstance)] = srcIdx < 0 ? null : mStack[srcIdx];
                                 }
-                                else if (obj is NeoValueOwner storedOwner)
+                                else if ((owner = obj as NeoValueOwner) != null)
                                 {
-                                    int root = ReferenceOffset(storedOwner.Type, dstIdx);
-                                    storedOwner.References[root] = srcIdx < 0 ? null : mStack[srcIdx];
-                                    Unsafe.WriteUnaligned(ref storedOwner.Bytes[dstIdx], srcIdx < 0 ? -1 : root);
+                                    int root = ReferenceOffset(owner.Type, dstIdx);
+                                    owner.References[root] = srcIdx < 0 ? null : mStack[srcIdx];
+                                    Unsafe.WriteUnaligned(ref owner.Bytes[dstIdx], srcIdx < 0 ? -1 : root);
                                 }
                                 else if ((array = obj as Array) != null)
                                     StoreNeoArrayIndirect(array, dstIdx, code, frameBase + ip->SrcOffset, mStack);
@@ -2011,9 +2017,9 @@ namespace ILRuntime.Runtime.Intepreter
                                 t = loadLayout.Type;
                                 if (t is ILType { IsValueType: true })
                                 {
-                                    var element = (ILTypeInstance)otherObject;
-                                    fixed (byte* bytes = element.Primitives)
-                                        CopyNeoValue(loadLayout, bytes, element.ManagedObjects, 0,
+                                    ins = (ILTypeInstance)otherObject;
+                                    fixed (byte* bytes = ins.Primitives)
+                                        CopyNeoValue(loadLayout, bytes, ins.ManagedObjects, 0,
                                             frameBase + ip->DstOffset, mStack, frameRefBase + ip->Operand3);
                                 }
                                 else if (!t.IsValueType)
@@ -2127,10 +2133,10 @@ namespace ILRuntime.Runtime.Intepreter
                                 t = storeLayout.Type;
                                 if (t is ILType { IsValueType: true })
                                 {
-                                    var element = ((ILTypeInstance[])array)[sz];
-                                    fixed (byte* bytes = element.Primitives)
+                                    ins = ((ILTypeInstance[])array)[sz];
+                                    fixed (byte* bytes = ins.Primitives)
                                         CopyNeoValue(storeLayout, frameBase + ip->OperandOffset, mStack,
-                                            frameRefBase + ip->Operand3, bytes, element.ManagedObjects, 0);
+                                            frameRefBase + ip->Operand3, bytes, ins.ManagedObjects, 0);
                                 }
                                 else if (!t.IsValueType)
                                 {
@@ -3236,20 +3242,18 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                             case OpCodeREnum.Call:
                                 {
-                                    var targetMethod = methods[ip->Operand2];
+                                    targetMethod = methods[ip->Operand2];
                                     if (targetMethod == null)
                                     {
                                         ip++;
                                         continue;
                                     }
 
-                                    int callParamIdx = ip->Operand;
-                                    ref var map = ref nf.NeoCallParams[callParamIdx];
-                                    byte* targetBase = newEsp;
-                                    int calleeRefBase = PrepareNeoCallFrame(ref map, mStack, frameBase, targetBase, frameRefBase, targetMethod);
+                                    ref var map = ref nf.NeoCallParams[ip->Operand];
+                                    calleeRefBase = PrepareNeoCallFrame(ref map, mStack, frameBase, newEsp, frameRefBase, targetMethod);
 
-                                    byte* retDstPtr = null;
-                                    int targetRetRefBase = -1;
+                                    retDstPtr = null;
+                                    targetRetRefBase = -1;
 
                                     if (ip->Register1 >= 0)
                                     {
@@ -3260,12 +3264,12 @@ namespace ILRuntime.Runtime.Intepreter
                                     // PrepareNeoCallFrame reserves refs only for non-delegate IL methods.
                                     if (calleeRefBase >= 0 && !map.TemporaryResult && !map.ForwardResult)
                                     {
-                                        ExecuteNeo((ILMethod)targetMethod, targetBase, retDstPtr, targetRetRefBase,
+                                        ExecuteNeo((ILMethod)targetMethod, newEsp, retDstPtr, targetRetRefBase,
                                             out unhandledException, calleeRefBase);
                                         if (unhandledException)
                                             return null;
                                     }
-                                    else if (!InvokeNeoPreparedCall(targetMethod, ref map, targetBase, mStack, frameRefBase,
+                                    else if (!InvokeNeoPreparedCall(targetMethod, ref map, newEsp, mStack, frameRefBase,
                                         retDstPtr, targetRetRefBase, out unhandledException, calleeRefBase, temporaryReturn))
                                         return null;
 
@@ -3274,17 +3278,17 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                             case OpCodeREnum.Newobj:
                                 {
-                                    var targetMethod = methods[ip->Operand2];
+                                    targetMethod = methods[ip->Operand2];
                                     if (targetMethod == null)
                                     {
                                         ip++;
                                         continue;
                                     }
 
+                                    ref var map = ref nf.NeoCallParams[ip->Operand];
                                     if (targetMethod.DeclearingType.IsDelegate)
                                     {
-                                        ref var delegateArguments = ref nf.NeoCallParams[ip->Operand];
-                                        CopyNeoCallArguments(ref delegateArguments, frameBase, newEsp);
+                                        CopyNeoCallArguments(ref map, frameBase, newEsp);
                                         int offset = sizeof(int);
                                         var instance = ReadNeoReference(newEsp, ref offset, mStack);
                                         var target = (IMethod)ReadNeoReference(newEsp, ref offset, mStack);
@@ -3295,8 +3299,7 @@ namespace ILRuntime.Runtime.Intepreter
                                     }
                                     if (targetMethod.DeclearingType.IsValueType)
                                     {
-                                        ref var valueMap = ref nf.NeoCallParams[ip->Operand];
-                                        if (!InvokeNeoValueConstructor(targetMethod, ref valueMap, frameBase, newEsp, frameRefBase,
+                                        if (!InvokeNeoValueConstructor(targetMethod, ref map, frameBase, newEsp, frameRefBase,
                                             frameBase + ip->DstOffset, frameRefBase + ip->Operand3, mStack, out unhandledException))
                                             return null;
                                         ip++;
@@ -3304,34 +3307,30 @@ namespace ILRuntime.Runtime.Intepreter
                                     }
                                     if (targetMethod is CLRMethod clrConstructor)
                                     {
-                                        ref var clrMap = ref nf.NeoCallParams[ip->Operand];
-                                        InvokeNeoClrConstructor(clrConstructor, ref clrMap, frameBase, newEsp,
+                                        InvokeNeoClrConstructor(clrConstructor, ref map, frameBase, newEsp,
                                             mStack, frameRefBase, frameBase + ip->DstOffset, frameRefBase + ip->Operand3);
                                         ip++;
                                         continue;
                                     }
 
-                                    var newobjType = targetMethod.DeclearingType as ILType;
-                                    if (newobjType == null)
+                                    ilType = targetMethod.DeclearingType as ILType;
+                                    if (ilType == null)
                                         throw new NotSupportedException("Neo Newobj has an unsupported declaring type.");
                                     dstRefOffset = ip->Operand3;
                                     int newobjDstIdx = frameRefBase + dstRefOffset;
 
-                                    int callParamIdx = ip->Operand;
-                                    ref var map = ref nf.NeoCallParams[callParamIdx];
-                                    byte* targetBase = newEsp;
 
                                     // The result register can alias a constructor argument.
                                     // Root this in the callee until construction succeeds.
-                                    ins = newobjType.Instantiate(false);
-                                    int calleeRefBase = mStack.Count;
+                                    ins = ilType.Instantiate(false);
+                                    calleeRefBase = mStack.Count;
                                     mStack.ExpandBySize(((ILMethod)targetMethod).CompiledFrame.TotalRefSize);
                                     mStack[calleeRefBase] = ins;
-                                    *(int*)targetBase = calleeRefBase;
-                                    CopyNeoCallArguments(ref map, frameBase, targetBase);
+                                    *(int*)newEsp = calleeRefBase;
+                                    CopyNeoCallArguments(ref map, frameBase, newEsp);
                                     CopyNeoCallRefs(ref map, mStack, frameRefBase, calleeRefBase);
-                                    CopyNeoCallValues(ref map, targetBase, mStack, frameRefBase, calleeRefBase);
-                                    if (!InvokeNeoCallTarget(targetMethod, true, targetBase, mStack, null, -1, out unhandledException, calleeRefBase))
+                                    CopyNeoCallValues(ref map, newEsp, mStack, frameRefBase, calleeRefBase);
+                                    if (!InvokeNeoCallTarget(targetMethod, true, newEsp, mStack, null, -1, out unhandledException, calleeRefBase))
                                         return null;
                                     CommitNeoReferenceResult(frameBase + ip->DstOffset, mStack, newobjDstIdx, ins);
 
@@ -3340,35 +3339,34 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                             case OpCodeREnum.Callvirt_IL:
                                 {
-                                    var targetMethod = methods[ip->Operand2];
+                                    targetMethod = methods[ip->Operand2];
                                     if (targetMethod == null)
                                     {
                                         ip++;
                                         continue;
                                     }
 
-                                    int callParamIdx = ip->Operand;
-                                    ref var map = ref nf.NeoCallParams[callParamIdx];
-                                    byte* targetBase = newEsp;
-                                    CopyNeoCallArguments(ref map, frameBase, targetBase);
+                                    ref var map = ref nf.NeoCallParams[ip->Operand];
+                                    CopyNeoCallArguments(ref map, frameBase, newEsp);
 
-                                    byte* retDstPtr = ip->Register1 >= 0 ? frameBase + ip->DstOffset : null;
-                                    int targetRetRefBase = ip->Register1 >= 0 ? frameRefBase + ip->Operand3 : -1;
-                                    IMethod actualMethod = targetMethod.IsDelegateInvoke ? targetMethod :
-                                        ResolveNeoCallvirtILTarget(ip, targetMethod, targetBase, mStack);
+                                    retDstPtr = ip->Register1 >= 0 ? frameBase + ip->DstOffset : null;
+                                    targetRetRefBase = ip->Register1 >= 0 ? frameRefBase + ip->Operand3 : -1;
+                                    actualMethod = targetMethod.IsDelegateInvoke ? targetMethod :
+                                        ResolveNeoCallvirtILTarget(ip, targetMethod, newEsp, mStack);
 
                                     // Ref allocation is deferred until after virtual dispatch since
                                     // the actual callee's TotalRefSize can differ from targetMethod's.
-                                    int calleeRefBase = -1;
-                                    if (actualMethod is ILMethod ilmCallvirt && !ilmCallvirt.IsDelegateInvoke)
+                                    calleeRefBase = -1;
+                                    implementation = actualMethod as ILMethod;
+                                    if (implementation != null && !implementation.IsDelegateInvoke)
                                     {
                                         calleeRefBase = mStack.Count;
-                                        mStack.ExpandBySize(ilmCallvirt.CompiledFrame.TotalRefSize);
+                                        mStack.ExpandBySize(implementation.CompiledFrame.TotalRefSize);
                                         CopyNeoCallRefs(ref map, mStack, frameRefBase, calleeRefBase);
-                                        CopyNeoCallValues(ref map, targetBase, mStack, frameRefBase, calleeRefBase);
+                                        CopyNeoCallValues(ref map, newEsp, mStack, frameRefBase, calleeRefBase);
                                     }
 
-                                    if (!InvokeNeoPreparedCall(actualMethod, ref map, targetBase, mStack, frameRefBase,
+                                    if (!InvokeNeoPreparedCall(actualMethod, ref map, newEsp, mStack, frameRefBase,
                                         retDstPtr, targetRetRefBase, out unhandledException, calleeRefBase))
                                         return null;
 
@@ -3377,22 +3375,20 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                             case OpCodeREnum.Callvirt_CLR:
                                 {
-                                    var targetMethod = methods[ip->Operand2];
+                                    targetMethod = methods[ip->Operand2];
                                     if (targetMethod == null)
                                     {
                                         ip++;
                                         continue;
                                     }
 
-                                    int callParamIdx = ip->Operand;
-                                    ref var map = ref nf.NeoCallParams[callParamIdx];
-                                    byte* targetBase = newEsp;
-                                    CopyNeoCallArguments(ref map, frameBase, targetBase);
+                                    ref var map = ref nf.NeoCallParams[ip->Operand];
+                                    CopyNeoCallArguments(ref map, frameBase, newEsp);
 
-                                    byte* retDstPtr = ip->Register1 >= 0 ? frameBase + ip->DstOffset : null;
-                                    int targetRetRefBase = ip->Register1 >= 0 ? frameRefBase + ip->Operand3 : -1;
-                                    CLRMethod clrMethod = ResolveNeoCallvirtCLRTarget(ip, targetMethod, targetBase, mStack);
-                                    InvokeNeoPreparedCall(clrMethod, ref map, targetBase, mStack, frameRefBase,
+                                    retDstPtr = ip->Register1 >= 0 ? frameBase + ip->DstOffset : null;
+                                    targetRetRefBase = ip->Register1 >= 0 ? frameRefBase + ip->Operand3 : -1;
+                                    CLRMethod clrMethod = ResolveNeoCallvirtCLRTarget(ip, targetMethod, newEsp, mStack);
+                                    InvokeNeoPreparedCall(clrMethod, ref map, newEsp, mStack, frameRefBase,
                                         retDstPtr, targetRetRefBase, out unhandledException, -1);
 
                                     ip++;
@@ -3400,29 +3396,27 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                             case OpCodeREnum.Callvirt:
                                 {
-                                    var targetMethod = methods[ip->Operand2];
+                                    targetMethod = methods[ip->Operand2];
                                     if (targetMethod == null)
                                     {
                                         ip++;
                                         continue;
                                     }
 
-                                    int callParamIdx = ip->Operand;
-                                    ref var map = ref nf.NeoCallParams[callParamIdx];
-                                    byte* targetBase = newEsp;
-                                    CopyNeoCallArguments(ref map, frameBase, targetBase);
+                                    ref var map = ref nf.NeoCallParams[ip->Operand];
+                                    CopyNeoCallArguments(ref map, frameBase, newEsp);
 
-                                    byte* retDstPtr = ip->Register1 >= 0 ? frameBase + ip->DstOffset : null;
-                                    int targetRetRefBase = ip->Register1 >= 0 ? frameRefBase + ip->Operand3 : -1;
-                                    IMethod actualMethod = targetMethod.IsDelegateInvoke ? targetMethod :
-                                        ResolveNeoGenericCallvirtTarget(ip, targetMethod, targetBase, mStack);
+                                    retDstPtr = ip->Register1 >= 0 ? frameBase + ip->DstOffset : null;
+                                    targetRetRefBase = ip->Register1 >= 0 ? frameRefBase + ip->Operand3 : -1;
+                                    actualMethod = targetMethod.IsDelegateInvoke ? targetMethod :
+                                        ResolveNeoGenericCallvirtTarget(ip, targetMethod, newEsp, mStack);
 
-                                    var implementation = actualMethod as ILMethod;
+                                    implementation = actualMethod as ILMethod;
                                     if (map.InterfaceSources != null && implementation != null &&
                                         (implementation.DeclearingType.IsValueType || targetMethod is CLRMethod))
                                     {
                                         // A boxed struct needs an 8-byte ref this, unlike the interface's object slot.
-                                        int receiver = *(int*)targetBase;
+                                        int receiver = *(int*)newEsp;
                                         int start = (int)(newEsp - stackBase);
                                         using (var call = InvocationFrame.Begin(this, implementation, start))
                                         {
@@ -3441,16 +3435,16 @@ namespace ILRuntime.Runtime.Intepreter
 
                                     // Ref allocation is deferred until after virtual dispatch since
                                     // the actual callee's TotalRefSize can differ from targetMethod's.
-                                    int calleeRefBase = -1;
-                                    if (actualMethod is ILMethod ilmGeneric && !ilmGeneric.IsDelegateInvoke)
+                                    calleeRefBase = -1;
+                                    if (implementation != null && !implementation.IsDelegateInvoke)
                                     {
                                         calleeRefBase = mStack.Count;
-                                        mStack.ExpandBySize(ilmGeneric.CompiledFrame.TotalRefSize);
+                                        mStack.ExpandBySize(implementation.CompiledFrame.TotalRefSize);
                                         CopyNeoCallRefs(ref map, mStack, frameRefBase, calleeRefBase);
-                                        CopyNeoCallValues(ref map, targetBase, mStack, frameRefBase, calleeRefBase);
+                                        CopyNeoCallValues(ref map, newEsp, mStack, frameRefBase, calleeRefBase);
                                     }
 
-                                    if (!InvokeNeoPreparedCall(actualMethod, ref map, targetBase, mStack, frameRefBase,
+                                    if (!InvokeNeoPreparedCall(actualMethod, ref map, newEsp, mStack, frameRefBase,
                                         retDstPtr, targetRetRefBase, out unhandledException, calleeRefBase))
                                         return null;
 
@@ -3605,27 +3599,27 @@ namespace ILRuntime.Runtime.Intepreter
                                 else
                                 {
                                     // CLR value type Box. Dispatch by StructStorage classification.
-                                    var clrTypeBox = t as ILRuntime.CLR.TypeSystem.CLRType;
-                                    if (clrTypeBox == null)
+                                    clrType = t as CLRType;
+                                    if (clrType == null)
                                         throw new NotImplementedException("Neo Box on non-IL, non-CLRType target.");
-                                    if (clrTypeBox.IsPrimitive)
+                                    if (clrType.IsPrimitive)
                                     {
-                                        object boxed = ReadNeoPrimitive(frameBase + ip->SrcOffset, clrTypeBox);
+                                        obj = ReadNeoPrimitive(frameBase + ip->SrcOffset, clrType);
                                         dstIdx = frameRefBase + dstRefOffset;
-                                        mStack[dstIdx] = boxed;
+                                        mStack[dstIdx] = obj;
                                         *(int*)(frameBase + ip->DstOffset) = dstIdx;
                                     }
-                                    else if (clrTypeBox.StructStorage == ILRuntime.CLR.TypeSystem.StructStorage.Inline)
+                                    else if (clrType.StructStorage == ILRuntime.CLR.TypeSystem.StructStorage.Inline)
                                     {
                                         // Framework-uniform Inline → boxed: iterate declared fields, read each
                                         // from the frame layout (primitive by offset, reference by mStack index),
                                         // and reflectively set it on a freshly-boxed CLR instance.
-                                        object boxed = clrTypeBox.CreateDefaultInstance();
-                                        CopyFrameToBoxedClrObject(boxed, clrTypeBox,
+                                        obj = clrType.CreateDefaultInstance();
+                                        CopyFrameToBoxedClrObject(obj, clrType,
                                                                   frameBase + ip->SrcOffset,
                                                                   mStack, frameRefBase + srcRefOffset);
                                         dstIdx = frameRefBase + dstRefOffset;
-                                        mStack[dstIdx] = boxed;
+                                        mStack[dstIdx] = obj;
                                         *(int*)(frameBase + ip->DstOffset) = dstIdx;
                                     }
                                     else
@@ -4006,8 +4000,8 @@ namespace ILRuntime.Runtime.Intepreter
                                     {
                                         obj = fieldIns.ManagedObjects[ReferenceOffset(fieldIns.Type, dstIdx, fieldIns is ILTypeStaticInstance) + ip->Operand3];
                                     }
-                                    else if (obj is NeoValueOwner nullableOwner)
-                                        obj = nullableOwner.References[ReferenceOffset(nullableOwner.Type, dstIdx) + ip->Operand3];
+                                    else if ((owner = obj as NeoValueOwner) != null)
+                                        obj = owner.References[ReferenceOffset(owner.Type, dstIdx) + ip->Operand3];
                                     else
                                     {
                                         obj = clrType.GetFieldValue(FieldHash(clrType, ip->Operand2), obj);
@@ -4362,22 +4356,22 @@ namespace ILRuntime.Runtime.Intepreter
                                         out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
                                     if (objIndex == -1)
                                     {
-                                        int targetRef = FrameReferenceIndex(dstIdx) + ip->Operand3;
+                                        targetRef = FrameReferenceIndex(dstIdx) + ip->Operand3;
                                         mStack[targetRef] = srcObj;
                                         Unsafe.WriteUnaligned(ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2), srcObj == null ? -1 : targetRef);
                                     }
                                     else if (fieldIns != null)
                                     {
-                                        int targetRef = ReferenceOffset(fieldIns.Type, dstIdx, fieldIns is ILTypeStaticInstance) + ip->Operand3;
+                                        targetRef = ReferenceOffset(fieldIns.Type, dstIdx, fieldIns is ILTypeStaticInstance) + ip->Operand3;
                                         fieldIns.ManagedObjects[targetRef] = srcObj;
                                         Unsafe.WriteUnaligned(ref ResolveNeoILTarget(fieldIns, dstIdx + ip->Operand2),
                                             srcObj == null ? -1 : targetRef);
                                     }
-                                    else if (obj is NeoValueOwner nullableOwner)
+                                    else if ((owner = obj as NeoValueOwner) != null)
                                     {
-                                        int targetRef = ReferenceOffset(nullableOwner.Type, dstIdx) + ip->Operand3;
-                                        nullableOwner.References[targetRef] = srcObj;
-                                        Unsafe.WriteUnaligned(ref nullableOwner.Bytes[dstIdx + ip->Operand2], srcObj == null ? -1 : targetRef);
+                                        targetRef = ReferenceOffset(owner.Type, dstIdx) + ip->Operand3;
+                                        owner.References[targetRef] = srcObj;
+                                        Unsafe.WriteUnaligned(ref owner.Bytes[dstIdx + ip->Operand2], srcObj == null ? -1 : targetRef);
                                     }
                                     else
                                     {
@@ -4447,18 +4441,18 @@ namespace ILRuntime.Runtime.Intepreter
                                         if (refCnt > 0)
                                             fieldIns.ManagedObjects.CopyTo(ReferenceOffset(fieldIns.Type, dstRefOffset, fieldIns is ILTypeStaticInstance) + (ip->Operand3 & 0xFFFF), mStack, frameRefBase + srcIdx, refCnt);
                                     }
-                                    else if (obj is NeoValueOwner nullableOwner)
+                                    else if ((owner = obj as NeoValueOwner) != null)
                                     {
                                         if (sz > 0)
                                             Unsafe.CopyBlockUnaligned(ref *(frameBase + ip->DstOffset),
-                                                ref nullableOwner.Bytes[dstRefOffset + srcRefOffset], (uint)sz);
+                                                ref owner.Bytes[dstRefOffset + srcRefOffset], (uint)sz);
                                         if (refCnt > 0)
-                                            nullableOwner.References.CopyTo(ReferenceOffset(nullableOwner.Type, dstRefOffset) + (ip->Operand3 & 0xFFFF),
+                                            owner.References.CopyTo(ReferenceOffset(owner.Type, dstRefOffset) + (ip->Operand3 & 0xFFFF),
                                                 mStack, frameRefBase + srcIdx, refCnt);
                                     }
                                     else
                                     {
-                                        int hash = FieldHash(clrType, srcRefOffset);
+                                        hash = FieldHash(clrType, srcRefOffset);
                                         t = AppDomain.GetType(clrType.Fields[hash].FieldType);
                                         WriteValue(frameBase + ip->DstOffset, t, clrType.GetFieldValue(hash, obj), mStack, frameRefBase + srcIdx);
                                     }
@@ -4521,18 +4515,18 @@ namespace ILRuntime.Runtime.Intepreter
                                         if (refCnt > 0)
                                             mStack.CopyTo(frameRefBase + srcIdx, fieldIns.ManagedObjects, ReferenceOffset(fieldIns.Type, dstRefOffset, fieldIns is ILTypeStaticInstance) + (ip->Operand3 & 0xFFFF), refCnt);
                                     }
-                                    else if (obj is NeoValueOwner nullableOwner)
+                                    else if ((owner = obj as NeoValueOwner) != null)
                                     {
                                         if (sz > 0)
-                                            Unsafe.CopyBlockUnaligned(ref nullableOwner.Bytes[dstRefOffset + srcRefOffset],
+                                            Unsafe.CopyBlockUnaligned(ref owner.Bytes[dstRefOffset + srcRefOffset],
                                                 ref *(frameBase + ip->SrcOffset), (uint)sz);
                                         if (refCnt > 0)
-                                            mStack.CopyTo(frameRefBase + srcIdx, nullableOwner.References,
-                                                ReferenceOffset(nullableOwner.Type, dstRefOffset) + (ip->Operand3 & 0xFFFF), refCnt);
+                                            mStack.CopyTo(frameRefBase + srcIdx, owner.References,
+                                                ReferenceOffset(owner.Type, dstRefOffset) + (ip->Operand3 & 0xFFFF), refCnt);
                                     }
                                     else
                                     {
-                                        int hash = FieldHash(clrType, srcRefOffset);
+                                        hash = FieldHash(clrType, srcRefOffset);
                                         t = AppDomain.GetType(clrType.Fields[hash].FieldType);
                                         clrType.SetFieldValue(hash, ref obj, ReadValue(frameBase + ip->SrcOffset, t, mStack, frameRefBase + srcIdx));
                                         CommitFieldReceiver(mStack, objIndex, dstRefOffset, obj);
@@ -4575,7 +4569,7 @@ namespace ILRuntime.Runtime.Intepreter
                                         WriteNullable(frameBase + ip->DstOffset, unboxedNullable, obj, mStack, frameRefBase + dstRefOffset);
                                     else
                                     {
-                                        var owner = new NeoValueOwner(unboxedNullable, unboxedNullable.NeoValueLayout);
+                                        owner = new NeoValueOwner(unboxedNullable, unboxedNullable.NeoValueLayout);
                                         fixed (byte* bytes = owner.Bytes)
                                             WriteNullable(bytes, unboxedNullable, obj, owner.References, 0);
                                         int anchor = frameRefBase + dstRefOffset;
@@ -4645,28 +4639,28 @@ namespace ILRuntime.Runtime.Intepreter
                                 else
                                 {
                                     // CLR value type Unbox / Unbox_Any. Dispatch by StructStorage classification.
-                                    var clrTypeUnbox = t as ILRuntime.CLR.TypeSystem.CLRType;
-                                    if (clrTypeUnbox == null)
+                                    clrType = t as CLRType;
+                                    if (clrType == null)
                                         throw new NotImplementedException("Neo Unbox on non-IL, non-CLRType target.");
                                     // Type check: the boxed CLR object must be assignable to the requested type.
                                     var enumValue = obj as ILEnumTypeInstance;
-                                    if (enumValue != null && enumValue.Type.FieldTypes[0] == clrTypeUnbox)
+                                    if (enumValue != null && enumValue.Type.FieldTypes[0] == clrType)
                                     {
                                         fixed (byte* data = enumValue.Primitives)
                                             Unsafe.CopyBlockUnaligned(frameBase + ip->DstOffset, data, (uint)enumValue.Primitives.Length);
                                         break;
                                     }
-                                    if (!clrTypeUnbox.TypeForCLR.IsInstanceOfType(obj))
+                                    if (!clrType.TypeForCLR.IsInstanceOfType(obj))
                                         throw new InvalidCastException();
-                                    if (clrTypeUnbox.IsPrimitive)
+                                    if (clrType.IsPrimitive)
                                     {
-                                        WriteNeoPrimitive(frameBase + ip->DstOffset, clrTypeUnbox, obj);
+                                        WriteNeoPrimitive(frameBase + ip->DstOffset, clrType, obj);
                                     }
-                                    else if (clrTypeUnbox.StructStorage == ILRuntime.CLR.TypeSystem.StructStorage.Inline)
+                                    else if (clrType.StructStorage == ILRuntime.CLR.TypeSystem.StructStorage.Inline)
                                     {
                                         // Framework-uniform boxed → Inline: iterate declared fields, read each
                                         // from the boxed CLR object via reflection, write into the frame view.
-                                        CopyBoxedClrObjectToFrame(obj, clrTypeUnbox,
+                                        CopyBoxedClrObjectToFrame(obj, clrType,
                                                                   frameBase + ip->DstOffset,
                                                                   mStack, frameRefBase + dstRefOffset);
                                     }
