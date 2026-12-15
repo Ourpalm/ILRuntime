@@ -1020,5 +1020,6 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
         EventRemove,
         Beq_Ref,
         Bne_Un_Ref,
+        CheckCallReceiver,
     }
 }

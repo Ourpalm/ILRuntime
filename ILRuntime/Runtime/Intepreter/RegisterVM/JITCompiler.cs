@@ -1239,6 +1239,16 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             if (m.ReturnType is CLRType && m.ReturnType.TypeForCLR == typeof(ILTypeInstance))
                                 unboxResult = GetNeoGenericStruct(call, call.ReturnType);
                         }
+                        if (!hasConstrained && op.Code == OpCodeREnum.Callvirt &&
+                            m is ILMethod fixedTarget && HasFixedVirtualTarget(fixedTarget))
+                        {
+#if DEBUG
+                            // Only Debug checks the receiver before a devirtualized method runs.
+                            block.InstructionMapping.Add(lst.Count, new RegisterVMSymbol { Instruction = ins, Method = method });
+                            lst.Add(new OpCodeR { Code = OpCodeREnum.CheckCallReceiver, Register1 = (short)(baseRegIdx - pCnt) });
+#endif
+                            op.Code = OpCodeREnum.Call;
+                        }
 #endif
                         bool needInline = canInline && !hasConstrained;
                         if (needInline)
@@ -1687,7 +1697,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 appdomain.CacheType(fieldType);
                                 op.Operand = fieldType.GetHashCode();
                             }
-                            op.Operand4 = type.IsValueType && !type.IsEnum ? 1 : 0;
+                            op.Operand4 = NeoFieldReceiverKind(type);
                         }
                         else
                         {
@@ -1766,7 +1776,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             }
                             // Candidate only; the receiver slot layout decides the
                             // final heap / inline / Ref Slot variant during lowering.
-                            op.Operand4 = (type.IsValueType && !type.IsEnum) ? 1 : 0;
+                            op.Operand4 = NeoFieldReceiverKind(type);
                         }
                         else if (type is CLRType clrRecvT2 && clrRecvT2.StructStorage == StructStorage.Inline)
                         {
@@ -1927,12 +1937,14 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     isILMethod = !m.IsDelegateInvoke;
                     var ilm = (ILMethod)m;
                     bool noJIT = (ilm.JITFlags & ILRuntimeJITFlags.NoJIT) != ILRuntimeJITFlags.None;
+                    bool fixedTarget = !ilm.IsVirtual;
 #if ENABLE_NEO_MODE
                     noJIT |= ilm.Definition.NoInlining;
+                    fixedTarget |= HasFixedVirtualTarget(ilm);
 #endif
                     bool forceInline = (ilm.JITFlags & ILRuntimeJITFlags.ForceInline) != ILRuntimeJITFlags.None;
                     bool hasExceptionHandler = ilm.Definition.HasBody && ilm.Definition.Body.HasExceptionHandlers;
-                    if (!ilm.IsDelegateInvoke && !ilm.IsVirtual && !noJIT && !hasExceptionHandler && !ilm.Compiling && !ilm.IsEventAdd && !ilm.IsEventRemove)
+                    if (!ilm.IsDelegateInvoke && fixedTarget && !noJIT && !hasExceptionHandler && !ilm.Compiling && !ilm.IsEventAdd && !ilm.IsEventRemove)
                     {
                         var def = ilm.Definition;
                         if (!def.HasBody || forceInline)

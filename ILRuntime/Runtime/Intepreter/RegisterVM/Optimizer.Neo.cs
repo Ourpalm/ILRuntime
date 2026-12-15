@@ -692,7 +692,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             }
                             op.DstOffset = (ushort)localInfos[r1].Offset;
                             op.SrcOffset = (ushort)localInfos[r2].Offset;
-                            // Ldfld/Stfld receiver 三态编码（design §2.5 / §15，Step 12b）：
+                            // Ldfld/Stfld receiver encoding (Ref Slots take precedence over declaring type):
+                            //   ILHeapReceiver → statically known IL class
                             //   Operand4 == 0  → heap mStack index
                             //   Operand4 >  0  → same-frame inline direct，值 = receiver struct 的 RefOffset + 1
                             //   Operand4 <  0  → Ref-Slot receiver，值 = -1 - receiverStructRefOffset
@@ -701,7 +702,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 op.Operand4 = -1 - localInfos[r2].RefOffset;
                             else if (op.Operand4 == 1)
                                 op.Operand4 = localInfos[r2].RefOffset + 1;
-                            else
+                            else if (op.Operand4 != OpCodeR.ILHeapReceiver)
                                 op.Operand4 = 0;
                         }
                         break;
@@ -746,7 +747,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 op.Operand4 = -1 - localInfos[r1].RefOffset;
                             else if (op.Operand4 == 1)
                                 op.Operand4 = localInfos[r1].RefOffset + 1;
-                            else
+                            else if (op.Operand4 != OpCodeR.ILHeapReceiver)
                                 op.Operand4 = 0;
                         }
                         break;
@@ -771,6 +772,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         LowerR1(ref op, localInfos);
                         break;
                     case OpCodeREnum.Switch:
+                    case OpCodeREnum.CheckCallReceiver:
                     case OpCodeREnum.Throw:
                         LowerR1(ref op, localInfos);
                         break;

@@ -1231,6 +1231,11 @@ namespace ILRuntime.Runtime.Intepreter
                             case OpCodeREnum.EnterCatch:
                                 // The dispatcher has already supplied the implicit catch input.
                                 break;
+                            case OpCodeREnum.CheckCallReceiver:
+                                srcIdx = *(int*)(frameBase + ip->DstOffset);
+                                if ((uint)srcIdx >= (uint)mStack.Count || mStack[srcIdx] == null)
+                                    throw new NullReferenceException("Neo callvirt this is null.");
+                                break;
                             case OpCodeREnum.Throw:
                                 srcIdx = *(int*)(frameBase + ip->DstOffset);
                                 throw srcIdx < 0 || mStack[srcIdx] == null
@@ -3690,7 +3695,13 @@ namespace ILRuntime.Runtime.Intepreter
                                     break;
                                 }
                             case OpCodeREnum.Ldfld_I1:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                                    *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<sbyte>(
+                                        ref ins.Primitives[ip->Operand2]);
+                                }
+                                else if (ip->Operand4 > 0)
                                     *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<sbyte>(
                                         ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
                                 else
@@ -3713,7 +3724,13 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Ldfld_U1:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                                    *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<byte>(
+                                        ref ins.Primitives[ip->Operand2]);
+                                }
+                                else if (ip->Operand4 > 0)
                                     *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<byte>(
                                         ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
                                 else
@@ -3732,7 +3749,13 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Ldfld_I2:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                                    *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<short>(
+                                        ref ins.Primitives[ip->Operand2]);
+                                }
+                                else if (ip->Operand4 > 0)
                                     *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<short>(
                                         ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
                                 else
@@ -3751,7 +3774,13 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Ldfld_U2:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                                    *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ushort>(
+                                        ref ins.Primitives[ip->Operand2]);
+                                }
+                                else if (ip->Operand4 > 0)
                                     *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ushort>(
                                         ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
                                 else
@@ -3770,7 +3799,13 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Ldfld_I4:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                                    *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<int>(
+                                        ref ins.Primitives[ip->Operand2]);
+                                }
+                                else if (ip->Operand4 > 0)
                                     *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<int>(
                                         ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
                                 else
@@ -3789,7 +3824,13 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Ldfld_U4:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                                    *(uint*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<uint>(
+                                        ref ins.Primitives[ip->Operand2]);
+                                }
+                                else if (ip->Operand4 > 0)
                                     *(uint*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<uint>(
                                         ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
                                 else
@@ -3808,7 +3849,13 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Ldfld_I8:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                                    *(long*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<long>(
+                                        ref ins.Primitives[ip->Operand2]);
+                                }
+                                else if (ip->Operand4 > 0)
                                     *(long*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<long>(
                                         ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
                                 else
@@ -3827,7 +3874,13 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Ldfld_U8:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                                    *(ulong*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ulong>(
+                                        ref ins.Primitives[ip->Operand2]);
+                                }
+                                else if (ip->Operand4 > 0)
                                     *(ulong*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ulong>(
                                         ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
                                 else
@@ -3846,7 +3899,13 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Ldfld_R4:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                                    *(float*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<float>(
+                                        ref ins.Primitives[ip->Operand2]);
+                                }
+                                else if (ip->Operand4 > 0)
                                     *(float*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<float>(
                                         ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
                                 else
@@ -3865,7 +3924,13 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Ldfld_R8:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                                    *(double*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<double>(
+                                        ref ins.Primitives[ip->Operand2]);
+                                }
+                                else if (ip->Operand4 > 0)
                                     *(double*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<double>(
                                         ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
                                 else
@@ -3884,7 +3949,9 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Ldfld_Ref:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                    obj = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset)).ManagedObjects[ip->Operand3];
+                                else if (ip->Operand4 > 0)
                                 {
                                     // inline direct: struct.RefOffset + 1
                                     srcIdx = frameRefBase + (ip->Operand4 - 1) + ip->Operand3;
@@ -3948,7 +4015,14 @@ namespace ILRuntime.Runtime.Intepreter
                                 break;
                             case OpCodeREnum.Stfld_I1:
                             case OpCodeREnum.Stfld_U1:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                                    Unsafe.WriteUnaligned(
+                                        ref ins.Primitives[ip->Operand2],
+                                        *(byte*)(frameBase + ip->SrcOffset));
+                                }
+                                else if (ip->Operand4 > 0)
                                     Unsafe.WriteUnaligned(
                                         ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
                                         *(byte*)(frameBase + ip->SrcOffset));
@@ -3973,7 +4047,14 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Stfld_I2:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                                    Unsafe.WriteUnaligned(
+                                        ref ins.Primitives[ip->Operand2],
+                                        *(short*)(frameBase + ip->SrcOffset));
+                                }
+                                else if (ip->Operand4 > 0)
                                     Unsafe.WriteUnaligned(
                                         ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
                                         *(short*)(frameBase + ip->SrcOffset));
@@ -3998,7 +4079,14 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Stfld_U2:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                                    Unsafe.WriteUnaligned(
+                                        ref ins.Primitives[ip->Operand2],
+                                        *(ushort*)(frameBase + ip->SrcOffset));
+                                }
+                                else if (ip->Operand4 > 0)
                                     Unsafe.WriteUnaligned(
                                         ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
                                         *(ushort*)(frameBase + ip->SrcOffset));
@@ -4023,7 +4111,14 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Stfld_I4:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                                    Unsafe.WriteUnaligned(
+                                        ref ins.Primitives[ip->Operand2],
+                                        *(int*)(frameBase + ip->SrcOffset));
+                                }
+                                else if (ip->Operand4 > 0)
                                     Unsafe.WriteUnaligned(
                                         ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
                                         *(int*)(frameBase + ip->SrcOffset));
@@ -4048,7 +4143,14 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Stfld_U4:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                                    Unsafe.WriteUnaligned(
+                                        ref ins.Primitives[ip->Operand2],
+                                        *(uint*)(frameBase + ip->SrcOffset));
+                                }
+                                else if (ip->Operand4 > 0)
                                     Unsafe.WriteUnaligned(
                                         ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
                                         *(uint*)(frameBase + ip->SrcOffset));
@@ -4073,7 +4175,14 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Stfld_I8:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                                    Unsafe.WriteUnaligned(
+                                        ref ins.Primitives[ip->Operand2],
+                                        *(long*)(frameBase + ip->SrcOffset));
+                                }
+                                else if (ip->Operand4 > 0)
                                     Unsafe.WriteUnaligned(
                                         ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
                                         *(long*)(frameBase + ip->SrcOffset));
@@ -4098,7 +4207,14 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Stfld_U8:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                                    Unsafe.WriteUnaligned(
+                                        ref ins.Primitives[ip->Operand2],
+                                        *(ulong*)(frameBase + ip->SrcOffset));
+                                }
+                                else if (ip->Operand4 > 0)
                                     Unsafe.WriteUnaligned(
                                         ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
                                         *(ulong*)(frameBase + ip->SrcOffset));
@@ -4123,7 +4239,14 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Stfld_R4:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                                    Unsafe.WriteUnaligned(
+                                        ref ins.Primitives[ip->Operand2],
+                                        *(float*)(frameBase + ip->SrcOffset));
+                                }
+                                else if (ip->Operand4 > 0)
                                     Unsafe.WriteUnaligned(
                                         ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
                                         *(float*)(frameBase + ip->SrcOffset));
@@ -4148,7 +4271,14 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Stfld_R8:
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                                    Unsafe.WriteUnaligned(
+                                        ref ins.Primitives[ip->Operand2],
+                                        *(double*)(frameBase + ip->SrcOffset));
+                                }
+                                else if (ip->Operand4 > 0)
                                     Unsafe.WriteUnaligned(
                                         ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
                                         *(double*)(frameBase + ip->SrcOffset));
@@ -4185,7 +4315,9 @@ namespace ILRuntime.Runtime.Intepreter
                                                 srcIdx, mStack.Count));
                                     srcObj = mStack[srcIdx];
                                 }
-                                if (ip->Operand4 > 0)
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                    GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset)).ManagedObjects[ip->Operand3] = srcObj;
+                                else if (ip->Operand4 > 0)
                                 {
                                     // inline direct: struct.RefOffset + 1
                                     dstIdx = frameRefBase + (ip->Operand4 - 1) + ip->Operand3;
@@ -4579,12 +4711,9 @@ namespace ILRuntime.Runtime.Intepreter
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static ILTypeInstance GetNeoILInstance(AutoList mStack, int objIndex)
         {
-            if (objIndex < 0)
+            if ((uint)objIndex >= (uint)mStack.Count)
                 throw new NullReferenceException();
-            ILTypeInstance ins = mStack[objIndex] as ILTypeInstance;
-            if (ins == null)
-                throw new InvalidCastException();
-            return ins;
+            return (ILTypeInstance)mStack[objIndex] ?? throw new NullReferenceException();
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

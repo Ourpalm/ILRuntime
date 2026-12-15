@@ -116,6 +116,43 @@ namespace TestCases
             public void Add(int amount) { Value += amount; }
         }
 
+        interface ISkill
+        {
+            int Tick(int regen, int cost);
+        }
+
+        sealed class Skill : ISkill
+        {
+            public int Energy;
+            public int Cooldown;
+            public int Casts;
+
+            public int Tick(int regen, int cost)
+            {
+                Energy += regen;
+                if (Energy > 12)
+                    Energy = 12;
+                if (Cooldown > 0)
+                    Cooldown--;
+                if (Cooldown == 0 && Energy >= cost)
+                {
+                    Energy -= cost;
+                    Cooldown = 4;
+                    Casts++;
+                }
+                return Energy;
+            }
+        }
+
+        static int CheckSkill(Skill skill, int total)
+        {
+            // Four ticks per cast. Energy sums to 12, then 20, then 5+7+10+4 per cycle.
+            Check(skill.Energy, 4);
+            Check(skill.Cooldown, 4);
+            Check(skill.Casts, Count / 4);
+            return Check(total, 12 + 20 + (Count / 4 - 2) * 26);
+        }
+
         sealed class Fibonacci
         {
             [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -198,6 +235,27 @@ namespace TestCases
                 counter.Increment();
             }
             return Check(counter.Value, Count);
+        }
+
+        [ILRuntimeTest(IsPerformanceTest = true)]
+        public static int ComplexInstanceCall()
+        {
+            var skill = new Skill();
+            int total = 0;
+            for (int i = 0; i < Count; i++)
+                total += skill.Tick(1 + (i & 3), 8);
+            return CheckSkill(skill, total);
+        }
+
+        [ILRuntimeTest(IsPerformanceTest = true)]
+        public static int ComplexInterfaceCall()
+        {
+            var skill = new Skill();
+            ISkill target = skill;
+            int total = 0;
+            for (int i = 0; i < Count; i++)
+                total += target.Tick(1 + (i & 3), 8);
+            return CheckSkill(skill, total);
         }
 
         [ILRuntimeTest(IsPerformanceTest = true)]

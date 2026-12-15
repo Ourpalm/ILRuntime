@@ -9,6 +9,20 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 {
     partial struct JITCompiler
     {
+        static int NeoFieldReceiverKind(IType declaringType)
+        {
+            if (declaringType.IsValueType)
+                return declaringType.IsEnum ? 0 : 1;
+            return declaringType is ILType ? OpCodeR.ILHeapReceiver : 0;
+        }
+
+        static bool HasFixedVirtualTarget(ILMethod target)
+        {
+            return target.IsVirtual && !target.Definition.IsAbstract && !target.IsDelegateInvoke &&
+                target.DeclearingType is ILType type && !type.IsInterface && !type.IsValueType &&
+                (target.Definition.IsFinal || type.TypeDefinition.IsSealed);
+        }
+
         // A constructed CLR collection exposes ILTypeInstance in its physical
         // signature. Recover the logical value type from the original CIL call.
         ILType GetNeoGenericStruct(MethodReference call, TypeReference signature)

@@ -35,6 +35,9 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
     [StructLayout(LayoutKind.Explicit)]
     struct OpCodeR
     {
+        // Operand4 for Neo scalar/reference fields of an IL class. Outside the ushort slot range.
+        internal const int ILHeapReceiver = int.MaxValue;
+
         [FieldOffset(0)]
         public OpCodeREnum Code;
         [FieldOffset(4)]
@@ -781,6 +784,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                 case OpCodeREnum.EnterCatch:
                     param = string.Format("r{0}, clause={1}, ref={2}", Register1, Operand, Operand3);
                     break;
+                case OpCodeREnum.CheckCallReceiver:
                 case OpCodeREnum.Throw:
                     param = string.Format("r{0}", Register1);
                     break;
