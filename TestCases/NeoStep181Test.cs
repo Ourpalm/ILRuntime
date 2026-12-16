@@ -184,19 +184,47 @@ namespace TestCases
             NeoStep18CLRHost.CheckNullableHostInvocation(payload);
         }
 
-        struct UnsupportedField
+        sealed class FormationData
+        {
+            private readonly int? _scenarioHeroStar;
+            public FormationData(int? star) => _scenarioHeroStar = star;
+            public int? Star => _scenarioHeroStar;
+            public int Display => _scenarioHeroStar ?? -1;
+        }
+
+        struct FieldStorage
         {
             public int? Value;
+            public static int? Shared;
+            public Payload? Data;
         }
 
         [ILRuntime.Runtime.CLRBinding.SkipCLRBindingGeneration]
         static object CreateNullableArray() => new int?[1];
 
-        [ILRuntime.Runtime.CLRBinding.SkipCLRBindingGeneration]
-        static int? StoreNullableField()
+        public static void NeoNullableReadonlyField()
         {
-            var value = new UnsupportedField { Value = 4 };
-            return value.Value;
+            var empty = new FormationData(null);
+            var zero = new FormationData(0);
+            var full = new FormationData(4);
+            Check(!empty.Star.HasValue && empty.Display == -1, "empty readonly field");
+            Check(zero.Star.HasValue && zero.Display == 0, "zero readonly field");
+            Check(full.Star.Value == 4 && full.Display == 4, "readonly field");
+        }
+
+        public static void NeoNullableFieldCopy()
+        {
+            var value = new FieldStorage { Value = 4 };
+            FieldStorage.Shared = value.Value;
+            value.Value = null;
+            Check(!value.Value.HasValue && FieldStorage.Shared.Value == 4, "independent fields");
+            FieldStorage.Shared = null;
+            Check(!FieldStorage.Shared.HasValue, "clear static field");
+            value.Data = new Payload { Text = "star", Number = 7 };
+            var copy = value;
+            value.Data = null;
+            Check(!value.Data.HasValue && copy.Data.Value.Text == "star" && copy.Data.Value.Number == 7,
+                "copy nullable field with references");
         }
 
         [ILRuntime.Runtime.CLRBinding.SkipCLRBindingGeneration]
@@ -207,7 +235,27 @@ namespace TestCases
         }
 
         [ILRuntime.Runtime.CLRBinding.SkipCLRBindingGeneration]
-        static int InvokeNestedNullable() => NeoStep18CLRHost.UnsupportedNestedNullable(null);
+        static Type MakeUnmappableGeneric() => typeof(Func<Payload?>);
+
+        public static void NeoNullableGenericDelegate()
+        {
+            Check(typeof(Func<int, long?>).GetGenericArguments()[1] == typeof(long?), "nullable Func result");
+            var callback = NeoStep18CLRHost.NullableCallback();
+            Check(!callback(-1).HasValue && callback(42).Value == 42, "nullable Func invocation");
+        }
+
+        public static void NeoNullableGenericList()
+        {
+            var values = new System.Collections.Generic.List<int?> { null, 0, 42 };
+            var result = NeoStep18CLRHost.EchoNullableList(values);
+            Check(!result[0].HasValue && result[1].Value == 0 && result[2].Value == 42, "nullable list");
+        }
+
+        public static void NeoNullableGenericMethod()
+        {
+            Check(NeoStep18CLRHost.EchoGeneric<int?>(4).Value == 4, "generic value");
+            Check(!NeoStep18CLRHost.EchoGeneric<int?>(null).HasValue, "generic null");
+        }
 
         public static void NeoStep181UnsupportedStorageAndSignatures()
         {

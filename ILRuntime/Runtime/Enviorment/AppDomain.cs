@@ -2146,7 +2146,7 @@ namespace ILRuntime.Runtime.Enviorment
             FieldReference f = token as FieldReference;
             type = GetType(f.DeclaringType, contextType, contextMethod);
             fieldType = GetType(f.FieldType, type, contextMethod);
-            if (fieldType is CLRType { IsNeoNullable: true } nullable)
+            if (!(type is ILType) && fieldType is CLRType { IsNeoNullable: true } nullable)
                 throw nullable.UnsupportedNeoNullable($"field '{f.FullName}'");
             if (type is ILType it)
             {
@@ -2180,7 +2180,7 @@ namespace ILRuntime.Runtime.Enviorment
             FieldReference f = token as FieldReference;
             type = GetType(f.DeclaringType, contextType, contextMethod);
             fieldType = GetType(f.FieldType, type, contextMethod);
-            if (fieldType is CLRType { IsNeoNullable: true } nullable)
+            if (!(type is ILType) && fieldType is CLRType { IsNeoNullable: true } nullable)
                 throw nullable.UnsupportedNeoNullable($"static field '{f.FullName}'");
             if (type is ILType it)
             {

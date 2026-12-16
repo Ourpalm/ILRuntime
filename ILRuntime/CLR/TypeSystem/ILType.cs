@@ -2140,8 +2140,6 @@ namespace ILRuntime.CLR.TypeSystem
                         }
                         else
                             staticFieldType = appdomain.GetType(field.FieldType, this, null);
-                        if (staticFieldType is CLRType { IsNeoNullable: true } staticNullable)
-                            throw staticNullable.UnsupportedNeoNullable($"static field '{field.FullName}'");
                         staticFieldTypes[idxStatic] = staticFieldType;
                         FieldReference fr = field;
                         if (typeRef.IsGenericInstance)
@@ -2164,8 +2162,6 @@ namespace ILRuntime.CLR.TypeSystem
                     }
                     else
                         fieldType = appdomain.GetType(field.FieldType, this, null);
-                    if (fieldType is CLRType { IsNeoNullable: true } nullable)
-                        throw nullable.UnsupportedNeoNullable($"field '{field.FullName}'");
                     fieldTypes[idx - FieldStartIndex] = fieldType;
                     FieldReference fr = field;
                     if (typeRef.IsGenericInstance)

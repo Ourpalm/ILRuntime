@@ -342,7 +342,14 @@ namespace ILRuntime.Reflection
             if (type.IsNeoNullable)
                 return type.IsByRef ? Type.EmptyTypes : new[] { type.NeoNullableUnderlyingType.ReflectionType };
 #endif
-            return et.GetGenericArguments();
+            var arguments = et.GetGenericArguments();
+#if ENABLE_NEO_MODE
+            // Keep reflected arguments identical to the logical types returned by ldtoken.
+            for (int i = 0; i < arguments.Length; i++)
+                if (Nullable.GetUnderlyingType(arguments[i]) != null)
+                    arguments[i] = type.AppDomain.GetType(arguments[i]).ReflectionType;
+#endif
+            return arguments;
         }
 
         public override bool IsGenericParameter

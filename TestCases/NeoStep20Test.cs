@@ -104,6 +104,26 @@ namespace TestCases
             return await Increment(label.Length);
         }
 
+        sealed class Connection
+        {
+            public int Resumed;
+
+            public async void WaitForConnection(Task<bool> connected)
+            {
+                if (await connected) Resumed++;
+            }
+        }
+
+        public static void NeoStep20AsyncVoidConnection()
+        {
+            var connection = new Connection();
+            var gate = new TaskCompletionSource<bool>();
+            connection.WaitForConnection(gate.Task);
+            if (connection.Resumed != 0) throw new Exception("resumed before connection");
+            gate.SetResult(true);
+            if (connection.Resumed != 1) throw new Exception("connection continuation lost");
+        }
+
         public static void NeoStep20Concurrent()
         {
             var a = new TaskCompletionSource<int>();

@@ -14,7 +14,11 @@ namespace ILRuntimeTest.TestFramework
 
         public static void UnsupportedNullableRef(ref int? value) => value = null;
 
-        public static int UnsupportedNestedNullable(List<int?> value) => value?.Count ?? 0;
+        public static List<int?> EchoNullableList(List<int?> value) => value;
+
+        public static T EchoGeneric<T>(T value) => value;
+
+        public static Func<int, long?> NullableCallback() => value => value < 0 ? (long?)null : value;
 
         public static void CheckNullableRejections()
         {
@@ -22,9 +26,8 @@ namespace ILRuntimeTest.TestFramework
             var app = TestBase.TestSession.LastSession.Appdomain;
             var type = app.GetType("TestCases.NeoStep181Test");
             CheckNullableRejection(app, type, "CreateNullableArray", "array");
-            CheckNullableRejection(app, type, "StoreNullableField", "field");
             CheckNullableRejection(app, type, "InvokeNullableRef", "ref/out");
-            CheckNullableRejection(app, type, "InvokeNestedNullable", "generic");
+            CheckNullableRejection(app, type, "MakeUnmappableGeneric", "generic");
 #endif
         }
 

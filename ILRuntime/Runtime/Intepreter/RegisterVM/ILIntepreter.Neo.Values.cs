@@ -142,14 +142,14 @@ namespace ILRuntime.Runtime.Intepreter
             byte* destinationSlot = frame + op->DstOffset;
             AutoList sourceRefs = refs, destinationRefs = refs;
             int sourceRefBase = frameRefBase + op->Operand3, destinationRefBase = sourceRefBase;
-            ref byte source = ref *sourceSlot;
-            ref byte destination = ref *destinationSlot;
-            if (code != OpCodeREnum.Stobj)
-                source = ref ResolveNeoValueAddress(*(int*)sourceSlot, *(int*)(sourceSlot + 4), layout.Size,
-                    layout.ReferenceCount, refs, out sourceRefs, out sourceRefBase);
-            if (code != OpCodeREnum.Ldobj)
-                destination = ref ResolveNeoValueAddress(*(int*)destinationSlot, *(int*)(destinationSlot + 4), layout.Size,
-                    layout.ReferenceCount, refs, out destinationRefs, out destinationRefBase);
+            ref byte source = ref (code == OpCodeREnum.Stobj
+                ? ref *sourceSlot
+                : ref ResolveNeoValueAddress(*(int*)sourceSlot, *(int*)(sourceSlot + 4), layout.Size,
+                    layout.ReferenceCount, refs, out sourceRefs, out sourceRefBase));
+            ref byte destination = ref (code == OpCodeREnum.Ldobj
+                ? ref *destinationSlot
+                : ref ResolveNeoValueAddress(*(int*)destinationSlot, *(int*)(destinationSlot + 4), layout.Size,
+                    layout.ReferenceCount, refs, out destinationRefs, out destinationRefBase));
             if (Unsafe.IsNullRef(ref source) || Unsafe.IsNullRef(ref destination))
                 return false;
             fixed (byte* from = &source, to = &destination)

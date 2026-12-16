@@ -1567,9 +1567,6 @@ namespace ILRuntime.CLR.TypeSystem
                 }
                 return appdomain.GetNeoNullable(underlying);
             }
-            foreach (var argument in genericArguments)
-                if (argument.Value is CLRType { IsNeoNullable: true } nullable)
-                    throw nullable.UnsupportedNeoNullable($"CLR generic type '{clrType}'");
 #endif
             lock (this)
             {
@@ -1592,7 +1589,11 @@ namespace ILRuntime.CLR.TypeSystem
                 Type[] args = new Type[genericArguments.Length];
                 for (int i = 0; i < genericArguments.Length; i++)
                 {
+#if ENABLE_NEO_MODE
+                    args[i] = GetClrGenericArgument(genericArguments[i].Value);
+#else
                     args[i] = genericArguments[i].Value.TypeForCLR;
+#endif
                 }
 
                 Type newType = null;

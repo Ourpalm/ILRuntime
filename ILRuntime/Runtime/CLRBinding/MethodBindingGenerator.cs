@@ -253,7 +253,7 @@ namespace ILRuntime.Runtime.CLRBinding
             }
         }
 
-        static void GenerateMethodWraperCode_Neo(StringBuilder sb, Type type, MethodInfo i, int idx, string typeClsName, List<Type> valueTypeBinders, bool isMultiArr, bool isProperty, ParameterInfo[] param, string genericArguments)
+        static void GenerateMethodWraperCode_Neo(StringBuilder sb, Type type, MethodInfo i, int idx, string typeClsName, List<Type> valueTypeBinders, bool isMultiArr, bool isProperty, ParameterInfo[] param, string forceInstanceTypeName, string genericArguments)
         {
             sb.AppendLine(string.Format("        static void {0}_{1}_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)", i.Name, idx));
             sb.AppendLine("        {");
@@ -302,7 +302,9 @@ namespace ILRuntime.Runtime.CLRBinding
                 }
                 else
                 {
-                    sb.AppendLine(string.Format("            {0} instance_of_this_method = ILIntepreter.ReadNeoCLRReference<{0}>(__frameBase, ref __curPrim, __mStack);", typeClsName));
+                    // Protected cross-binding members require a receiver of the derived adapter type.
+                    string receiverType = forceInstanceTypeName ?? typeClsName;
+                    sb.AppendLine(string.Format("            {0} instance_of_this_method = ILIntepreter.ReadNeoCLRReference<{0}>(__frameBase, ref __curPrim, __mStack);", receiverType));
                 }
             }
 
@@ -911,7 +913,7 @@ namespace ILRuntime.Runtime.CLRBinding
                 }
 
                 sb.AppendLine("#if ENABLE_NEO_MODE");
-                GenerateMethodWraperCode_Neo(sb, type, i, idx, typeClsName, valueTypeBinders, isMultiArr, isProperty, param, genericArguments);
+                GenerateMethodWraperCode_Neo(sb, type, i, idx, typeClsName, valueTypeBinders, isMultiArr, isProperty, param, forceInstanceTypeName, genericArguments);
 #if ENABLE_NEO_MODE
                 if (!i.IsGenericMethod || i.GetGenericArguments().Last() != typeof(Async.ILAsyncStateMachine))
 #endif

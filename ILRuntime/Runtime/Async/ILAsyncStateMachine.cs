@@ -11,6 +11,7 @@ namespace ILRuntime.Runtime.Async
         internal readonly ILType Type;
         internal readonly ILMethod Move, Set;
         internal readonly NeoValueLayout Layout;
+        internal readonly bool SharesFrameworkBuilder;
 
         internal AsyncTargets(ILType type)
         {
@@ -18,7 +19,24 @@ namespace ILRuntime.Runtime.Async
             var contract = type.AppDomain.GetType(typeof(IAsyncStateMachine));
             Move = type.ResolveNeoContract(contract.GetMethod("MoveNext", 0));
             Set = type.ResolveNeoContract(contract.GetMethod("SetStateMachine", 1));
-            if (type.IsValueType) Layout = type.NeoValueLayout;
+            if (type.IsValueType)
+            {
+                Layout = type.NeoValueLayout;
+                if (AsyncTemporaries.HasAttribute(type.TypeDefinition, typeof(CompilerGeneratedAttribute)))
+                {
+                    foreach (var field in type.TypeDefinition.Fields)
+                    {
+                        if (field.Name != "<>t__builder") continue;
+                        var builder = field.FieldType.GetElementType().FullName;
+                        SharesFrameworkBuilder = builder == typeof(AsyncVoidMethodBuilder).FullName ||
+                            builder == typeof(AsyncTaskMethodBuilder).FullName ||
+                            builder == typeof(AsyncTaskMethodBuilder<>).FullName ||
+                            builder == "System.Runtime.CompilerServices.AsyncValueTaskMethodBuilder" ||
+                            builder == "System.Runtime.CompilerServices.AsyncValueTaskMethodBuilder`1";
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -40,7 +58,16 @@ namespace ILRuntime.Runtime.Async
         }
 
         public void MoveNext() => Invoke(targets.Move, null);
-        public void SetStateMachine(IAsyncStateMachine stateMachine) => Invoke(targets.Set, stateMachine);
+        public void SetStateMachine(IAsyncStateMachine stateMachine)
+        {
+            // Mono sets the original builder before notifying the boxed state machine.
+            // Neo promotion shares that builder box, so forwarding this self-registration
+            // would set it twice and abort the await before UnsafeOnCompleted runs.
+            if (targets.SharesFrameworkBuilder && owner is ILIntepreter.NeoValueOwner &&
+                stateMachine is ILAsyncStateMachine machine && ReferenceEquals(owner, machine.owner))
+                return;
+            Invoke(targets.Set, stateMachine);
+        }
 
         void Invoke(ILMethod method, IAsyncStateMachine argument)
         {

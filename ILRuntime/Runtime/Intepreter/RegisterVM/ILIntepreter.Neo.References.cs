@@ -232,41 +232,58 @@ namespace ILRuntime.Runtime.Intepreter
             ownerRefs = refs;
             if (index == -1)
             {
-                byte* target = (byte*)stack.StackBase + offset;
-                if (refCount != 0)
-                {
-                    referenceBase = FrameReferenceIndex(offset, size);
-                    return ref *target;
-                }
-                foreach (var frame in stack.Frames)
-                {
-                    byte* start = (byte*)frame.BasePointer;
-                    if (target >= start && target <= start + frame.Method.CompiledFrame.TotalStructSize - size)
-                        return ref *target;
-                }
-                throw new InvalidProgramException("Neo managed pointer targets an inactive frame.");
+                if (refCount == 0)
+                    return ref ResolveNeoFrameBytes(offset, size);
+                referenceBase = FrameReferenceIndex(offset, size);
+                return ref *((byte*)stack.StackBase + offset);
             }
 
             var anchor = anchoredOwner ?? refs[index];
             if (anchor is NeoValueOwner owner)
             {
-                if (offset < 0 || offset > owner.Bytes.Length - size)
-                    throw new InvalidProgramException("Neo managed pointer exceeds its value storage.");
+                ref byte value = ref ResolveNeoOwnerBytes(owner, offset, size);
                 ownerRefs = owner.References;
                 if (refCount != 0)
                     referenceBase = ReferenceOffset(owner.Type, offset);
-                return ref owner.Bytes[offset];
+                return ref value;
             }
             if (anchor is ILTypeInstance instance)
             {
-                if (instance.Primitives == null || offset < 0 || offset > instance.Primitives.Length - size)
-                    throw new InvalidProgramException("Neo managed pointer exceeds its IL object storage.");
+                ref byte value = ref ResolveNeoInstanceBytes(instance, offset, size);
                 ownerRefs = instance.ManagedObjects;
                 if (refCount != 0)
                     referenceBase = ReferenceOffset(instance.Type, offset, instance is ILTypeStaticInstance);
-                return ref ResolveNeoILTarget(instance, offset);
+                return ref value;
             }
             return ref Unsafe.NullRef<byte>();
+        }
+
+        ref byte ResolveNeoFrameBytes(int offset, int size)
+        {
+            byte* target = (byte*)stack.StackBase + offset;
+            foreach (var frame in stack.Frames)
+            {
+                byte* start = (byte*)frame.BasePointer;
+                if (target >= start && target <= start + frame.Method.CompiledFrame.TotalStructSize - size)
+                    return ref *target;
+            }
+            throw new InvalidProgramException("Neo managed pointer targets an inactive frame.");
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static ref byte ResolveNeoOwnerBytes(NeoValueOwner owner, int offset, int size)
+        {
+            if (offset < 0 || offset > owner.Bytes.Length - size)
+                throw new InvalidProgramException("Neo managed pointer exceeds its value storage.");
+            return ref owner.Bytes[offset];
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static ref byte ResolveNeoInstanceBytes(ILTypeInstance instance, int offset, int size)
+        {
+            if (instance.Primitives == null || offset < 0 || offset > instance.Primitives.Length - size)
+                throw new InvalidProgramException("Neo managed pointer exceeds its IL object storage.");
+            return ref ResolveNeoILTarget(instance, offset);
         }
 
         internal object ReadValue(byte* source, IType type, AutoList refs, int referenceBase)
@@ -506,9 +523,10 @@ namespace ILRuntime.Runtime.Intepreter
         ref T ResolveReceiver<T>(byte* slot, AutoList refs) where T : struct
         {
             int index = *(int*)slot, offset = *(int*)(slot + 4);
+            object owner = null;
             if (index >= 0)
             {
-                var owner = refs[index];
+                owner = refs[index];
                 if (owner is T[] array) return ref array[offset];
                 if (owner is T && offset == 0) return ref Unsafe.Unbox<T>(owner);
                 if (!(owner is ILTypeInstance || owner is NeoValueOwner)) return ref Unsafe.NullRef<T>();
@@ -519,8 +537,15 @@ namespace ILRuntime.Runtime.Intepreter
             if (!typeof(T).IsLayoutSequential || RuntimeHelpers.IsReferenceOrContainsReferences<T>() ||
                 type.TotalReferenceCount != 0 || type.TotalPrimitiveSize != Unsafe.SizeOf<T>())
                 return ref Unsafe.NullRef<T>();
-            ref byte value = ref ResolveNeoValueAddress(index, offset, Unsafe.SizeOf<T>(), 0, refs, out _, out _);
-            return ref Unsafe.As<byte, T>(ref value);
+            // C# 9 ties a returned ref to the lifetime of any out arguments.
+            int size = Unsafe.SizeOf<T>();
+            if (index == -1)
+                return ref Unsafe.As<byte, T>(ref ResolveNeoFrameBytes(offset, size));
+            if (owner is NeoValueOwner storage)
+                return ref Unsafe.As<byte, T>(ref ResolveNeoOwnerBytes(storage, offset, size));
+            if (owner is ILTypeInstance instance)
+                return ref Unsafe.As<byte, T>(ref ResolveNeoInstanceBytes(instance, offset, size));
+            throw new InvalidProgramException("Invalid Neo receiver index.");
         }
 
         public T ReadRef<T>(byte* slot, AutoList refs)

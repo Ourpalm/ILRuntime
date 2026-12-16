@@ -69,7 +69,7 @@ namespace ILRuntime.Runtime.Async
             }
         }
 
-        static bool HasAttribute(Mono.Cecil.ICustomAttributeProvider provider, Type attributeType)
+        internal static bool HasAttribute(Mono.Cecil.ICustomAttributeProvider provider, Type attributeType)
         {
             if (!provider.HasCustomAttributes) return false;
             foreach (var attribute in provider.CustomAttributes)

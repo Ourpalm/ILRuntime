@@ -237,7 +237,7 @@ namespace ILRuntime.CLR.Method
                 Type nullableType = FindClrNullable(def.ReturnType);
                 if (nullableType != null)
                 {
-                    if (def.ReturnType == nullableType || def.ReturnType.IsByRef && def.ReturnType.GetElementType() == nullableType)
+                    if (def.ReturnType.IsGenericType || def.ReturnType.IsByRef && def.ReturnType.GetElementType() == nullableType)
                         ReturnType = domain.GetType(def.ReturnType);
                     else
                         deferredNullableReturn = def.ReturnType;
@@ -389,7 +389,7 @@ namespace ILRuntime.CLR.Method
 #if ENABLE_NEO_MODE
                 if (!i.ParameterType.ContainsGenericParameters && FindClrNullable(i.ParameterType) is Type nullable)
                 {
-                    if (i.ParameterType == nullable || i.ParameterType.IsByRef && i.ParameterType.GetElementType() == nullable)
+                    if (i.ParameterType.IsGenericType || i.ParameterType.IsByRef && i.ParameterType.GetElementType() == nullable)
                     {
                         parameters.Add(appdomain.GetType(i.ParameterType));
                         continue;
@@ -724,13 +724,13 @@ namespace ILRuntime.CLR.Method
             for (int i = 0; i < genericArguments.Length; i++)
             {
 #if ENABLE_NEO_MODE
-                if (genericArguments[i] is CLRType { IsNeoNullable: true } nullable)
-                    throw nullable.UnsupportedNeoNullable($"CLR generic method '{def}'");
                 if (genericArguments[i] is ILType && (FindClrNullable(def.ReturnType) != null ||
                     Array.Exists(def.GetParameters(), parameter => FindClrNullable(parameter.ParameterType) != null)))
                     throw new NotSupportedException($"Neo cannot map '{genericArguments[i].FullName}' to a CLR Nullable signature in '{def}'.");
-#endif
+                p[i] = CLRType.GetClrGenericArgument(genericArguments[i]);
+#else
                 p[i] = genericArguments[i].TypeForCLR;
+#endif
             }
 
             MethodInfo t = null;

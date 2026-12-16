@@ -34,6 +34,15 @@ namespace ILRuntime.CLR.TypeSystem
             }
         }
 
+        internal static Type GetClrGenericArgument(IType argument)
+        {
+            if (!(argument is CLRType { IsNeoNullable: true } nullable))
+                return argument.TypeForCLR;
+            if (nullable.IsByRef || !(nullable.NeoNullableUnderlyingType is CLRType underlying))
+                throw nullable.UnsupportedNeoNullable("CLR generic argument");
+            return typeof(Nullable<>).MakeGenericType(underlying.TypeForCLR);
+        }
+
         internal bool IsNeoNullable => NeoNullableUnderlyingType != null;
         internal IType NeoNullableUnderlyingType { get; }
         internal NullableLayout NeoNullableLayout => nullableLayout.Value;

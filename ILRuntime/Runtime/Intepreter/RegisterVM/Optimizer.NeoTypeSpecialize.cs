@@ -16,6 +16,42 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
     partial class Optimizer
     {
+        // Only these entries have a single, known incoming register map. A switch
+        // or a second edge makes the target a join, not a branch-local block.
+        static int[] FindNeoBranchEntries(List<OpCodeR> body, Dictionary<int, int[]> switches)
+        {
+            int[] targets = null;
+            int[] sources = null;
+            void Record(int source, int target)
+            {
+                if (target == 0 || target == body.Count) return;
+                var end = body[target - 1].Code;
+                if (end != OpCodeREnum.Br && end != OpCodeREnum.Br_S &&
+                    end != OpCodeREnum.Ret && end != OpCodeREnum.Throw) return;
+                sources ??= new int[body.Count];
+                targets ??= new int[body.Count];
+                if (sources[target] > 0)
+                    targets[sources[target] - 1] = 0;
+                if (sources[target] == 0 && source >= 0 && source < target)
+                {
+                    targets[source] = target;
+                    sources[target] = source + 1;
+                }
+                else
+                    sources[target] = -1;
+            }
+
+            for (int i = 0; i < body.Count; i++)
+            {
+                var op = body[i];
+                if (IsBranching(op.Code)) Record(i, op.Operand);
+                else if (IsIntermediateBranching(op.Code)) Record(i, op.Operand4);
+                else if (op.Code == OpCodeREnum.Switch)
+                    foreach (int target in switches[op.Operand]) Record(-1, target);
+            }
+            return targets;
+        }
+
         // NEW: merged type-specialize + SSA-rename pass for Neo mode.
         //
         // Contract:
@@ -49,10 +85,30 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 renameMap[i] = (short)i;
             List<IType> currentTypes = new List<IType>(initialTypes);
             int nextVirtualReg = totalRegCnt;
+            // A forward branch can skip a block that reuses an evaluation slot
+            // (e.g. receiver?.Count ?? 0). Keep the incoming values separate from
+            // the last allocated destinations so both arms can write the same result.
+            var branchEntries = totalRegCnt > localRegEnd ? FindNeoBranchEntries(body, frame.SwitchTargets) : null;
+            Dictionary<int, short[]> incoming = null;
+            short[] destinations = null;
 
             for (int i = 0; i < body.Count; i++)
             {
                 OpCodeR op = body[i];
+                if (incoming != null && incoming.TryGetValue(i, out var entry))
+                {
+                    destinations ??= (short[])renameMap.Clone();
+                    entry.CopyTo(renameMap, localRegEnd);
+                    incoming.Remove(i);
+                }
+
+                if (branchEntries != null && branchEntries[i] != 0)
+                {
+                    incoming ??= new Dictionary<int, short[]>();
+                    var slots = new short[totalRegCnt - localRegEnd];
+                    Array.Copy(renameMap, localRegEnd, slots, 0, slots.Length);
+                    incoming.Add(branchEntries[i], slots);
+                }
 
                 // A local first used by address (e.g. default(T)) has no preceding store.
                 if ((op.Code == OpCodeREnum.Ldloca || op.Code == OpCodeREnum.Ldloca_S ||
@@ -64,6 +120,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     {
                         slot = checked((short)nextVirtualReg++);
                         renameMap[op.Register2] = slot;
+                        if (destinations != null) destinations[op.Register2] = slot;
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
                         if (op.Register2 < localRegEnd)
                             (frame.DebugLocalMoves ??= new List<(int, int, int)>()).Add((i, op.Register2, slot));
@@ -559,13 +616,14 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     }
                     else
                     {
-                        short curReg = renameMap[dstOrig];
+                        short curReg = (destinations ?? renameMap)[dstOrig];
                         IType existing = curReg < currentTypes.Count ? currentTypes[curReg] : null;
                         if (existing == null || SlotLayoutCompatible(existing, resultType))
                         {
                             if (resultType != null && curReg < currentTypes.Count)
                                 currentTypes[curReg] = resultType;
                             op.Register1 = curReg;
+                            renameMap[dstOrig] = curReg;
                         }
                         else
                         {
@@ -574,6 +632,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             short newReg = (short)nextVirtualReg++;
                             currentTypes.Add(resultType);
                             renameMap[dstOrig] = newReg;
+                            if (destinations != null) destinations[dstOrig] = newReg;
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
                             if (dstOrig < localRegEnd)
                                 (frame.DebugLocalMoves ??= new List<(int, int, int)>()).Add((i, dstOrig, newReg));
