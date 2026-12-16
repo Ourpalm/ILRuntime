@@ -151,6 +151,7 @@ namespace ILRuntime.Runtime.Intepreter
             StackObject* v3 = frame.LocalVarPointer + 1 + 1;
             StackObject* v4 = Add(frame.LocalVarPointer, 3);
             Exception lastCaughtEx = null;
+            Exception pendingFinallyException = null;
             int finallyEndAddress = 0;
             var ehs = method.ExceptionHandler;
 
@@ -1985,7 +1986,7 @@ namespace ILRuntime.Runtime.Intepreter
                                     {
                                         unhandledException = true;
                                         finallyEndAddress = 0;
-                                        throw lastCaughtEx;
+                                        throw pendingFinallyException;
                                     }
                                     else
                                     {
@@ -4689,7 +4690,7 @@ namespace ILRuntime.Runtime.Intepreter
                     catch (Exception ex)
                     {
                         var oriESP = esp;
-                        bool isJmp = HandleException(ex, ref esp, ehs, method, (int)(ip - ptr), ref frame, ref lastCaughtEx, ref unhandledException, ref finallyEndAddress, out int jmpTarget, out bool isCatch);
+                        bool isJmp = HandleException(ex, ref esp, ehs, method, (int)(ip - ptr), ref frame, ref lastCaughtEx, ref pendingFinallyException, ref unhandledException, ref finallyEndAddress, out int jmpTarget, out bool isCatch);
                         if (isCatch)
                         {
                             esp = PushObject(esp, mStack, ex);
@@ -4728,8 +4729,22 @@ namespace ILRuntime.Runtime.Intepreter
             return stack.PopFrame(ref frame, esp);
         }
 
+        void UnwindChildFrames(ref StackObject* esp, ref StackFrame frame)
+        {
+            while (stack.Frames.Peek().BasePointer != frame.BasePointer)
+            {
+                var child = stack.Frames.Peek();
+                esp = stack.PopFrame(ref child, esp);
+                if (child.Method.ReturnType != AppDomain.VoidType)
+                {
+                    Free(esp - 1);
+                    esp--;
+                }
+            }
+        }
+
         bool HandleException(Exception ex, ref StackObject* esp, ExceptionHandler[] ehs, ILMethod method, int addr, ref StackFrame frame,
-            ref Exception lastCaughtEx, ref bool unhandledException, ref int finallyEndAddress, out int jumpTarget, out bool isCatch)
+            ref Exception lastCaughtEx, ref Exception pendingFinallyException, ref bool unhandledException, ref int finallyEndAddress, out int jumpTarget, out bool isCatch)
         {
             var oriESP = esp;
             jumpTarget = 0;
@@ -4763,17 +4778,7 @@ namespace ILRuntime.Runtime.Intepreter
                         ex.Data["StackTrace"] = ex.Data.Contains("StackTrace") ? string.Format("{0}\n--- End of stack trace from previous location ---\n{1}", debugger.GetStackTrace(this), ex.Data["StackTrace"]) : debugger.GetStackTrace(this);
                         ex.Data["LocalInfo"] = debugger.GetLocalVariableInfo(this);
                     }
-                    //Clear call stack
-                    while (stack.Frames.Peek().BasePointer != frame.BasePointer)
-                    {
-                        var f = stack.Frames.Peek();
-                        esp = stack.PopFrame(ref f, esp);
-                        if (f.Method.ReturnType != AppDomain.VoidType)
-                        {
-                            Free(esp - 1);
-                            esp--;
-                        }
-                    }
+                    UnwindChildFrames(ref esp, ref frame);
                     lastCaughtEx = ex;
                     isCatch = true;
                     unhandledException = false;
@@ -4793,9 +4798,10 @@ namespace ILRuntime.Runtime.Intepreter
                     eh = GetCorrespondingExceptionHandler(ehs, null, addr, ExceptionHandlerType.Finally, false);
                 if (eh != null)
                 {
+                    UnwindChildFrames(ref esp, ref frame);
                     unhandledException = false;
                     finallyEndAddress = -1;
-                    lastCaughtEx = ex is ILRuntimeException ? ex : new ILRuntimeException(ex.Message, this, method, oriESP, ex);
+                    pendingFinallyException = ex is ILRuntimeException ? ex : new ILRuntimeException(ex.Message, this, method, oriESP, ex);
                     jumpTarget = eh.HandlerStart;
                     return true;
                 }

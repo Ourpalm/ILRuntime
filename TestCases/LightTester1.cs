@@ -377,6 +377,46 @@ namespace TestCases
             }
         }
 
+        static int ThrowFromChild(int value)
+        {
+            throw new InvalidOperationException(value.ToString());
+        }
+
+        static void RunFinallyAfterChildThrows(int[] trace)
+        {
+            try
+            {
+                trace[0] = ThrowFromChild(42);
+            }
+            finally
+            {
+                try
+                {
+                    throw new ArgumentException("nested");
+                }
+                catch (ArgumentException nested)
+                {
+                    if (nested.Data["StackTrace"] is string frames && frames.Contains("ThrowFromChild"))
+                        throw new Exception("The throwing child frame is still active in finally.");
+                    trace[0]++;
+                }
+            }
+        }
+
+        public static void FinallyUnwindsChildFrame()
+        {
+            var trace = new int[1];
+            try
+            {
+                RunFinallyAfterChildThrows(trace);
+            }
+            catch (InvalidOperationException)
+            {
+                if (trace[0] == 1) return;
+            }
+            throw new Exception("Expected the original exception after one finally execution.");
+        }
+
         public static void UnitTest_1015()
         {
             //Console.WriteLine(ILRuntimeTest.TestMainForm._app.GetCurrentStackTrace());

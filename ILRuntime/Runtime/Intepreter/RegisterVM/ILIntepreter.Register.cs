@@ -103,6 +103,7 @@ namespace ILRuntime.Runtime.Intepreter
             frame.IsRegister = true;
             int finallyEndAddress = 0;
             Exception lastCaughtEx = null;
+            Exception pendingFinallyException = null;
 
             var stackRegStart = frame.LocalVarPointer;
             StackObject* r = frame.LocalVarPointer - method.ParameterCount;
@@ -2789,7 +2790,7 @@ namespace ILRuntime.Runtime.Intepreter
                                     {
                                         unhandledException = true;
                                         finallyEndAddress = 0;
-                                        throw lastCaughtEx;
+                                        throw pendingFinallyException;
                                     }
                                     else
                                     {
@@ -5329,7 +5330,7 @@ namespace ILRuntime.Runtime.Intepreter
                     catch (Exception ex)
                     {
                         var oriESP = esp;
-                        bool isJmp = HandleException(ex, ref esp, ehs, method, (int)(ip - ptr), ref frame, ref lastCaughtEx, ref unhandledException, ref finallyEndAddress, out int jmpTarget, out bool isCatch);
+                        bool isJmp = HandleException(ex, ref esp, ehs, method, (int)(ip - ptr), ref frame, ref lastCaughtEx, ref pendingFinallyException, ref unhandledException, ref finallyEndAddress, out int jmpTarget, out bool isCatch);
                         if (isCatch)
                         {
                             short exReg = (short)(paramCnt + locCnt);
