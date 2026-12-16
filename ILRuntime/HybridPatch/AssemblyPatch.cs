@@ -11,7 +11,7 @@ using System.Reflection;
 using System.Text;
 namespace ILRuntime.Hybrid
 {
-    public class AssemblyPatch
+    public partial class AssemblyPatch
     {
         AssemblyPatchInfo patchInfo;
         Assembly targetAssembly;
@@ -228,12 +228,16 @@ namespace ILRuntime.Hybrid
                     if (!mi.IsNew)
                         patchedMethods.Add(new KeyValuePair<ILMethod, int>((ILMethod)m, mi.Index));
 
+#if ENABLE_NEO_MODE
+                    BindNeoBody(td, mi, ((ILMethod)m).Definition, domain);
+#else
                     if (td.HasGenericParameters || (mi.GenericParameters != null && mi.GenericParameters.Length > 0))
                     {
                         ((ILMethod)m).SetMethodPatchContext(new MethodPatchContext(this, mi));
                     }
                     else
                         InitializeMethodBody(td, mi, (ILMethod)m, domain);
+#endif
                 }
             }
         }

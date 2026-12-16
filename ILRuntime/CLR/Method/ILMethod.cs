@@ -822,6 +822,13 @@ namespace ILRuntime.CLR.Method
                 }
                 variables = def.Body.Variables;
 #if !DEBUG || DISABLE_ILRUNTIME_DEBUG
+#if ENABLE_NEO_MODE
+                // Synthetic patch definitions have no backing PE from which to reload
+                // the shared body when another generic instantiation is compiled.
+                if ((def.HasGenericParameters || def.DeclaringType.HasGenericParameters) &&
+                    NeoPatchBody.Bodies.TryGetValue(def, out _))
+                    noRelease = true;
+#endif
                 //Release Method body to save memory
                 if(!noRelease)
                     def.Body = null;

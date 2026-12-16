@@ -16,7 +16,7 @@ using CecilExceptionHandlerType = ILRuntime.Mono.Cecil.Cil.ExceptionHandlerType;
 
 namespace ILRuntime.Hybrid
 {
-    public class AssemblyInjector
+    public partial class AssemblyInjector
     {
         Stream srcAsm;
         ModuleDefinition module;
@@ -897,8 +897,10 @@ namespace ILRuntime.Hybrid
 
             bool isRoot = CheckIsRootClass(type, out var baseType);
 
+#if !ENABLE_NEO_MODE
             if (isRoot)
                 type.Interfaces.Add(new InterfaceImplementation(reflection.IPatchableTypeType));
+#endif
             
             var property = new PropertyDefinition(nameof(IPatchableType.ILRuntimeExtraFieldObject), PropertyAttributes.None, reflection.ILTypeInstanceType);
             MethodAttributes mAttr = MethodAttributes.Public | MethodAttributes.SpecialName | MethodAttributes.HideBySig | MethodAttributes.Virtual;
@@ -914,6 +916,10 @@ namespace ILRuntime.Hybrid
             processor.Append(processor.Create(OpCodes.Ldfld, ctx.ExtraFieldsObject));
             processor.Append(processor.Create(OpCodes.Ret));
 
+#if ENABLE_NEO_MODE
+            staticGetter = staticSetter = null;
+            InjectNeoFields(info, ctx.IsGenericType ? ctx.DeclaringTypeGenericInstance : type, ctx.ExtraFieldsObject);
+#else
             bool hasStatic = CheckHasStatic(info);
             staticGetter = null;
             staticSetter = null;
@@ -941,6 +947,7 @@ namespace ILRuntime.Hybrid
                 else
                     staticSetter = InjectSetFieldValue(info, type, ctx.DeclaringType, true, isRoot);
             }
+#endif
         }
         void InjectType(TypeHashInfo info)
         {
@@ -1373,6 +1380,9 @@ namespace ILRuntime.Hybrid
             }
             processor.AppendInstruction(first, processor.Create(OpCodes.Callvirt, reflection.BeginInvokeMethod));
             processor.AppendInstruction(first, processor.Create(OpCodes.Stloc, invokeCtx));
+#if ENABLE_NEO_MODE
+            InjectNeoInvocation(ref ctx, method, processor, first, invokeCtx, invokingField);
+#else
             if (refIdxCur > 0)
             {
                 if (thisRefIdx >= 0)
@@ -1495,6 +1505,7 @@ namespace ILRuntime.Hybrid
                 processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.DisposeMethod));
             }
             processor.AppendInstruction(first, processor.Create(OpCodes.Ret));
+#endif
             processor.AppendInstruction(first, elseMarker);
 
             return methodCtx;

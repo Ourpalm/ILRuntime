@@ -267,6 +267,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             short baseRegStart = baseRegIdx;
 
             var blocks = CodeBasicBlock.BuildBasicBlocks(body, out entryMapping);
+#if ENABLE_NEO_MODE
+            Hybrid.NeoPatchBody.Bodies.TryGetValue(def, out var patchBody);
+#endif
 
             foreach (var i in blocks)
             {
@@ -299,6 +302,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 }
                 foreach (var ins in i.Instructions)
                 {
+#if ENABLE_NEO_MODE
+                    if (patchBody != null && BindPatchOp(patchBody, i, ins, ref baseRegIdx)) continue;
+#endif
                     Translate(i, ins, locVarRegStart, ref baseRegIdx);
                 }
                 i.EndRegister = baseRegIdx;

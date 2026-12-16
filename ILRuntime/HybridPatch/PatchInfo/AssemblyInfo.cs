@@ -14,7 +14,11 @@ namespace ILRuntime.Hybrid
 {
     public class AssemblyPatchInfo
     {
+#if ENABLE_NEO_MODE
+        const int AssemblyPatchMagic = 0x4e505431;
+#else
         const int AssemblyPatchMagic = 0x58883551;
+#endif
         const short Version = 1;
         public string Name { get; internal set; }
         public string BaseHash { get;internal set; }
@@ -482,6 +486,9 @@ namespace ILRuntime.Hybrid
         internal OpCode[] CodeBody { get; set; }
 
         internal OpCodeR[] CodeBodyRegister { get; set; }
+#if ENABLE_NEO_MODE
+        internal NeoPatchOperand[] Relocations { get; set; }
+#endif
         public void WriteToStream(BinaryWriter bw)
         {
             bw.Write(Name);
@@ -505,6 +512,20 @@ namespace ILRuntime.Hybrid
             {
                 LocalVariables[i].WriteToStream(bw);
             }
+#if ENABLE_NEO_MODE
+            bw.Write(CodeBodyRegister.Length);
+            for (int i = 0; i < CodeBodyRegister.Length; i++)
+            {
+                var op = CodeBodyRegister[i];
+                bw.Write((ushort)op.Code);
+                bw.Write(op.Register1);
+                bw.Write(op.Register2);
+                bw.Write(op.Operand);
+                bw.Write(op.OperandLong);
+                bw.Write(op.Operand4);
+                Relocations[i].Write(bw);
+            }
+#else
             bw.Write(CodeBody.Length);
             for (int i = 0; i < CodeBody.Length; i++)
             {
@@ -513,6 +534,7 @@ namespace ILRuntime.Hybrid
                 bw.Write(opcode.TokenInteger);
                 bw.Write(opcode.TokenLong);
             }
+#endif
             bw.Write(ExceptionHandlers != null ? ExceptionHandlers.Length : 0);
             if (ExceptionHandlers != null)
             {
@@ -551,6 +573,20 @@ namespace ILRuntime.Hybrid
                 info.LocalVariables[i] = TypeReferencePatchInfo.FromStream(br);
             }
             cnt = br.ReadInt32();
+#if ENABLE_NEO_MODE
+            info.CodeBodyRegister = new OpCodeR[cnt];
+            info.Relocations = new NeoPatchOperand[cnt];
+            for (int i = 0; i < cnt; i++)
+            {
+                info.CodeBodyRegister[i] = new OpCodeR
+                {
+                    Code = (OpCodeREnum)br.ReadUInt16(),
+                    Register1 = br.ReadInt16(), Register2 = br.ReadInt16(),
+                    Operand = br.ReadInt32(), OperandLong = br.ReadInt64(), Operand4 = br.ReadInt32()
+                };
+                info.Relocations[i] = new NeoPatchOperand(br);
+            }
+#else
             info.CodeBody = new OpCode[cnt];
             for (int i = 0; i < cnt; i++)
             {
@@ -562,6 +598,7 @@ namespace ILRuntime.Hybrid
                 };
                 info.CodeBody[i] = opcode;
             }
+#endif
             cnt = br.ReadInt32();
             info.ExceptionHandlers = new ExceptionHandlerPatchInfo[cnt];
             for (int i = 0; i < cnt; i++)
@@ -629,7 +666,11 @@ namespace ILRuntime.Hybrid
             if (def.IsByReference)
             {
                 result.IsByReference = true;
+#if ENABLE_NEO_MODE
+                result.ElementType = Create(((ByReferenceType)def).ElementType, internalRefs, resolveNames);
+#else
                 result.ElementType = Create(def.GetElementType(), internalRefs, resolveNames);
+#endif
             }
             else if (def.IsArray)
             {
@@ -639,7 +680,13 @@ namespace ILRuntime.Hybrid
             else if (def.IsGenericParameter)
             {
                 result.IsGenericParameter = true;
+#if ENABLE_NEO_MODE
+                var gp = (GenericParameter)def;
+                result.Name = resolveNames && gp.Position >= 0 && gp.Owner is TypeReference owner
+                    ? owner.Resolve().GenericParameters[gp.Position].Name : def.Name;
+#else
                 result.Name = def.Name;
+#endif
             }
             else if (def.IsGenericInstance)
             {
@@ -742,7 +789,11 @@ namespace ILRuntime.Hybrid
     }
     public class AssemblyHashInfo
     {
+#if ENABLE_NEO_MODE
+        const int AssemblyHashMagic = 0x4e484131;
+#else
         const int AssemblyHashMagic = 0x58883553;
+#endif
         const short Version = 1;
         public string Name { get; set; }
         public string Hash { get; set; }
@@ -779,6 +830,11 @@ namespace ILRuntime.Hybrid
             MD5 md5 = MD5.Create();
             MemoryStream ms = new MemoryStream();
             BinaryWriter bw = new BinaryWriter(ms);
+#if ENABLE_NEO_MODE
+            // Bind the injected assembly to this format without changing its public type name.
+            bw.Write(AssemblyHashMagic);
+            bw.Write(Version);
+#endif
             foreach (var i in info.Types)
             {
                 bw.Write(i.Index);

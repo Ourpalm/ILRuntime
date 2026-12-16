@@ -46,7 +46,8 @@
 
   <ItemGroup>
     <Reference Include="HotfixAOT">
-      <HintPath>..\HotfixAOT\Patched\HotfixAOT.dll</HintPath>
+      <HintPath Condition="$(DefineConstants.Contains('ENABLE_NEO_MODE'))">..\HotfixAOT\Patched_Neo\HotfixAOT.dll</HintPath>
+      <HintPath Condition="!$(DefineConstants.Contains('ENABLE_NEO_MODE'))">..\HotfixAOT\Patched\HotfixAOT.dll</HintPath>
     </Reference>
     <Reference Include="ILRuntime.Mono.Cecil">
       <HintPath>..\Dependencies\ILRuntime.Mono.Cecil.dll</HintPath>

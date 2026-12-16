@@ -106,6 +106,34 @@ namespace HotfixAOT
         }
     }
 
+    [ILRuntimePatch]
+    public class InjectionReferences
+    {
+        public void Update(int seed, ref int i, ref long l, ref float f, out double d,
+            ref bool flag, ref byte b, ref sbyte sb, ref short s, ref ushort us,
+            ref uint u, ref ulong ul, ref char c, out TestEnum state)
+        {
+#if PATCHED
+            i += seed;
+            l -= seed;
+            f += 0.25f;
+            d = l + f;
+            flag = !flag;
+            b++;
+            sb--;
+            s--;
+            us++;
+            u++;
+            ul++;
+            c++;
+            state = TestEnum.C;
+#else
+            d = seed;
+            state = TestEnum.A;
+#endif
+        }
+    }
+
     public static class HotfixInjectionTestCases
     {
         static bool TestPartialGenericPatch(bool patched)
@@ -170,8 +198,30 @@ namespace HotfixAOT
             }
         }
 
+        static bool TestMixedPrimitiveReferences(bool patched)
+        {
+            int i = -1;
+            long l = 10;
+            float f = 0.5f;
+            bool flag = false;
+            byte b = 128;
+            sbyte sb = -8;
+            short s = -1234;
+            ushort us = 40000;
+            uint u = 3000000000;
+            ulong ul = 0x8000000000000000;
+            char c = 'a';
+            new InjectionReferences().Update(3, ref i, ref l, ref f, out double d,
+                ref flag, ref b, ref sb, ref s, ref us, ref u, ref ul, ref c, out TestEnum state);
+            if (!patched) return d == 3 && !flag && i == -1;
+            return i == 2 && l == 7 && f == 0.75f && d == 7.75 && flag &&
+                b == 129 && sb == -9 && s == -1235 && us == 40001 &&
+                u == 3000000001 && ul == 0x8000000000000001 && c == 'b' && state == TestEnum.C;
+        }
+
         public static IEnumerable<ITestCase> GetTestCases()
         {
+            yield return new DelegateTestCase($"{nameof(HotfixInjectionTestCases)}.{nameof(TestMixedPrimitiveReferences)}", TestMixedPrimitiveReferences);
             yield return new DelegateTestCase($"{nameof(HotfixInjectionTestCases)}.{nameof(TestPartialGenericPatch)}", TestPartialGenericPatch);
             yield return new DelegateTestCase($"{nameof(HotfixInjectionTestCases)}.{nameof(TestGenericMethodCache)}", TestGenericMethodCache);
             yield return new DelegateTestCase($"{nameof(HotfixInjectionTestCases)}.{nameof(TestGenericStaticFields)}", TestGenericStaticFields);

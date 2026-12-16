@@ -1007,6 +1007,10 @@ namespace ILRuntime.CLR.TypeSystem
             int idx = 0;
             bool hasValueTypeBinder = ValueTypeBinder != null;
             bool forceIncludePrivate = hasValueTypeBinder || clrType.IsDefined(typeof(Other.ILRuntimeBlittableAttribute), false);
+#if ENABLE_NEO_MODE
+            forceIncludePrivate |= clrType.GetMethod(AssemblyInjector.NeoExtraGetter,
+                BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly) != null;
+#endif
             if (hasValueTypeBinder)
             {
                 fieldIdxMapping = new Dictionary<int, int>();

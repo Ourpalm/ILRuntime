@@ -2075,7 +2075,7 @@ namespace ILRuntime.Runtime.Enviorment
             var field = (ILRuntime.Mono.Cecil.FieldDefinition)ILIntepreter.ReadNeoReference(arguments, ref offset, refs);
             var bytes = field.InitialValue;
             int count = Buffer.ByteLength(array);
-            if (field.RVA == 0 || bytes.Length < count)
+            if (bytes.Length == 0 || bytes.Length < count)
                 throw new ArgumentException($"Invalid array initializer {field.FullName}.");
             if (!BitConverter.IsLittleEndian)
                 throw new PlatformNotSupportedException("Neo array initialization requires little-endian storage.");

@@ -10,7 +10,7 @@ using System.Text;
 
 namespace ILRuntime.Hybrid
 { 
-    public class PatchGenerator
+    public partial class PatchGenerator
     {
         AssemblyHashInfo asmInfo;
         AssemblyHashInfo patchAsmInfo;
@@ -222,7 +222,12 @@ namespace ILRuntime.Hybrid
                         List<TypeReferencePatchInfo> variables = new List<TypeReferencePatchInfo>();
                         if (!m.Definition.IsStatic && !t.IsNew)
                         {
+#if ENABLE_NEO_MODE
+                            var pt = TypeReferencePatchInfo.Create(t.Definition.IsValueType
+                                ? new ByReferenceType(declaredType) : declaredType, internalRefs);
+#else
                             var pt = TypeReferencePatchInfo.Create(declaredType, internalRefs);
+#endif
                             parameters.Add(pt);
                         }
                         m.IsStatic = !t.IsNew || m.Definition.IsStatic;
@@ -255,7 +260,11 @@ namespace ILRuntime.Hybrid
                 patchInfo.Name = asmInfo.Name;
                 patchInfo.BaseHash = asmInfo.Hash;
 
+#if ENABLE_NEO_MODE
+                BuildNeoMethods(types, internalRefs, fieldIdxMapping);
+#else
                 BuildMethodBody(types, internalRefs, fieldIdxMapping);
+#endif
 
                 if (privateImplementationFields.Count > 0)
                 {

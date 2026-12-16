@@ -2220,7 +2220,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 object token;
                                 var fieldType = ip->Operand == 0 ? AppDomain.GetType(ip->Operand4) as ILType : null;
                                 if (fieldType != null &&
-                                    fieldType.StaticFieldDefinitions[ip->Operand2].RVA != 0)
+                                    fieldType.StaticFieldDefinitions[ip->Operand2].InitialValue.Length != 0)
                                     token = fieldType.StaticFieldDefinitions[ip->Operand2];
                                 else if (ip->Operand == 1)
                                     token = AppDomain.GetType(ip->Operand2).ReflectionType;
@@ -4731,7 +4731,22 @@ namespace ILRuntime.Runtime.Intepreter
         {
             if ((uint)objIndex >= (uint)mStack.Count)
                 throw new NullReferenceException();
-            return (ILTypeInstance)mStack[objIndex] ?? throw new NullReferenceException();
+            var receiver = mStack[objIndex];
+            if (receiver is ILTypeInstance instance) return instance;
+            var getter = patchFields.GetValue(receiver.GetType(), BindPatchFields);
+            return getter(receiver) ?? throw new InvalidOperationException("Patch fields have not been initialized.");
+        }
+
+        static readonly ConditionalWeakTable<Type, Func<object, ILTypeInstance>> patchFields =
+            new ConditionalWeakTable<Type, Func<object, ILTypeInstance>>();
+
+        static Func<object, ILTypeInstance> BindPatchFields(Type type)
+        {
+            var method = type.GetMethod(Hybrid.AssemblyInjector.NeoExtraGetter,
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static |
+                System.Reflection.BindingFlags.DeclaredOnly);
+            if (method == null) throw new MissingMethodException(type.FullName, Hybrid.AssemblyInjector.NeoExtraGetter);
+            return (Func<object, ILTypeInstance>)method.CreateDelegate(typeof(Func<object, ILTypeInstance>));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

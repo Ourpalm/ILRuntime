@@ -28,7 +28,9 @@ namespace ILRuntime.Hybrid
 
             PatchableAssemblyType = module.ImportReference(typeof(PatchableAssemblyAttribute));
             PatchableAssemblyCtor = module.ImportReference(typeof(PatchableAssemblyAttribute).GetConstructors()[0]);
+#if !ENABLE_NEO_MODE
             IPatchableTypeType = module.ImportReference(typeof(IPatchableType));
+#endif
             AssemblyPatchType = module.ImportReference(typeof(AssemblyPatch));
             MethodInfo mi = typeof(AssemblyPatch).GetMethod(nameof(AssemblyPatch.ApplyPatch));
             PatchApplyPatchMethod = module.ImportReference(mi);
@@ -36,7 +38,9 @@ namespace ILRuntime.Hybrid
             ObjectGetHashCodeMethod = module.ImportReference(mi);
             AppDomainType = module.ImportReference(typeof(Runtime.Enviorment.AppDomain));
             BeginInvokeMethod = module.ImportReference(typeof(Runtime.Enviorment.AppDomain).GetMethod("BeginInvoke"));
+#if !ENABLE_NEO_MODE
             RegisterTypeStaticFieldAccessorMethod = module.ImportReference(typeof(Runtime.Enviorment.AppDomain).GetMethod(nameof(Runtime.Enviorment.AppDomain.RegisterTypeStaticFieldAccessor)));
+#endif
             mi = typeof(Runtime.Enviorment.AppDomain).GetMethod(nameof(Runtime.Enviorment.AppDomain.GetType), new Type[] { typeof(Type) });
             AppDomainGetTypeMethod = module.ImportReference(mi);
             ILMethodType = module.ImportReference(typeof(ILMethod));
@@ -47,8 +51,10 @@ namespace ILRuntime.Hybrid
             KeyValuePairType = module.ImportReference(typeof(KeyValuePair<string, IType>));
             KeyValuePairCtor = module.ImportReference(typeof(KeyValuePair<string, IType>).GetConstructor(new Type[] { typeof(string), typeof(IType)}));
             KeyValuePairArrayType = module.ImportReference(typeof(KeyValuePair<string, IType>[]));
+#if !ENABLE_NEO_MODE
             PatchGetFieldDelegateCtor = module.ImportReference(typeof(PatchGetFieldDelegate).GetConstructor(new Type[] { typeof(object), typeof(IntPtr) }));
             PatchSetFieldDelegateCtor = module.ImportReference(typeof(PatchSetFieldDelegate).GetConstructor(new Type[] { typeof(object), typeof(IntPtr) }));
+#endif
 
             mi = typeof(ILType).GetMethod(nameof(ILType.Instantiate), new Type[] { typeof(bool) });
             ILTypeInstantiateMethod = module.ImportReference(mi);
@@ -155,6 +161,7 @@ namespace ILRuntime.Hybrid
             mi = typeof(InvocationContext).GetMethod("Dispose");
             DisposeMethod = module.ImportReference(mi);
 
+#if !ENABLE_NEO_MODE
             StackObjectRefType = module.ImportReference(typeof(StackObject*));
             ILInterpreterType = module.ImportReference(typeof(ILIntepreter));
             mi = typeof(ILIntepreter).GetMethod(nameof(ILIntepreter.PushInt32), new Type[] { typeof(StackObject*), typeof(int) });
@@ -184,6 +191,7 @@ namespace ILRuntime.Hybrid
             mi = typeof(ILIntepreter).GetMethod(nameof(ILIntepreter.RetrieveObject), new Type[] { typeof(StackObject*), typeof(IList<object>) });
             retrieveObjInfo = module.ImportReference(mi);
             ObjectIListType = module.ImportReference(typeof(IList<object>));
+#endif
         }
 
         public TypeReference PatchableAssemblyType { get; private set; }

@@ -288,7 +288,7 @@ namespace ILRuntime.Runtime.Enviorment
             }
         }
 
-        IType GetReferenceElementType(int parameterIndex, Type valueType)
+        IType GetReferenceElementType(int parameterIndex, Type valueType, bool allowEnumStorage = false)
         {
             if (frameStarted) throw new InvalidOperationException("Allocate references before pushing arguments.");
             if ((uint)parameterIndex >= (uint)method.ParameterCount)
@@ -297,7 +297,8 @@ namespace ILRuntime.Runtime.Enviorment
             if (!formal.IsByRef)
                 throw new ArgumentException("Expected a by-reference parameter.", nameof(parameterIndex));
             var type = formal.ElementType;
-            if (type.TypeForCLR != valueType)
+            if (type.TypeForCLR != valueType &&
+                !(allowEnumStorage && type.TypeForCLR.IsEnum && Enum.GetUnderlyingType(type.TypeForCLR) == valueType))
                 throw new ArgumentException($"Parameter {parameterIndex} expects ref {type.FullName}, got ref {valueType}.", nameof(parameterIndex));
             return type;
         }
@@ -353,35 +354,124 @@ namespace ILRuntime.Runtime.Enviorment
             }
         }
 
-        /// <summary>Allocates an Int32 reference cell and returns its offset handle.</summary>
-        /// <param name="parameterIndex">Zero-based declared parameter index, counting by-value parameters and excluding this.</param>
-        /// <param name="value">Initial value of the cell.</param>
-        public int PutRefInt32(int parameterIndex, int value)
+        int AllocatePrimitiveReference(int parameterIndex, Type storage, int size)
         {
-            GetReferenceElementType(parameterIndex, typeof(int));
-            int handle = (refArgCursor + 3) & ~3;
-            *(int*)(stackBase + handle) = value;
-            refArgCursor = handle + 4;
+            GetReferenceElementType(parameterIndex, storage, allowEnumStorage: true);
+            int handle = MemoryLayoutHelpers.AlignUp(refArgCursor, size);
+            refArgCursor = handle + size;
             return handle;
         }
 
-        /// <summary>Allocates an Int64 reference cell and returns its offset handle.</summary>
-        /// <param name="parameterIndex">Zero-based declared parameter index, counting by-value parameters and excluding this.</param>
-        /// <param name="value">Initial value of the cell.</param>
-        public int PutRefInt64(int parameterIndex, long value)
+        public int PutRefInt32(int parameterIndex, int value)
         {
-            GetReferenceElementType(parameterIndex, typeof(long));
-            int handle = (refArgCursor + 7) & ~7;
-            *(long*)(stackBase + handle) = value;
-            refArgCursor = handle + 8;
+            int handle = AllocatePrimitiveReference(parameterIndex, typeof(int), sizeof(int));
+            *(int*)(stackBase + handle) = value;
             return handle;
         }
 
         public int ReadRefInt32(int handle) => *(int*)(stackBase + handle);
+
+        public int PutRefInt64(int parameterIndex, long value)
+        {
+            int handle = AllocatePrimitiveReference(parameterIndex, typeof(long), sizeof(long));
+            *(long*)(stackBase + handle) = value;
+            return handle;
+        }
+
         public long ReadRefInt64(int handle) => *(long*)(stackBase + handle);
 
+        public int PutRefFloat(int parameterIndex, float value)
+        {
+            int handle = AllocatePrimitiveReference(parameterIndex, typeof(float), sizeof(float));
+            *(float*)(stackBase + handle) = value;
+            return handle;
+        }
+
+        public float ReadRefFloat(int handle) => *(float*)(stackBase + handle);
+
+        public int PutRefDouble(int parameterIndex, double value)
+        {
+            int handle = AllocatePrimitiveReference(parameterIndex, typeof(double), sizeof(double));
+            *(double*)(stackBase + handle) = value;
+            return handle;
+        }
+
+        public double ReadRefDouble(int handle) => *(double*)(stackBase + handle);
+
+        public int PutRefBool(int parameterIndex, bool value)
+        {
+            int handle = AllocatePrimitiveReference(parameterIndex, typeof(bool), sizeof(bool));
+            *(bool*)(stackBase + handle) = value;
+            return handle;
+        }
+
+        public bool ReadRefBool(int handle) => *(bool*)(stackBase + handle);
+
+        public int PutRefByte(int parameterIndex, byte value)
+        {
+            int handle = AllocatePrimitiveReference(parameterIndex, typeof(byte), sizeof(byte));
+            *(byte*)(stackBase + handle) = value;
+            return handle;
+        }
+
+        public byte ReadRefByte(int handle) => *(byte*)(stackBase + handle);
+
+        public int PutRefSByte(int parameterIndex, sbyte value)
+        {
+            int handle = AllocatePrimitiveReference(parameterIndex, typeof(sbyte), sizeof(sbyte));
+            *(sbyte*)(stackBase + handle) = value;
+            return handle;
+        }
+
+        public sbyte ReadRefSByte(int handle) => *(sbyte*)(stackBase + handle);
+
+        public int PutRefInt16(int parameterIndex, short value)
+        {
+            int handle = AllocatePrimitiveReference(parameterIndex, typeof(short), sizeof(short));
+            *(short*)(stackBase + handle) = value;
+            return handle;
+        }
+
+        public short ReadRefInt16(int handle) => *(short*)(stackBase + handle);
+
+        public int PutRefUInt16(int parameterIndex, ushort value)
+        {
+            int handle = AllocatePrimitiveReference(parameterIndex, typeof(ushort), sizeof(ushort));
+            *(ushort*)(stackBase + handle) = value;
+            return handle;
+        }
+
+        public ushort ReadRefUInt16(int handle) => *(ushort*)(stackBase + handle);
+
+        public int PutRefUInt32(int parameterIndex, uint value)
+        {
+            int handle = AllocatePrimitiveReference(parameterIndex, typeof(uint), sizeof(uint));
+            *(uint*)(stackBase + handle) = value;
+            return handle;
+        }
+
+        public uint ReadRefUInt32(int handle) => *(uint*)(stackBase + handle);
+
+        public int PutRefUInt64(int parameterIndex, ulong value)
+        {
+            int handle = AllocatePrimitiveReference(parameterIndex, typeof(ulong), sizeof(ulong));
+            *(ulong*)(stackBase + handle) = value;
+            return handle;
+        }
+
+        public ulong ReadRefUInt64(int handle) => *(ulong*)(stackBase + handle);
+
+        public int PutRefChar(int parameterIndex, char value)
+        {
+            int handle = AllocatePrimitiveReference(parameterIndex, typeof(char), sizeof(char));
+            *(char*)(stackBase + handle) = value;
+            return handle;
+        }
+
+        public char ReadRefChar(int handle) => *(char*)(stackBase + handle);
+
         // Emit an 8-byte Ref Slot `(objectIndex=-1, offset=handle)` into the next callee
-        // parameter slot. `handle` must come from a prior PutRefInt32/PutRefInt64 on this
+        // parameter slot. `handle` must come from a primitive PutRef operation on this
         // context. FRAME_REF encoding means the callee's Stind/Ldind resolves via
         // `stackBase + handle`, reading/writing the cell that PutRefIntXX allocated.
         public void PushReference(int handle)

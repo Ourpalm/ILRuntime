@@ -892,7 +892,7 @@ namespace ILRuntime.Hybrid
                     break;
                 default:
                     if (val < 128 && val >= -128)
-                        AppendInstruction(processor, first, processor.Create(OpCodes.Ldc_I4_S, val));
+                        AppendInstruction(processor, first, processor.Create(OpCodes.Ldc_I4_S, (sbyte)val));
                     else
                         AppendInstruction(processor, first, processor.Create(OpCodes.Ldc_I4, val));
                     break;
