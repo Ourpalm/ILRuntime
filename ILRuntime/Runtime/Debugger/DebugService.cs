@@ -23,7 +23,7 @@ using AutoList = ILRuntime.Other.UncheckedList<object>;
 #endif
 namespace ILRuntime.Runtime.Debugger
 {
-    public class DebugService
+    public partial class DebugService
     {
         BreakPointContext curBreakpoint;
         DebuggerServer server;
@@ -204,8 +204,8 @@ namespace ILRuntime.Runtime.Debugger
         {
             var topFrame = intepreter.Stack.Frames.Peek();
 #if ENABLE_NEO_MODE
-            if (topFrame.IsRegister && topFrame.Method.CompiledFrame.NeoExecuteBody != null)
-                return "Neo this inspection is not supported yet.";
+            if (IsNeoFrame(topFrame))
+                return NeoThisInfo(intepreter, topFrame);
 #endif
             var arg = Minus(topFrame.LocalVarPointer, topFrame.Method.ParameterCount);
             if (topFrame.Method.HasThis)
@@ -266,8 +266,8 @@ namespace ILRuntime.Runtime.Debugger
             var m = topFrame.Method;
             StringBuilder sb = new StringBuilder();
 #if ENABLE_NEO_MODE
-            if (topFrame.IsRegister && m.CompiledFrame.NeoExecuteBody != null)
-                return "Neo local variable inspection is not supported yet.";
+            if (IsNeoFrame(topFrame))
+                return NeoLocalInfo(intepreter, topFrame);
 #endif
             for (int i = 0; i < m.LocalVariableCount; i++)
             {
@@ -432,6 +432,9 @@ namespace ILRuntime.Runtime.Debugger
                     {
                         intp.CurrentStepType = type;
                         intp.LastStepInstructionIndex = intp.Stack.Frames.Count > 0 ? intp.Stack.Frames.Peek().Address.Value : 0;
+#if ENABLE_NEO_MODE
+                        intp.LastStepDepth = intp.Stack.Frames.Count;
+#endif
                         intp.LastStepFrameBase = intp.Stack.Frames.Count > 0 ? ResolveCurrentFrameBasePointer(intp) : (StackObject*)0;
                     }
                     intp.Resume();
@@ -442,6 +445,10 @@ namespace ILRuntime.Runtime.Debugger
         unsafe StackObject* ResolveCurrentFrameBasePointer(ILIntepreter intp, ILMethod method = null, int ip = -1)
         {
             StackObject* basePointer = intp.Stack.Frames.Peek().BasePointer;
+#if ENABLE_NEO_MODE
+            if (IsNeoFrame(intp.Stack.Frames.Peek()))
+                return basePointer;
+#endif
             if (method == null)
                 method = intp.Stack.Frames.Peek().Method;
             if (ip < 0)
@@ -535,6 +542,19 @@ namespace ILRuntime.Runtime.Debugger
                     var sp = md.DebugInformation.GetSequencePoint(ins);
                     if (sp != null && IsSequenceValid(sp))
                     {
+#if ENABLE_NEO_MODE
+                        // Empty Neo frames can share the same byte address.
+                        if (IsNeoFrame(intp.Stack.Frames.Peek()))
+                        {
+                            int depth = intp.Stack.Frames.Count;
+                            if (intp.CurrentStepType == StepTypes.Into ||
+                                (intp.CurrentStepType == StepTypes.Out && depth < intp.LastStepDepth) ||
+                                (intp.CurrentStepType == StepTypes.Over && (depth < intp.LastStepDepth ||
+                                    (depth == intp.LastStepDepth && ip != intp.LastStepInstructionIndex))))
+                                DoBreak(intp, 0, true);
+                            return;
+                        }
+#endif
                         switch (intp.CurrentStepType)
                         {
                             case StepTypes.Into:
@@ -758,6 +778,13 @@ namespace ILRuntime.Runtime.Debugger
 
             for (int j = 0; j < frames.Length; j++)
             {
+#if ENABLE_NEO_MODE
+                if (IsNeoFrame(frames[j]))
+                {
+                    frameInfos.Add(NeoFrameInfo(intp, frames[j], j));
+                    continue;
+                }
+#endif
                 InitializeStackFrameInfo(intp, frames[j], frameInfos);
             }
             return frameInfos.ToArray();
@@ -1211,6 +1238,10 @@ namespace ILRuntime.Runtime.Debugger
             currentMethod = m;
             if (m.HasThis)
             {
+#if ENABLE_NEO_MODE
+                if (IsNeoFrame(frame))
+                    return ReadNeoVariable(intepreter, frame, 0, out _);
+#endif
                 var addr = Minus(frame.LocalVarPointer, m.ParameterCount + 1);
                 return StackObject.ToObject(addr, intepreter.AppDomain, intepreter.Stack.ManagedStack);
             }
@@ -1255,8 +1286,13 @@ namespace ILRuntime.Runtime.Debugger
                     {
                         case VariableTypes.Normal:
                             {
-                                StackObject* ptr = (StackObject*)variable.Address;
-                                object obj = StackObject.ToObject(ptr, AppDomain, intepreter.Stack.ManagedStack);
+                                object obj;
+#if ENABLE_NEO_MODE
+                                if (variable.Address < 0)
+                                    obj = ResolveNeoVariable(intepreter, variable.Address);
+                                else
+#endif
+                                    obj = StackObject.ToObject((StackObject*)variable.Address, AppDomain, intepreter.Stack.ManagedStack);
                                 //if (obj != null)
                                 //{
                                 if (variable.ValueType != null && obj != null)
@@ -1670,6 +1706,10 @@ namespace ILRuntime.Runtime.Debugger
 
         internal unsafe StringBuilder DumpStack(StackObject* esp, RuntimeStack stack)
         {
+#if ENABLE_NEO_MODE
+            if (stack.Frames.Any(IsNeoFrame))
+                return DumpNeoStack(stack);
+#endif
             var start = stack.StackBase;
             var end = esp + 10;
             var frames = stack.Frames;

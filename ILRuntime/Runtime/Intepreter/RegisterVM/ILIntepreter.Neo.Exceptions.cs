@@ -150,10 +150,17 @@ namespace ILRuntime.Runtime.Intepreter
             }
         }
 
-        static void RecordNeoException(Exception exception, ILMethod method, int address)
+        void RecordNeoException(Exception exception, ILMethod method, int address)
         {
-            // Preserve the original exception and CLR stack; Neo frames are byte layouts,
-            // so the Legacy local-variable/ThisInfo decoders must not inspect them.
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+            // Capture the throwing frame once, before unwinding its reference segment.
+            if (!exception.Data.Contains("LocalInfo"))
+            {
+                var debugger = AppDomain.DebugService;
+                exception.Data["ThisInfo"] = method.HasThis ? debugger.GetThisInfo(this) : "";
+                exception.Data["LocalInfo"] = debugger.GetLocalVariableInfo(this);
+            }
+#endif
             string location = method + " (instruction " + address + ")";
             object previous = exception.Data["StackTrace"];
             exception.Data["StackTrace"] = previous == null ? location : previous + "\n" + location;

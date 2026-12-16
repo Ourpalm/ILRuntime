@@ -32,6 +32,9 @@ namespace ILRuntime.Runtime.Intepreter
         public bool ShouldBreak { get; set; }
         public StepTypes CurrentStepType { get; set; }
         public StackObject* LastStepFrameBase { get; set; }
+#if ENABLE_NEO_MODE
+        internal int LastStepDepth { get; set; }
+#endif
         public int LastStepInstructionIndex { get; set; }
         StackObject* ValueTypeBasePointer;
 #pragma warning disable CS0414
@@ -82,6 +85,9 @@ namespace ILRuntime.Runtime.Intepreter
             ShouldBreak = false;
             CurrentStepType = StepTypes.None;
             LastStepFrameBase = (StackObject*)0;
+#if ENABLE_NEO_MODE
+            LastStepDepth = 0;
+#endif
             LastStepInstructionIndex = 0;
         }
         public object Run(ILMethod method, object instance, object[] p)

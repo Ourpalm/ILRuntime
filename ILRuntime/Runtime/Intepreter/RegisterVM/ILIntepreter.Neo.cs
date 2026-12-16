@@ -1161,6 +1161,18 @@ namespace ILRuntime.Runtime.Intepreter
                 }
             }
 
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+            // (0, 0) is a valid address into the first object. Distinguish an
+            // unassigned managed pointer before the first stloc at a breakpoint.
+            for (int i = nf.ParamInfos.Length; i < nf.ParamInfos.Length + method.LocalVariableCount; i++)
+            {
+                if (localInfos[i].IsRef)
+                    *(int*)(frameBase + localInfos[i].Offset) = int.MinValue;
+                else if (nf.LocalTypes[i] is CLRType { IsValueType: true, IsPrimitive: false, IsEnum: false,
+                             IsNeoNullable: false, StructStorage: StructStorage.Boxed })
+                    *(int*)(frameBase + localInfos[i].Offset) = -1;
+            }
+#endif
             // Managed stack reservation for this frame's reference slots
             int frameRefBase;
             if (preAllocatedRefBase >= 0)
@@ -1173,9 +1185,7 @@ namespace ILRuntime.Runtime.Intepreter
                 mStack.ExpandBySize(totalRefSize);
             }
 
-            // Frames stack placeholder: keep existing StackFrame plumbing alive.
-            // BasePointer is interpreted as byte* via reinterpret cast; full debugger
-            // adaptation is deferred to Step 14/26.
+            // Both pointers identify byte zero of the Neo frame, including parameters.
             ref StackFrame frame = ref stack.Frames.PushSlot();
             frame.LocalVarPointer = (StackObject*)frameBase;
             frame.BasePointer = (StackObject*)frameBase;

@@ -37,9 +37,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         internal static IType[] TypeSpecializeAndRenameNeoRegisters(
             List<OpCodeR> body,
             short paramRegEnd,
+            short localRegEnd,
             int totalRegCnt,
             IType[] initialTypes,
             Enviorment.AppDomain appdomain,
+            ref CompiledFrame frame,
             out int newTotalRegCnt)
         {
             short[] renameMap = new short[totalRegCnt];
@@ -62,6 +64,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     {
                         slot = checked((short)nextVirtualReg++);
                         renameMap[op.Register2] = slot;
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+                        if (op.Register2 < localRegEnd)
+                            (frame.DebugLocalMoves ??= new List<(int, int, int)>()).Add((i, op.Register2, slot));
+#endif
                         currentTypes.Add(declared);
                     }
                     else
@@ -568,6 +574,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             short newReg = (short)nextVirtualReg++;
                             currentTypes.Add(resultType);
                             renameMap[dstOrig] = newReg;
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+                            if (dstOrig < localRegEnd)
+                                (frame.DebugLocalMoves ??= new List<(int, int, int)>()).Add((i, dstOrig, newReg));
+#endif
                             op.Register1 = newReg;
                         }
                     }

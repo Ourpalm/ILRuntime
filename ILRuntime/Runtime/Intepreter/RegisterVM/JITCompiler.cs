@@ -121,6 +121,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         public bool ReturnsByRef;
         public CLR.Method.ExceptionHandler[] NeoExceptionHandlers;
         public StackSlotInfo[] ParamInfos;
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+        public List<(int Instruction, int Local, int Register)> DebugLocalMoves;
+#endif
         public int ParamPrimitiveSize;
         public int ParamReferenceCount;
         public int LocalsPrimitiveSize;
@@ -544,13 +547,19 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             frame = new CompiledFrame();
             frame.SwitchTargets = jumptables;
             frame.Symbols = symbols;
+#if ENABLE_NEO_MODE
+            // BuildInitialRegisterTypes and the debugger both index declared locals
+            // immediately after parameters. Only compact evaluation temporaries.
+            var totalRegCnt = Optimizer.CleanupRegister(res, baseRegStart, hasReturn);
+#else
             var totalRegCnt = Optimizer.CleanupRegister(res, locVarRegStart, hasReturn);
+#endif
             frame.StackRegisterCount = Math.Max(totalRegCnt - baseRegStart, 0);
 #if ENABLE_NEO_MODE
             var initialTypes = BuildInitialRegisterTypes(locVarRegStart, totalRegCnt);
             int newTotalRegCnt;
             var registerTypes = Optimizer.TypeSpecializeAndRenameNeoRegisters(
-                res, locVarRegStart, totalRegCnt, initialTypes, appdomain, out newTotalRegCnt);
+                res, locVarRegStart, baseRegStart, totalRegCnt, initialTypes, appdomain, ref frame, out newTotalRegCnt);
             frame.StackRegisterCount = Math.Max(newTotalRegCnt - baseRegStart, 0);
 #endif
 #if OUTPUT_JIT_RESULT
@@ -1288,6 +1297,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         }
 #endif
                         bool needInline = canInline && !hasConstrained;
+#if ENABLE_NEO_MODE && DEBUG && !DISABLE_ILRUNTIME_DEBUG
+                        // Inlined temporaries have no stable parameter/local layout after SSA.
+                        needInline = false;
+#endif
                         if (needInline)
                         {
                             // BodyRegister returns null when the method was JITed but its
