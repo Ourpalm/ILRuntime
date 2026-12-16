@@ -10,10 +10,6 @@ using ILRuntime.Runtime.Stack;
 using ILRuntime.CLR.Utils;
 using ILRuntime.Runtime.Intepreter.RegisterVM;
 using ILRuntime.Runtime.Debugger.Protocol;
-#if ILRUNTIME_ENABLE_ROSYLN
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
-#endif
 using System.Reflection;
 using ILRuntime.Runtime.Enviorment;
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
@@ -34,7 +30,6 @@ namespace ILRuntime.Runtime.Debugger
         Queue<Tuple<int, int, VariableReference>> pendingEnuming = new Queue<Tuple<int, int, VariableReference>>();
         Queue<Tuple<int, int, VariableReference>> pendingIndexing = new Queue<Tuple<int, int, VariableReference>>();
         AutoResetEvent evt = new AutoResetEvent(false);
-        string breakpointParseCode = "void Method() {{ ({0}) }}";  // ()是因为a?b:c会被解析为可空类型a的类型变量声明，加小括号才会解析为条件表达式
         public UsingInfo[] UsingInfosContext { get; set; }
 
         public Action<string> OnBreakPoint;
@@ -345,27 +340,27 @@ namespace ILRuntime.Runtime.Debugger
             }
         }
 
-        private bool ParseBreakpointCondition(BreakpointInfo bpInfo, BreakpointCondition condition)
+        public static void ValidateBreakpointCondition(string expression)
         {
-#if ILRUNTIME_ENABLE_ROSYLN
-            bpInfo.Condition = new BreakpointConditionDetails { Style = condition.Style, Expression = condition.Expression };
+            DebugExpression.Parse(expression);
+        }
 
+        static void ParseBreakpointCondition(BreakpointInfo bpInfo, BreakpointCondition condition)
+        {
             if (condition.Style == BreakpointConditionStyle.None)
-                return true;
-
-            var codeWithExpression = string.Format(breakpointParseCode, condition.Expression);
-            var syntaxTree = CSharpSyntaxTree.ParseText(codeWithExpression);
-            syntaxTree.TryGetRoot(out var root);
-            var methodDeclarationSyntax = root.ChildNodes().First() as MethodDeclarationSyntax;
-            var expressionStatementSyntax = methodDeclarationSyntax.Body.Statements[0] as ExpressionStatementSyntax;
-            if (expressionStatementSyntax == null)
             {
-                bpInfo.Condition.ExpressionError = true;
-                return false;
+                bpInfo.Condition = null;
+                return;
             }
-            bpInfo.Condition.ExpressionSyntax = expressionStatementSyntax.Expression;
-#endif
-            return true;
+            var details = new BreakpointConditionDetails { Style = condition.Style, Expression = condition.Expression };
+            try { details.Parsed = DebugExpression.Parse(condition.Expression); }
+            catch (FormatException ex)
+            {
+                // Legacy clients have no condition-parse response. Report at the next hit.
+                details.ExpressionError = true;
+                details.Exception = ex;
+            }
+            bpInfo.Condition = details;
         }
 
         internal void SetBreakpointEnabled(int bpHash, bool enabled)
@@ -416,6 +411,7 @@ namespace ILRuntime.Runtime.Debugger
                     i.Value.Resume();
                 }
             }
+            ResumeCli();
         }
 
         internal unsafe void StepThread(int threadHash, StepTypes type)
@@ -440,6 +436,7 @@ namespace ILRuntime.Runtime.Debugger
                     intp.Resume();
                 }
             }
+            ResumeCli();
         }
 
         unsafe StackObject* ResolveCurrentFrameBasePointer(ILIntepreter intp, ILMethod method = null, int ip = -1)
@@ -483,6 +480,7 @@ namespace ILRuntime.Runtime.Debugger
 
         unsafe internal void CheckShouldBreak(ILMethod method, ILIntepreter intp, int ip)
         {
+            if (evaluatingCli) return;
             if (server != null && server.IsAttached)
             {
                 RegisterVMSymbol vmSymbol;
@@ -606,12 +604,17 @@ namespace ILRuntime.Runtime.Debugger
                     }
                 }
             }
+            var stop = StopCli(frames);
+            if (stop != null) intp.ClearDebugState();
             if (!isStep)
                 server.SendSCBreakpointHit(intp.GetHashCode(), bpHash, frames, error);
             else
                 server.SendSCStepComplete(intp.GetHashCode(), frames);
             //Breakpoint hit
-            intp.Break();
+            if (stop != null)
+                WaitCli(stop);
+            else
+                intp.Break();
         }
 
         unsafe void InitializeStackFrameInfo(ILIntepreter intp, StackFrame f, List<StackFrameInfo> frameInfos)
@@ -1272,7 +1275,7 @@ namespace ILRuntime.Runtime.Debugger
                 if (variable != null)
                 {
 #if DEBUG && !NO_PROFILER
-                    if (domain.IsNotUnityMainThread())
+                    if (!evaluatingCli && domain.IsNotUnityMainThread())
                     {
                         lock (pendingReferences)
                         {
@@ -1692,6 +1695,7 @@ namespace ILRuntime.Runtime.Debugger
 
         internal void Detach()
         {
+            DetachCli();
             activeBreakpoints.Clear();
             breakpointMapping.Clear();
             pendingEnuming.Clear();

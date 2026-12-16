@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>ilruntime-cli</AssemblyName>
+    <RootNamespace>ILRuntimeDebugEngine</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);ILRUNTIME_CLI</DefineConstants>
+    <Configurations>Debug;Release;Debug_Neo;Release_Neo</Configurations>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+    <UseAppHost>true</UseAppHost>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>false</SelfContained>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <PublishReferencesSymbols>false</PublishReferencesSymbols>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ILRuntime/ILRuntime.csproj" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.1.0" />
+    <EmbeddedResource Include="skills/ilruntime-cli/SKILL.md" LogicalName="SKILL.md" />
+  </ItemGroup>
+  <Import Project="../Debugging/SharedDebuggerCommon/SharedDebuggerCommon.projitems" Label="Shared" />
+</Project>

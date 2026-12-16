@@ -8,7 +8,7 @@ using ILRuntime.Runtime.Debugger.Protocol;
 
 namespace ILRuntimeDebugEngine
 {
-    abstract class DebuggedProcess
+    abstract partial class DebuggedProcess
     {
         System.IO.MemoryStream sendStream = new System.IO.MemoryStream(64 * 1024);
         System.IO.BinaryWriter bw;
@@ -143,6 +143,23 @@ namespace ILRuntimeDebugEngine
         }
 
         void OnReceiveMessage(DebugMessageType type, byte[] buffer)
+        {
+#if ILRUNTIME_CLI
+            lock (Gate)
+            {
+                try
+                {
+                    if (!HandleCliMessage(type, buffer)) Dispatch(type, buffer);
+                }
+                catch (Exception ex) { Fail(ex); }
+                System.Threading.Monitor.PulseAll(Gate);
+            }
+#else
+            Dispatch(type, buffer);
+#endif
+        }
+
+        void Dispatch(DebugMessageType type, byte[] buffer)
         {
             using (System.IO.MemoryStream ms = new System.IO.MemoryStream(buffer))
             {

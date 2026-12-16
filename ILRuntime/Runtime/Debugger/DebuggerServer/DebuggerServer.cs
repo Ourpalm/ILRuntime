@@ -166,9 +166,10 @@ namespace ILRuntime.Runtime.Debugger
         void CreateNewSession(TcpListener listener)
         {
             Socket sock = listener.AcceptSocket();
-            clientSocket = new DebugSocket(sock);
+            clientSocket = new DebugSocket();
             clientSocket.OnReciveMessage = OnReceive;
             clientSocket.OnClose = OnClose;
+            clientSocket.Accept(sock);
             ClientConnected();
         }
 
@@ -194,8 +195,11 @@ namespace ILRuntime.Runtime.Debugger
             {
                 case DebugMessageType.CSAttach:
                     {
-                        SendAttachResult();
+                        SendAttachResult(buffer.Length == 4 && br.ReadInt32() == CliProtocol.Version);
                     }
+                    break;
+                case DebugMessageType.CSCliRequest:
+                    ds.EnqueueCli(clientSocket, buffer);
                     break;
                 case DebugMessageType.CSBindBreakpoint:
                     {
@@ -343,12 +347,25 @@ namespace ILRuntime.Runtime.Debugger
             return res;
         }
 
-        void SendAttachResult()
+        void SendAttachResult(bool cli)
         {
-            sendStream.Position = 0;
-            bw.Write((byte)AttachResults.OK);
-            bw.Write(Version);
-            DoSend(DebugMessageType.SCAttachResult);
+            if (cli)
+                ds.AttachCli();
+            lock (this)
+            {
+                sendStream.Position = 0;
+                bw.Write((byte)AttachResults.OK);
+                bw.Write(Version);
+                if (cli)
+                {
+                    bw.Write(CliProtocol.Version);
+                    bw.Write(ds.CliEnabled);
+                    bw.Write(currentProcessId);
+                    WriteString(GetProjectNameFunction?.Invoke());
+                    WriteString(Environment.MachineName);
+                }
+                DoSend(DebugMessageType.SCAttachResult);
+            }
             lock (ds.AppDomain.FreeIntepreters)
             {
                 foreach (var i in ds.AppDomain.Intepreters)
@@ -523,6 +540,7 @@ namespace ILRuntime.Runtime.Debugger
             SendSCBindBreakpointResult(res);
         }
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.Synchronized)]
         void SendSCBindBreakpointResult(SCBindBreakpointResult msg)
         {
             sendStream.Position = 0;
@@ -531,6 +549,7 @@ namespace ILRuntime.Runtime.Debugger
             DoSend(DebugMessageType.SCBindBreakpointResult);
         }
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.Synchronized)]
         internal void SendSCBreakpointHit(int intpHash, int bpHash, KeyValuePair<int, StackFrameInfo[]>[] info, string error = "")
         {
             sendStream.Position = 0;
@@ -541,6 +560,7 @@ namespace ILRuntime.Runtime.Debugger
             DoSend(DebugMessageType.SCBreakpointHit);
         }
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.Synchronized)]
         internal void SendSCStepComplete(int intpHash, KeyValuePair<int, StackFrameInfo[]>[] info)
         {
             sendStream.Position = 0;
@@ -622,6 +642,7 @@ namespace ILRuntime.Runtime.Debugger
             bw.Write(k.IsProtected);
         }
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.Synchronized)]
         internal void SendSCThreadStarted(int threadHash)
         {
             sendStream.Position = 0;
@@ -629,6 +650,7 @@ namespace ILRuntime.Runtime.Debugger
             DoSend(DebugMessageType.SCThreadStarted);
         }
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.Synchronized)]
         internal void SendSCThreadEnded(int threadHash)
         {
             sendStream.Position = 0;
@@ -636,6 +658,7 @@ namespace ILRuntime.Runtime.Debugger
             DoSend(DebugMessageType.SCThreadEnded);
         }
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.Synchronized)]
         public void NotifyModuleLoaded(string modulename)
         {
             sendStream.Position = 0;

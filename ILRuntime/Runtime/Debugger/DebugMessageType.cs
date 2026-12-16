@@ -27,5 +27,7 @@ namespace ILRuntime.Runtime.Debugger
         SCResolveIndexAccessResult,
         CSEnumChildren,
         SCEnumChildrenResult,
+        CSCliRequest,
+        SCCliResult,
     }
 }

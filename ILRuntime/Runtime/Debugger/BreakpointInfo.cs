@@ -1,12 +1,6 @@
 ﻿using ILRuntime.Runtime.Debugger.Protocol;
 using ILRuntime.Runtime.Intepreter;
-#if ILRUNTIME_ENABLE_ROSYLN
-using Microsoft.CodeAnalysis.CSharp.Syntax;
-#endif
 using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
 
 namespace ILRuntime.Runtime.Debugger
 {
@@ -21,45 +15,26 @@ namespace ILRuntime.Runtime.Debugger
 
         public bool CheckCondition(DebugService debugService, ILIntepreter intp, ref StackFrameInfo[] stackFrameInfos, ref string error)
         {
-#if ILRUNTIME_ENABLE_ROSYLN
-            if (Condition == null || Condition.Style == BreakpointConditionStyle.None)
-                return true;
-            if (Condition.ExpressionError)
-            {
-                error = "the expression is not conditional expression";
-                return true;
-            }
-            stackFrameInfos = debugService.GetStackFrameInfo(intp);
+            var condition = Condition;
+            if (condition == null) return true;
             try
             {
-                debugService.UsingInfosContext = UsingInfos;
-                var visitor = new BreakpointConditionExpressionVisitor(debugService, intp, stackFrameInfos.Length < 1 ? null : stackFrameInfos[0].LocalVariables);
-                var finalResult = visitor.Visit(Condition.ExpressionSyntax);
-                if (finalResult.Value is bool)
-                    return (bool)finalResult.Value;
-                else // TODO:处理表达式值不是bool的报错
-                {
-                    error = "the expression value is not bool";
-                }
+                if (condition.ExpressionError) throw condition.Exception;
+                stackFrameInfos = debugService.GetStackFrameInfo(intp);
+                return debugService.CheckCondition(intp, stackFrameInfos[0], condition.Parsed, UsingInfos);
             }
             catch (Exception ex)
             {
-                error = ex.Message;
+                // Preserve the debugger's stop-with-error behavior.
+                error = ex.GetBaseException().Message;
+                return true;
             }
-            finally
-            {
-                debugService.UsingInfosContext = null;
-            }
-#endif
-            return true;
         }
     }
 
     public class BreakpointConditionDetails : BreakpointCondition
     {
-#if ILRUNTIME_ENABLE_ROSYLN
-        public ExpressionSyntax ExpressionSyntax { get; set; }
-#endif
+        internal DebugExpression Parsed;
         public bool ExpressionError { get; set; }
         public Exception Exception { get; set; }
     }

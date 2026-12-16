@@ -45,18 +45,23 @@ namespace ILRuntime.Runtime.Debugger
         public DebugSocket(Socket _socket)
             : this()
         {
-            this._socket = _socket;
-            BeginReceive();
+            Accept(_socket);
+        }
+
+        internal void Accept(Socket socket)
+        {
+            _socket = socket;
             _ready = true;
+            BeginReceive();
         }
         public void Connect(string ip, int port)
         {
             Close();
             Socket socket;
             socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-            socket.BeginConnect(ip, port, new AsyncCallback(onConnected), this);
             _socket = socket;
             _ready = false;
+            socket.BeginConnect(ip, port, new AsyncCallback(onConnected), this);
         }
 
         private void AsyncRecv_Completed(object sender, SocketAsyncEventArgs e)
@@ -79,19 +84,8 @@ namespace ILRuntime.Runtime.Debugger
                 return;
             }
 
-            try
-            {
-                //继续接受数据
-                if (!_socket.ReceiveAsync(saeArgs))
-                {
-                    AsyncRecv_Completed(null, saeArgs);
-                }
-            }
-            catch (Exception ex)
-            {
-                Close();
-                throw ex;
-            }
+            // An attach failure may close the socket while the callback runs.
+            ReceiveNext();
         }
 
         private void ReceivePayload(byte[] data, int length)
@@ -192,12 +186,30 @@ namespace ILRuntime.Runtime.Debugger
             saeArgs = new SocketAsyncEventArgs();
             saeArgs.Completed += AsyncRecv_Completed;
             saeArgs.SetBuffer(socketAsyncBuffer, 0, socketAsyncBuffer.Length);
-            _socket.ReceiveAsync(saeArgs);
             _ready = true;
+            ReceiveNext();
+        }
+
+        private void ReceiveNext()
+        {
+            SocketAsyncEventArgs args;
+            lock (socketLockObj)
+            {
+                if (!_ready) return;
+                args = saeArgs;
+                if (_socket.ReceiveAsync(args)) return;
+            }
+            AsyncRecv_Completed(null, args);
         }
 
         //len type msg
         public void Send(DebugMessageType type, byte[] buffer, int len)
+        {
+            lock (socketLockObj)
+                SendLocked(type, buffer, len);
+        }
+
+        private void SendLocked(DebugMessageType type, byte[] buffer, int len)
         {
             if (!_ready)
                 return;
@@ -219,18 +231,26 @@ namespace ILRuntime.Runtime.Debugger
                 return;
             if (end < 0)
                 end = buf.Length;
-            sock.Send(buf, end, SocketFlags.None);
+            for (int pos = 0; pos < end;)
+            {
+                int sent = sock.Send(buf, pos, end - pos, SocketFlags.None);
+                if (sent == 0) throw new System.IO.EndOfStreamException();
+                pos += sent;
+            }
         }
 
         public void Close()
         {
-            if (_socket == null || !_ready)
-                return;
-            if (saeArgs != null)
-                saeArgs.Dispose();
-            _socket.Close();
-            _socket = null;
-            _ready = false;
+            lock (socketLockObj)
+            {
+                if (_socket == null || !_ready)
+                    return;
+                if (saeArgs != null)
+                    saeArgs.Dispose();
+                _socket.Close();
+                _socket = null;
+                _ready = false;
+            }
             if (OnClose != null)
             {
                 OnClose();
