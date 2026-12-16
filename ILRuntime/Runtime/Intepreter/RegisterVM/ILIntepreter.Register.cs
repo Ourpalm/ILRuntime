@@ -142,12 +142,13 @@ namespace ILRuntime.Runtime.Intepreter
                         //CloneStackValueType(a, a, mStack);
                         break;
                     case ObjectTypes.Object:
-                    case ObjectTypes.FieldReference:
-                    case ObjectTypes.ArrayReference:
                         {
                             if (i > 0 || !method.HasThis)//this instance should not be cloned
                                 mStack[a->Value] = CheckAndCloneValueType(mStack[a->Value], AppDomain);
                         }
+                        break;
+                    case ObjectTypes.FieldReference:
+                    case ObjectTypes.ArrayReference:
                         break;
                 }
             }
@@ -4565,8 +4566,16 @@ namespace ILRuntime.Runtime.Intepreter
                                         switch (reg1->ObjectType)
                                         {
                                             case ObjectTypes.Integer:
-                                            case ObjectTypes.Float:
                                                 res = reg1->Value == reg2->Value;
+                                                break;
+                                            case ObjectTypes.Float:
+                                                res = *(float*)&reg1->Value == *(float*)&reg2->Value;
+                                                break;
+                                            case ObjectTypes.Double:
+                                                res = *(double*)&reg1->Value == *(double*)&reg2->Value;
+                                                break;
+                                            case ObjectTypes.Long:
+                                                res = *(long*)&reg1->Value == *(long*)&reg2->Value;
                                                 break;
                                             case ObjectTypes.Object:
                                                 res = mStack[reg1->Value] == mStack[reg2->Value];
@@ -4705,10 +4714,10 @@ namespace ILRuntime.Runtime.Intepreter
                                             res = (ulong)*(long*)&reg1->Value < (ulong)*(long*)&reg2->Value && reg2->ObjectType != ObjectTypes.Null;
                                             break;
                                         case ObjectTypes.Float:
-                                            res = *(float*)&reg1->Value < *(float*)&reg2->Value && reg2->ObjectType != ObjectTypes.Null;
+                                            res = !(*(float*)&reg1->Value >= *(float*)&reg2->Value) && reg2->ObjectType != ObjectTypes.Null;
                                             break;
                                         case ObjectTypes.Double:
-                                            res = *(double*)&reg1->Value < *(double*)&reg2->Value && reg2->ObjectType != ObjectTypes.Null;
+                                            res = !(*(double*)&reg1->Value >= *(double*)&reg2->Value) && reg2->ObjectType != ObjectTypes.Null;
                                             break;
                                         default:
                                             throw new NotImplementedException();
@@ -4762,10 +4771,10 @@ namespace ILRuntime.Runtime.Intepreter
                                             res = *(long*)&reg1->Value > *(long*)&reg2->Value || reg2->ObjectType == ObjectTypes.Null;
                                             break;
                                         case ObjectTypes.Float:
-                                            res = *(float*)&reg1->Value > *(float*)&reg2->Value || reg2->ObjectType == ObjectTypes.Null;
+                                            res = !(*(float*)&reg1->Value <= *(float*)&reg2->Value) || reg2->ObjectType == ObjectTypes.Null;
                                             break;
                                         case ObjectTypes.Double:
-                                            res = *(double*)&reg1->Value > *(double*)&reg2->Value || reg2->ObjectType == ObjectTypes.Null;
+                                            res = !(*(double*)&reg1->Value <= *(double*)&reg2->Value) || reg2->ObjectType == ObjectTypes.Null;
                                             break;
                                         default:
                                             throw new NotImplementedException();
@@ -4819,10 +4828,10 @@ namespace ILRuntime.Runtime.Intepreter
                                             res = (ulong)*(long*)&reg1->Value > (ulong)*(long*)&reg2->Value || reg2->ObjectType == ObjectTypes.Null;
                                             break;
                                         case ObjectTypes.Float:
-                                            res = *(float*)&reg1->Value > *(float*)&reg2->Value || reg2->ObjectType == ObjectTypes.Null;
+                                            res = !(*(float*)&reg1->Value <= *(float*)&reg2->Value) || reg2->ObjectType == ObjectTypes.Null;
                                             break;
                                         case ObjectTypes.Double:
-                                            res = *(double*)&reg1->Value > *(double*)&reg2->Value || reg2->ObjectType == ObjectTypes.Null;
+                                            res = !(*(double*)&reg1->Value <= *(double*)&reg2->Value) || reg2->ObjectType == ObjectTypes.Null;
                                             break;
                                         case ObjectTypes.Object:
                                             res = mStack[reg1->Value] != null && (reg2->ObjectType == ObjectTypes.Null || mStack[reg2->Value] == null);

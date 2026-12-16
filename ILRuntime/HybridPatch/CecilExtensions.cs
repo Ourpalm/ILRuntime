@@ -12,33 +12,36 @@ namespace ILRuntime.Hybrid
 {
     internal static class CecilExtensions
     {
-        public static bool CheckTypeReferenceEqual(this TypeReference a, TypeReference b)
+        public static bool CheckTypeReferenceEqual(this TypeReference a, TypeReference b, bool ignoreArrayShape = false)
         {
             if(a == b) return true;
+            if (a is GenericParameter ga && b is GenericParameter gb && ga.Position >= 0 && gb.Position >= 0)
+                return ga.Type == gb.Type && ga.Position == gb.Position;
             if (a is TypeSpecification specA)
             {
                 if (b is TypeSpecification specB)
                 {
                     if (a is ByReferenceType)
                     {
-                        return b is ByReferenceType && CheckTypeReferenceEqual(a.GetElementType(), b.GetElementType());
+                        return b is ByReferenceType && CheckTypeReferenceEqual(specA.ElementType, specB.ElementType, ignoreArrayShape);
                     }
-                    else if (a is ArrayType)
+                    else if (a is ArrayType arrayA)
                     {
-                        return b is ArrayType && CheckTypeReferenceEqual(a.GetElementType(), b.GetElementType());
+                        return b is ArrayType arrayB && (ignoreArrayShape || (arrayA.Rank == arrayB.Rank && arrayA.IsVector == arrayB.IsVector)) &&
+                            CheckTypeReferenceEqual(specA.ElementType, specB.ElementType, ignoreArrayShape);
                     }
                     else if (a is GenericInstanceType gitA)
                     {
                         if (b is GenericInstanceType gitB)
                         {
-                            if (!CheckTypeReferenceEqual(gitA.ElementType, gitB.ElementType))
+                            if (!CheckTypeReferenceEqual(gitA.ElementType, gitB.ElementType, ignoreArrayShape))
                                 return false;
                             if ((gitA.GenericArguments.Count != gitB.GenericArguments.Count))
                                 return false;
                             bool isMatch = true;
                             for (int i = 0; i < gitA.GenericArguments.Count; i++)
                             {
-                                if (!CheckTypeReferenceEqual(gitA.GenericArguments[i], gitB.GenericArguments[i]))
+                                if (!CheckTypeReferenceEqual(gitA.GenericArguments[i], gitB.GenericArguments[i], ignoreArrayShape))
                                 {
                                     isMatch = false;
                                     break;
@@ -49,8 +52,16 @@ namespace ILRuntime.Hybrid
                         else
                             return false;
                     }
+                    else if (a is PointerType)
+                        return b is PointerType && CheckTypeReferenceEqual(specA.ElementType, specB.ElementType, ignoreArrayShape);
+                    else if (a is OptionalModifierType optionalA)
+                        return b is OptionalModifierType optionalB && CheckTypeReferenceEqual(optionalA.ModifierType, optionalB.ModifierType, ignoreArrayShape) &&
+                            CheckTypeReferenceEqual(specA.ElementType, specB.ElementType, ignoreArrayShape);
+                    else if (a is RequiredModifierType requiredA)
+                        return b is RequiredModifierType requiredB && CheckTypeReferenceEqual(requiredA.ModifierType, requiredB.ModifierType, ignoreArrayShape) &&
+                            CheckTypeReferenceEqual(specA.ElementType, specB.ElementType, ignoreArrayShape);
                     else
-                        throw new NotImplementedException();
+                        return a.FullName == b.FullName;
                 }
                 else
                     return false;
@@ -235,7 +246,7 @@ namespace ILRuntime.Hybrid
             if (method.HasBody)
             {
                 if (string.IsNullOrEmpty(hash))
-                    hash = method.ComputeHash(bw, md5, false).Substring(0, 6);
+                    hash = method.ComputeHash(bw, md5, false).Substring(0, 6).Replace('+', '-').Replace('/', '_');
 
                 CustomAttribute attr;
                 if (method.IsAsyncMethod(out attr) || method.IsIteratorMethod(out attr))
@@ -259,10 +270,11 @@ namespace ILRuntime.Hybrid
                             res[mr.Resolve()] = hash;
                         }
                     }
-                    else if (ins.OpCode.Code == Code.Ldsfld && ins.Operand is FieldReference fr)
+                    else if (ins.Operand is FieldReference fr)
                     {
+                        //局部函数(local function)捕获变量时会通过 ldfld/stfld 等指令访问闭包字段
                         var dt = fr.DeclaringType.Resolve();
-                        if (dt.IsClosureType())
+                        if (dt != null && dt.IsClosureType())
                         {
                             res[dt] = hash;
                             res[fr.Resolve()] = hash;
@@ -299,6 +311,13 @@ namespace ILRuntime.Hybrid
 
         public static bool ShouldIncludeInPatch(this MethodDefinition method)
         {
+            // InvocationContext cannot return a managed reference to the caller.
+            var returnType = method.ReturnType;
+            while (returnType is IModifierType modifier)
+                returnType = modifier.ElementType;
+            if (returnType.IsByReference)
+                return false;
+
             if (method.HasCustomAttributes)
             {
                 foreach (var attr in method.CustomAttributes)
@@ -468,7 +487,7 @@ namespace ILRuntime.Hybrid
 
         public static MethodReference GetMethod(this GenericInstanceType self, MethodReference method)
         {
-            if (self.Resolve() != method.DeclaringType)
+            if (self.Resolve() != method.DeclaringType.Resolve())
                 throw new NotSupportedException();
             var result = new MethodReference(method.Name, method.ReturnType)
             {
@@ -477,6 +496,8 @@ namespace ILRuntime.Hybrid
                 ExplicitThis = method.ExplicitThis,
                 CallingConvention = method.CallingConvention,
             };
+            foreach (var parameter in method.GenericParameters)
+                result.GenericParameters.Add(new GenericParameter(parameter.Name, result));
             for (int i = 0; i < method.Parameters.Count; i++)
             {
                 var p = method.Parameters[i];
@@ -623,7 +644,7 @@ namespace ILRuntime.Hybrid
                     AppendInstruction(processor, first, processor.Create(OpCodes.Call, reflection.GetReadResultByIndexMethod(pt)));
                 else
                     AppendInstruction(processor, first, processor.Create(OpCodes.Call, reflection.GetReadObjectByIndexMethod(pt)));
-                if (pt.IsValueType)
+                if (pt.IsGenericParameter || pt.IsValueType)
                     AppendInstruction(processor, first, processor.Create(OpCodes.Stobj, pt));
                 else
                     AppendInstruction(processor, first, processor.Create(OpCodes.Stind_Ref));
@@ -818,7 +839,7 @@ namespace ILRuntime.Hybrid
                 AppendLoadArgument(processor, paramIdx, first);
                 if (isByref)
                 {
-                    if (pt.IsValueType)
+                    if (pt.IsGenericParameter || pt.IsValueType)
                         AppendInstruction(processor, first, processor.Create(OpCodes.Ldobj, pt));
                     else
                         AppendInstruction(processor, first, processor.Create(OpCodes.Ldind_Ref));

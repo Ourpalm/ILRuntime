@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFrameworks>netstandard2.1;net8.0</TargetFrameworks>
@@ -18,6 +18,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ILRuntime\ILRuntime.csproj" />
+    <Reference Include="ILRuntime.Mono.Cecil">
+      <HintPath>..\Dependencies\netstandard2.0\ILRuntime.Mono.Cecil.dll</HintPath>
+    </Reference>
   </ItemGroup>
 
 </Project>

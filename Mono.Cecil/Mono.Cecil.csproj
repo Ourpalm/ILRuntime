@@ -4,7 +4,7 @@
     <ProjectGuid>{D68133BD-1E63-496E-9EDE-4FBDBF77B486}</ProjectGuid>
     <RootNamespace>ILRuntime.Mono.Cecil</RootNamespace>
     <AssemblyName>ILRuntime.Mono.Cecil</AssemblyName>
-    <TargetFramework>net35</TargetFramework>
+    <TargetFramework>netstandard2.0</TargetFramework>
     <TargetFrameworkProfile />
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'net_3_5_Debug_ReadOnly'">

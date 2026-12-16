@@ -1,4 +1,4 @@
-﻿using ILRuntime.CLR.Method;
+using ILRuntime.CLR.Method;
 using ILRuntime.CLR.TypeSystem;
 using ILRuntime.Mono.Cecil;
 using ILRuntime.Runtime.Intepreter.OpCodes;
@@ -144,6 +144,32 @@ namespace ILRuntime.Hybrid
                         }
                     }
                 }
+                else if (i.Definition.IsClosureType())
+                {
+                    fieldPatch = new List<FieldPatchInfo>();
+                    foreach (var f in i.Fields)
+                    {
+                        fieldPatch.Add(new FieldPatchInfo()
+                        {
+                            Name = f.Name,
+                            Definition = f.Definition.Resolve(),
+                        });
+                        internalRefs.Add(f.Definition);
+                        internalRefs.Add(f.Definition.Resolve());
+                    }
+                    methodPatch = new List<MethodPatchInfo>();
+                    foreach (var m in i.Methods)
+                    {
+                        methodPatch.Add(new MethodPatchInfo()
+                        {
+                            Index = -1,
+                            IsNew = true,
+                            Name = m.Name,
+                            Definition = m.Definition
+                        });
+                        internalRefs.Add(m.Definition);
+                    }
+                }
 
                 if (fieldPatch != null || methodPatch != null)
                 {
@@ -152,7 +178,7 @@ namespace ILRuntime.Hybrid
                     info.Namespace = i.Namespace;
                     info.Index = i.Index;
                     info.Definition = i.Definition;
-                    info.IsNew = string.IsNullOrEmpty(oriType.Hash);
+                    info.IsNew = !originalMapping.ContainsKey(i.Name) || string.IsNullOrEmpty(oriType.Hash);
                     info.Fields = fieldPatch != null ? fieldPatch.ToArray() : new FieldPatchInfo[0];
                     info.Methods = methodPatch != null ? methodPatch.ToArray() : new MethodPatchInfo[0];
                     if(i.Definition.HasGenericParameters)
@@ -205,12 +231,12 @@ namespace ILRuntime.Hybrid
                             TypeReferencePatchInfo param = TypeReferencePatchInfo.Create(p.ParameterType, internalRefs);
                             parameters.Add(param);
                         }
-                        if (t.Definition.HasGenericParameters)
+                        if (m.Definition.HasGenericParameters)
                         {
-                            m.GenericParameters = new TypeReferencePatchInfo[t.Definition.GenericParameters.Count];
+                            m.GenericParameters = new TypeReferencePatchInfo[m.Definition.GenericParameters.Count];
                             for (int j = 0; j < m.GenericParameters.Length; j++)
                             {
-                                m.GenericParameters[j] = TypeReferencePatchInfo.Create(t.Definition.GenericParameters[j], internalRefs);
+                                m.GenericParameters[j] = TypeReferencePatchInfo.Create(m.Definition.GenericParameters[j], internalRefs);
                             }
                         }
                         else
@@ -331,6 +357,7 @@ namespace ILRuntime.Hybrid
                     var method = type.GetMethod(mi.Definition) as ILMethod;
                     if (method == null)
                         throw new Exception();
+                    var constructorInstructions = method.IsConstructor ? mi.Definition.Body.Instructions : null;
                     var body = method.Body;
                     mi.CodeBody = new OpCode[body.Length];
                     for (int idx = 0; idx < body.Length; idx++)
@@ -344,6 +371,17 @@ namespace ILRuntime.Hybrid
                             case OpCodeEnum.Ldvirtftn:
                             case OpCodeEnum.Callvirt:
                                 {
+                                    if (opcode.Code == OpCodeEnum.Call && constructorInstructions != null
+                                        && constructorInstructions[idx].Operand is MethodReference constructor
+                                        && constructor.Name == ".ctor"
+                                        && (constructor.DeclaringType.GetElementType().FullName == i.Definition.FullName
+                                            || constructor.DeclaringType.FullName == i.Definition.BaseType?.FullName))
+                                    {
+                                        // The injected constructor already ran the base or sibling constructor.
+                                        opcode.TokenInteger = 0;
+                                        opcode.TokenLong = constructor.Parameters.Count + 1;
+                                        break;
+                                    }
                                     var m = app.GetMethod(opcode.TokenInteger);
                                     if(m == null)
                                     {
@@ -507,6 +545,41 @@ namespace ILRuntime.Hybrid
                         }
 
                         mi.CodeBody[idx] = opcode;
+                    }
+
+                    var ehs = method.ExceptionHandler;
+                    if (ehs != null && ehs.Length > 0)
+                    {
+                        mi.ExceptionHandlers = new ExceptionHandlerPatchInfo[ehs.Length];
+                        for (int idx = 0; idx < ehs.Length; idx++)
+                        {
+                            var eh = ehs[idx];
+                            var ehInfo = new ExceptionHandlerPatchInfo();
+                            ehInfo.HandlerType = (byte)eh.HandlerType;
+                            ehInfo.TryStart = eh.TryStart;
+                            ehInfo.TryEnd = eh.TryEnd;
+                            ehInfo.HandlerStart = eh.HandlerStart;
+                            ehInfo.HandlerEnd = eh.HandlerEnd;
+                            if (eh.HandlerType == CLR.Method.ExceptionHandlerType.Catch && eh.CatchType != null)
+                            {
+                                if (!typeIdxMapping.TryGetValue(eh.CatchType, out var tIdx))
+                                {
+                                    tIdx = types.Count;
+                                    types.Add(TypeReferencePatchInfo.Create(eh.CatchType, patchAsmInfo.Assembly.MainModule, internalRefs));
+                                    typeIdxMapping[eh.CatchType] = tIdx;
+                                }
+                                ehInfo.CatchTypeIndex = tIdx;
+                            }
+                            else
+                            {
+                                ehInfo.CatchTypeIndex = -1;
+                            }
+                            mi.ExceptionHandlers[idx] = ehInfo;
+                        }
+                    }
+                    else
+                    {
+                        mi.ExceptionHandlers = new ExceptionHandlerPatchInfo[0];
                     }
                 }
             }

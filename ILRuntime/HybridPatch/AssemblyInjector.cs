@@ -11,6 +11,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using CecilExceptionHandler = ILRuntime.Mono.Cecil.Cil.ExceptionHandler;
+using CecilExceptionHandlerType = ILRuntime.Mono.Cecil.Cil.ExceptionHandlerType;
 
 namespace ILRuntime.Hybrid
 {
@@ -267,11 +269,25 @@ namespace ILRuntime.Hybrid
                     }
                     var fieldType = field.FieldType.IsGenericParameter ? field.FieldType : module.ImportReference(field.FieldType);
                     fieldDeclaringType = module.ImportReference(fieldDeclaringType);
+                    if (fieldType.IsGenericParameter && fieldDeclaringType is GenericInstanceType)
+                    {
+                        var gitInstance = (GenericInstanceType)fieldDeclaringType;
+                        var gp = gitInstance.Resolve().GenericParameters;
+                        var ga = gitInstance.GenericArguments;
+                        for (int idx = 0; idx < gp.Count; idx++)
+                        {
+                            if (gp[idx] == fieldType)
+                            {
+                                fieldType = ga[idx];
+                                break;
+                            }
+                        }
+                    }
                     FieldReference fr = new FieldReference(field.Name, fieldType, fieldDeclaringType);
                     Instruction begin = null;
-                    if (field.FieldType.IsPrimitive)
+                    if (fieldType.IsPrimitive)
                     {
-                        if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Int32))
+                        if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.Int32))
                         {
                             if (isStatic)
                             {
@@ -294,8 +310,8 @@ namespace ILRuntime.Hybrid
                             }
                             processor.Append(processor.Create(OpCodes.Ret));
                         }
-                        else if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.UInt32) || field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Int16) || field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.UInt16) ||
-                            field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Byte) || field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.SByte) || field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Char))
+                        else if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.UInt32) || fieldType.CheckTypeReferenceEqual(module.TypeSystem.Int16) || fieldType.CheckTypeReferenceEqual(module.TypeSystem.UInt16) ||
+                            fieldType.CheckTypeReferenceEqual(module.TypeSystem.Byte) || fieldType.CheckTypeReferenceEqual(module.TypeSystem.SByte) || fieldType.CheckTypeReferenceEqual(module.TypeSystem.Char))
                         {
                             if (isStatic)
                             {
@@ -314,23 +330,23 @@ namespace ILRuntime.Hybrid
                                 processor.Append(processor.Create(OpCodes.Ldarg_S, (byte)4));
                                 processor.Append(processor.Create(OpCodes.Call, reflection.InterpreterRetrieveInt32Method));
                             }
-                            if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.UInt32))
+                            if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.UInt32))
                             {
                                 processor.Append(processor.Create(OpCodes.Conv_U4));
                             }
-                            else if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Int16))
+                            else if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.Int16))
                             {
                                 processor.Append(processor.Create(OpCodes.Conv_I2));
                             }
-                            else if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.UInt16))
+                            else if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.UInt16))
                             {
                                 processor.Append(processor.Create(OpCodes.Conv_U2));
                             }
-                            else if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Byte))
+                            else if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.Byte))
                             {
                                 processor.Append(processor.Create(OpCodes.Conv_U1));
                             }
-                            else if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.SByte))
+                            else if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.SByte))
                             {
                                 processor.Append(processor.Create(OpCodes.Conv_I1));
                             }
@@ -340,7 +356,7 @@ namespace ILRuntime.Hybrid
                                 processor.Append(processor.Create(OpCodes.Stfld, fr));
                             processor.Append(processor.Create(OpCodes.Ret));
                         }
-                        else if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Int64))
+                        else if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.Int64))
                         {
                             if (isStatic)
                             {
@@ -364,7 +380,7 @@ namespace ILRuntime.Hybrid
                             }
                             processor.Append(processor.Create(OpCodes.Ret));
                         }
-                        else if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.UInt64))
+                        else if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.UInt64))
                         {
                             if (isStatic)
                             {
@@ -389,7 +405,7 @@ namespace ILRuntime.Hybrid
                             }
                             processor.Append(processor.Create(OpCodes.Ret));
                         }
-                        else if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.IntPtr))
+                        else if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.IntPtr))
                         {
                             if (isStatic)
                             {
@@ -414,7 +430,7 @@ namespace ILRuntime.Hybrid
                             }
                             processor.Append(processor.Create(OpCodes.Ret));
                         }
-                        else if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Single))
+                        else if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.Single))
                         {
                             if (isStatic)
                             {
@@ -438,7 +454,7 @@ namespace ILRuntime.Hybrid
                                 processor.Append(processor.Create(OpCodes.Ret));
                             }
                         }
-                        else if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Double))
+                        else if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.Double))
                         {
                             if (isStatic)
                             {
@@ -462,7 +478,7 @@ namespace ILRuntime.Hybrid
                                 processor.Append(processor.Create(OpCodes.Ret));
                             }
                         }
-                        else if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Boolean))
+                        else if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.Boolean))
                         {
                             if (isStatic)
                             {
@@ -493,7 +509,7 @@ namespace ILRuntime.Hybrid
                         else
                             throw new NotImplementedException();
                     }
-                    else if (!field.FieldType.IsGenericParameter && field.FieldType.Resolve().IsEnum)
+                    else if (!fieldType.IsGenericParameter && fieldType.Resolve().IsEnum)
                     {
                         if (isStatic)
                         {
@@ -519,19 +535,6 @@ namespace ILRuntime.Hybrid
                     }
                     else
                     {
-                        if (fieldType.IsGenericParameter && fieldDeclaringType is GenericInstanceType git)
-                        {
-                            var gp = git.Resolve().GenericParameters;
-                            var ga = git.GenericArguments;
-                            for (int idx = 0; idx < gp.Count; idx++)
-                            {
-                                if (gp[idx] == fieldType)
-                                {
-                                    fieldType = ga[idx];
-                                    break;
-                                }
-                            }
-                        }
                         if (isStatic)
                         {
                             begin = processor.Create(OpCodes.Ldarg_1);
@@ -629,10 +632,24 @@ namespace ILRuntime.Hybrid
                     }
                     TypeReference fieldType = field.FieldType.IsGenericParameter ? field.FieldType : module.ImportReference(field.FieldType);
                     fieldDeclaringType = module.ImportReference(fieldDeclaringType);
-                    FieldReference fr = new FieldReference(field.Name, fieldType, fieldDeclaringType);
-                    if (field.FieldType.IsPrimitive)
+                    if (fieldType.IsGenericParameter && fieldDeclaringType is GenericInstanceType)
                     {
-                        if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Int32))
+                        var gitInstance = (GenericInstanceType)fieldDeclaringType;
+                        var gp = gitInstance.Resolve().GenericParameters;
+                        var ga = gitInstance.GenericArguments;
+                        for (int idx = 0; idx < gp.Count; idx++)
+                        {
+                            if (gp[idx] == fieldType)
+                            {
+                                fieldType = ga[idx];
+                                break;
+                            }
+                        }
+                    }
+                    FieldReference fr = new FieldReference(field.Name, fieldType, fieldDeclaringType);
+                    if (fieldType.IsPrimitive)
+                    {
+                        if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.Int32))
                         {
                             if (isStatic)
                             {
@@ -650,8 +667,8 @@ namespace ILRuntime.Hybrid
                             processor.Append(processor.Create(OpCodes.Call, reflection.InterpreterPushInt32Method));
                             processor.Append(processor.Create(OpCodes.Ret));
                         }
-                        else if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.UInt32) || field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Int16) || field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.UInt16) ||
-                            field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Byte) || field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.SByte) || field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Char))
+                        else if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.UInt32) || fieldType.CheckTypeReferenceEqual(module.TypeSystem.Int16) || fieldType.CheckTypeReferenceEqual(module.TypeSystem.UInt16) ||
+                            fieldType.CheckTypeReferenceEqual(module.TypeSystem.Byte) || fieldType.CheckTypeReferenceEqual(module.TypeSystem.SByte) || fieldType.CheckTypeReferenceEqual(module.TypeSystem.Char))
                         {
                             if (isStatic)
                             {
@@ -670,7 +687,7 @@ namespace ILRuntime.Hybrid
                             processor.Append(processor.Create(OpCodes.Call, reflection.InterpreterPushInt32Method));
                             processor.Append(processor.Create(OpCodes.Ret));
                         }
-                        else if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Int64))
+                        else if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.Int64))
                         {
                             if (isStatic)
                             {
@@ -688,7 +705,7 @@ namespace ILRuntime.Hybrid
                             processor.Append(processor.Create(OpCodes.Call, reflection.InterpreterPushInt64Method));
                             processor.Append(processor.Create(OpCodes.Ret));
                         }
-                        else if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.UInt64) || field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.IntPtr))
+                        else if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.UInt64) || fieldType.CheckTypeReferenceEqual(module.TypeSystem.IntPtr))
                         {
                             if (isStatic)
                             {
@@ -707,7 +724,7 @@ namespace ILRuntime.Hybrid
                             processor.Append(processor.Create(OpCodes.Call, reflection.InterpreterPushInt64Method));
                             processor.Append(processor.Create(OpCodes.Ret));
                         }
-                        else if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Single))
+                        else if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.Single))
                         {
                             if (isStatic)
                             {
@@ -725,7 +742,7 @@ namespace ILRuntime.Hybrid
                             processor.Append(processor.Create(OpCodes.Call, reflection.InterpreterPushFloatMethod));
                             processor.Append(processor.Create(OpCodes.Ret));
                         }
-                        else if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Double))
+                        else if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.Double))
                         {
                             if (isStatic)
                             {
@@ -743,7 +760,7 @@ namespace ILRuntime.Hybrid
                             processor.Append(processor.Create(OpCodes.Call, reflection.InterpreterPushDoubleMethod));
                             processor.Append(processor.Create(OpCodes.Ret));
                         }
-                        else if (field.FieldType.CheckTypeReferenceEqual(module.TypeSystem.Boolean))
+                        else if (fieldType.CheckTypeReferenceEqual(module.TypeSystem.Boolean))
                         {
                             if (isStatic)
                             {
@@ -768,7 +785,7 @@ namespace ILRuntime.Hybrid
                         else
                             throw new NotImplementedException();
                     }
-                    else if (!field.FieldType.IsGenericParameter && field.FieldType.Resolve().IsEnum)
+                    else if (!fieldType.IsGenericParameter && fieldType.Resolve().IsEnum)
                     {
                         if (isStatic)
                         {
@@ -805,19 +822,6 @@ namespace ILRuntime.Hybrid
                             processor.Append(processor.Create(OpCodes.Ldarg_S, (byte)4));
                             processor.Append(processor.Create(OpCodes.Ldarg_0));
                             processor.Append(processor.Create(OpCodes.Ldfld, fr));
-                        }
-                        if (fieldType.IsGenericParameter && fieldDeclaringType is GenericInstanceType git)
-                        {
-                            var gp = git.Resolve().GenericParameters;
-                            var ga = git.GenericArguments;
-                            for (int idx = 0; idx < gp.Count; idx++)
-                            {
-                                if (gp[idx] == fieldType)
-                                {
-                                    fieldType = ga[idx];
-                                    break;
-                                }
-                            }
                         }
                         processor.Append(processor.Create(OpCodes.Call, reflection.GetPushObjectMethod(fieldType)));
                         processor.Append(processor.Create(OpCodes.Ret));
@@ -1012,12 +1016,9 @@ namespace ILRuntime.Hybrid
                 redirections.Add(new KeyValuePair<int, MethodRedirectionInjectionContext>(i.Index, mCtx));
             }
 
-            if (ctx.IsGenericType)
-            {
-                InjectGenericInstanceInitialization(ref ctx, initMethod);
-            }
-
             InjectIPatchableType(info, ref ctx, out var staticGetter, out var staticSetter);
+            if (ctx.IsGenericType)
+                InjectGenericInstanceInitialization(ref ctx, initMethod, staticGetter, staticSetter);
 
             var method = new MethodDefinition("__ApplyPatch", MethodAttributes.Assembly | MethodAttributes.Static, module.TypeSystem.Void);
             if (ctx.IsGenericType)
@@ -1043,7 +1044,7 @@ namespace ILRuntime.Hybrid
                 else
                     processor.Append(processor.Create(OpCodes.Stsfld, i.Value.ILMethod));
             }
-            if (staticGetter != null && staticSetter != null)
+            if (!ctx.IsGenericType && staticGetter != null && staticSetter != null)
             {
                 processor.Append(processor.Create(OpCodes.Ldsfld, appdomainField));
                 processor.Append(processor.Create(OpCodes.Ldtoken, info.Definition));
@@ -1084,9 +1085,12 @@ namespace ILRuntime.Hybrid
             processor.Append(elseMarker);
         }
 
-        void InjectGenericInstanceInitialization(ref TypeInjectionContext ctx, MethodDefinition method)
+        void InjectGenericInstanceInitialization(ref TypeInjectionContext ctx, MethodDefinition method,
+            MethodDefinition staticGetter, MethodDefinition staticSetter)
         {
             method.Body = new MethodBody(method);
+            VariableDefinition genericDefinition = new VariableDefinition(reflection.ILTypeType);
+            method.Body.Variables.Add(genericDefinition);
             VariableDefinition kvArr = new VariableDefinition(reflection.KeyValuePairArrayType);
             VariableDefinition typeArr = new VariableDefinition(reflection.ITypeArrayType);
             VariableDefinition type = new VariableDefinition(reflection.ITypeType);
@@ -1103,6 +1107,29 @@ namespace ILRuntime.Hybrid
             
             Instruction elseMark = processor.Create(OpCodes.Nop);
             processor.Append(processor.Create(OpCodes.Ldsfld, ctx.InitializedPatchHash));
+            processor.Append(processor.Create(OpCodes.Brfalse, elseMark));
+            if (staticGetter != null && staticSetter != null)
+            {
+                var getter = new MethodReference(staticGetter.Name, staticGetter.ReturnType, ctx.DeclaringTypeGenericInstance);
+                var setter = new MethodReference(staticSetter.Name, staticSetter.ReturnType, ctx.DeclaringTypeGenericInstance);
+                foreach (var parameter in staticGetter.Parameters)
+                    getter.Parameters.Add(new ParameterDefinition(parameter.ParameterType));
+                foreach (var parameter in staticSetter.Parameters)
+                    setter.Parameters.Add(new ParameterDefinition(parameter.ParameterType));
+                processor.Emit(OpCodes.Ldsfld, appdomainField);
+                processor.Emit(OpCodes.Ldtoken, ctx.DeclaringTypeGenericInstance);
+                processor.Emit(OpCodes.Call, reflection.GetTypeFromHandle);
+                processor.Emit(OpCodes.Ldnull);
+                processor.Emit(OpCodes.Ldftn, getter);
+                processor.Emit(OpCodes.Newobj, reflection.PatchGetFieldDelegateCtor);
+                processor.Emit(OpCodes.Ldnull);
+                processor.Emit(OpCodes.Ldftn, setter);
+                processor.Emit(OpCodes.Newobj, reflection.PatchSetFieldDelegateCtor);
+                processor.Emit(OpCodes.Callvirt, reflection.RegisterTypeStaticFieldAccessorMethod);
+            }
+            processor.Append(processor.Create(OpCodes.Ldsfld, ctx.ExtraFieldILTypeGenericDefinition));
+            processor.Append(processor.Create(OpCodes.Stloc, genericDefinition));
+            processor.Append(processor.Create(OpCodes.Ldloc, genericDefinition));
             processor.Append(processor.Create(OpCodes.Brfalse, elseMark));
             int gaCnt = ctx.DeclaringType.GenericParameters.Count;
             processor.Append(processor.Create(OpCodes.Ldc_I4_S, (sbyte)gaCnt));
@@ -1131,7 +1158,7 @@ namespace ILRuntime.Hybrid
                 processor.Append(processor.Create(OpCodes.Stelem_Any, reflection.ITypeType));
             }
 
-            processor.Append(processor.Create(OpCodes.Ldsfld, ctx.ExtraFieldILTypeGenericDefinition));
+            processor.Append(processor.Create(OpCodes.Ldloc, genericDefinition));
             processor.Append(processor.Create(OpCodes.Ldloc, kvArr));
             processor.Append(processor.Create(OpCodes.Callvirt, reflection.ILTypeMakeGenericInstanceMethod));
             processor.Append(processor.Create(OpCodes.Castclass, reflection.ILTypeType));
@@ -1172,43 +1199,34 @@ namespace ILRuntime.Hybrid
             }
             ctx.DeclaringType.Fields.Add(methodCtx.ILMethod);
 
-            bool isOverride = method.IsVirtual && !method.IsNewSlot;
+            if (method.HasGenericParameters)
+            {
+                var cacheType = new TypeDefinition("", $"___@cache_{method.Name}_{methodInfo.Index}",
+                    TypeAttributes.NestedAssembly | TypeAttributes.Sealed | TypeAttributes.Abstract,
+                    module.TypeSystem.Object);
+                foreach (var gp in ctx.DeclaringType.GenericParameters.Concat(method.GenericParameters))
+                {
+                    cacheType.GenericParameters.Add(new GenericParameter(gp.Name, cacheType));
+                }
+                var cacheField = new FieldDefinition("method", FieldAttributes.Public | FieldAttributes.Static, reflection.IMethodType);
+                cacheType.Fields.Add(cacheField);
+                ctx.DeclaringType.NestedTypes.Add(cacheType);
+                methodCtx.GenericMethodCacheType = cacheType;
+                methodCtx.GenericMethodCacheField = cacheField;
+            }
+
+            var baseMethod = method.IsVirtual && !method.IsNewSlot ? ResolveBaseMethod(method) : null;
+            bool isOverride = baseMethod != null;
             FieldReference invokingField = null;
-            TypeReference methodDeclaringType = ctx.DeclaringType;
             if (isOverride)
             {
-                MethodReference overrideMethod = null;
-                do
-                {
-                    var dt = methodDeclaringType.Resolve();
-                    if (dt != null)
-                    {
-                        methodDeclaringType = dt.BaseType;
-                        overrideMethod = methodDeclaringType.GetMethod(method.Name);
-                    }
-                    else
-                        break;
-                }
-                while (overrideMethod == null);
-                methodDeclaringType = module.ImportReference(methodDeclaringType);
-                var omd = overrideMethod?.Resolve();
-                if (omd != null && omd.IsAbstract)
-                {
-                    isOverride = false;
-                }
-                else
-                {
-                    var fd = new FieldDefinition($"___@invoking_{method.Name}_{methodInfo.Index}", FieldAttributes.Private, module.TypeSystem.Boolean);
-                    ctx.DeclaringType.Fields.Add(fd);
-                    if (ctx.IsGenericType)
-                    {
-                        invokingField = new FieldReference(fd.Name, module.TypeSystem.Boolean, ctx.DeclaringTypeGenericInstance);
-                    }
-                    else
-                        invokingField = fd;
-                }
+                var field = new FieldDefinition($"___@invoking_{method.Name}_{methodInfo.Index}", FieldAttributes.Private, module.TypeSystem.Boolean);
+                ctx.DeclaringType.Fields.Add(field);
+                invokingField = ctx.IsGenericType
+                    ? new FieldReference(field.Name, field.FieldType, ctx.DeclaringTypeGenericInstance)
+                    : field;
             }
-            
+
             VariableDefinition invokeCtx = new VariableDefinition(reflection.InvocationCtxType);
             method.Body.Variables.Add(invokeCtx);
             bool hasReturn = method.ReturnType != module.TypeSystem.Void;
@@ -1226,6 +1244,11 @@ namespace ILRuntime.Hybrid
 
             int[] refOutIdx = new int[method.Parameters.Count];
             int refIdxCur = 0;
+            int thisRefIdx = -1;
+            if (method.DeclaringType.IsValueType && !method.IsStatic)
+            {
+                thisRefIdx = refIdxCur++;
+            }
             for (int i = 0; i < method.Parameters.Count; i++)
             {
                 var p = method.Parameters[i];
@@ -1305,28 +1328,61 @@ namespace ILRuntime.Hybrid
                 {
                     processor.AppendInstruction(first, processor.Create(OpCodes.Ldarg, i + 1));
                 }
-                MethodReference baseMethod = new MethodReference(method.Name, method.ReturnType, methodDeclaringType);
-                baseMethod.HasThis = true;
-                foreach (var i in method.Parameters)
-                {
-                    baseMethod.Parameters.Add(new ParameterDefinition(i.ParameterType));
-                }
                 processor.AppendInstruction(first, processor.Create(OpCodes.Call, baseMethod));
                 processor.AppendInstruction(first, processor.Create(OpCodes.Ret));
                 processor.AppendInstruction(first, callBaseMarker); 
-                processor.AppendInstruction(first, processor.Create(OpCodes.Ldarg_0));
-                processor.AppendInstruction(first, processor.Create(OpCodes.Ldc_I4_1));
-                processor.AppendInstruction(first, processor.Create(OpCodes.Stfld, invokingField));
             }
             processor.AppendInstruction(first, processor.Create(OpCodes.Ldsfld, appdomainField));
-            if (ctx.IsGenericType)
-                processor.AppendInstruction(first, processor.Create(OpCodes.Ldsfld, methodCtx.ILMethodGenericInstance));
+            if (method.HasGenericParameters)
+            {
+                var cacheTypeInstance = methodCtx.GenericMethodCacheType.MakeGenericInstanceType(
+                    ctx.DeclaringType.GenericParameters.Cast<TypeReference>().Concat(method.GenericParameters).ToArray());
+                var cacheFieldRef = new FieldReference("method", reflection.IMethodType, cacheTypeInstance);
+                var useCache = processor.Create(OpCodes.Nop);
+
+                processor.AppendInstruction(first, processor.Create(OpCodes.Ldsfld, cacheFieldRef));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Dup));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Brtrue, useCache));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Pop));
+                if (ctx.IsGenericType)
+                    processor.AppendInstruction(first, processor.Create(OpCodes.Ldsfld, methodCtx.ILMethodGenericInstance));
+                else
+                    processor.AppendInstruction(first, processor.Create(OpCodes.Ldsfld, methodCtx.ILMethod));
+                var genericParams = method.GenericParameters;
+                processor.AppendLdc(first, genericParams.Count);
+                processor.AppendInstruction(first, processor.Create(OpCodes.Newarr, reflection.TypeType));
+                for (int i = 0; i < genericParams.Count; i++)
+                {
+                    processor.AppendInstruction(first, processor.Create(OpCodes.Dup));
+                    processor.AppendLdc(first, i);
+                    processor.AppendInstruction(first, processor.Create(OpCodes.Ldtoken, genericParams[i]));
+                    processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.GetTypeFromHandle));
+                    processor.AppendInstruction(first, processor.Create(OpCodes.Stelem_Ref));
+                }
+                processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.ILMethodMakeGenericInstanceMethod));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Dup));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Stsfld, cacheFieldRef));
+                processor.AppendInstruction(first, useCache);
+            }
             else
-                processor.AppendInstruction(first, processor.Create(OpCodes.Ldsfld, methodCtx.ILMethod));
+            {
+                if (ctx.IsGenericType)
+                    processor.AppendInstruction(first, processor.Create(OpCodes.Ldsfld, methodCtx.ILMethodGenericInstance));
+                else
+                    processor.AppendInstruction(first, processor.Create(OpCodes.Ldsfld, methodCtx.ILMethod));
+            }
             processor.AppendInstruction(first, processor.Create(OpCodes.Callvirt, reflection.BeginInvokeMethod));
             processor.AppendInstruction(first, processor.Create(OpCodes.Stloc, invokeCtx));
             if (refIdxCur > 0)
             {
+                if (thisRefIdx >= 0)
+                {
+                    var vtType = ctx.IsGenericType ? ctx.DeclaringTypeGenericInstance : ctx.DeclaringType;
+                    processor.AppendInstruction(first, processor.Create(OpCodes.Ldloca, invokeCtx));
+                    processor.AppendInstruction(first, processor.Create(OpCodes.Ldarg_0));
+                    processor.AppendInstruction(first, processor.Create(OpCodes.Ldobj, vtType));
+                    processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.GetPushParameterMethod(vtType)));
+                }
                 for (int i = 0; i < method.Parameters.Count; i++)
                 {
                     var p = method.Parameters[i];
@@ -1345,14 +1401,14 @@ namespace ILRuntime.Hybrid
             if (!method.IsStatic)
             {
                 processor.AppendInstruction(first, processor.Create(OpCodes.Ldloca, invokeCtx));
-                processor.AppendInstruction(first, processor.Create(OpCodes.Ldarg_0));
                 if (method.DeclaringType.IsValueType)
                 {
-                    processor.AppendInstruction(first, processor.Create(OpCodes.Ldobj, method.DeclaringType));
-                    processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.GetPushParameterMethod(method.DeclaringType)));
+                    processor.AppendLdc(first, thisRefIdx);
+                    processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.PushReferenceMethod));
                 }
                 else
                 {
+                    processor.AppendInstruction(first, processor.Create(OpCodes.Ldarg_0));
                     processor.AppendInstruction(first, processor.Create(OpCodes.Ldc_I4_1));
                     processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.PushObjectMethod));
                 }
@@ -1371,25 +1427,24 @@ namespace ILRuntime.Hybrid
                 processor.AppendPushArgument(module, reflection, invokeCtx, p, paramIdx, first);
             }
 
-            processor.AppendInstruction(first, processor.Create(OpCodes.Ldloca, invokeCtx));
-            processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.InvocationCtxInvokeMethod));
+            var invokeStart = processor.Create(OpCodes.Ldloca, invokeCtx);
             if (isOverride)
             {
                 processor.AppendInstruction(first, processor.Create(OpCodes.Ldarg_0));
-                processor.AppendInstruction(first, processor.Create(OpCodes.Ldc_I4_0));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Ldc_I4_1));
                 processor.AppendInstruction(first, processor.Create(OpCodes.Stfld, invokingField));
             }
+            processor.AppendInstruction(first, invokeStart);
+            processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.InvocationCtxInvokeMethod));
 
             if (method.DeclaringType.IsValueType && !method.IsStatic)
             {
                 processor.AppendInstruction(first, processor.Create(OpCodes.Ldarg_0));
                 processor.AppendInstruction(first, processor.Create(OpCodes.Ldloca, invokeCtx));
-                if (refIdxCur > 0)
-                    processor.AppendLdc(first, 0 + refIdxCur);
-                else
-                    processor.AppendLdc(first, 0);
-                processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.GetReadResultByIndexMethod(method.DeclaringType)));
-                processor.AppendInstruction(first, processor.Create(OpCodes.Stobj, method.DeclaringType));
+                processor.AppendLdc(first, thisRefIdx);
+                var vtType = ctx.IsGenericType ? ctx.DeclaringTypeGenericInstance : ctx.DeclaringType;
+                processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.GetReadResultByIndexMethod(vtType)));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Stobj, vtType));
             }
             if (refIdxCur > 0)
             {
@@ -1407,13 +1462,127 @@ namespace ILRuntime.Hybrid
             {
                 processor.AppendReadReturnValue(module, method.ReturnType, reflection, invokeCtx, first);
             }
-            processor.AppendInstruction(first, processor.Create(OpCodes.Ldloca, invokeCtx));
-            processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.DisposeMethod));
+            if (isOverride)
+            {
+                VariableDefinition result = null;
+                if (hasReturn)
+                {
+                    result = new VariableDefinition(method.ReturnType);
+                    method.Body.Variables.Add(result);
+                    processor.AppendInstruction(first, processor.Create(OpCodes.Stloc, result));
+                }
+                var finallyStart = processor.Create(OpCodes.Ldarg_0);
+                var leaveTarget = hasReturn ? processor.Create(OpCodes.Ldloc, result) : processor.Create(OpCodes.Nop);
+                processor.AppendInstruction(first, processor.Create(OpCodes.Leave, leaveTarget));
+                processor.AppendInstruction(first, finallyStart);
+                processor.AppendInstruction(first, processor.Create(OpCodes.Ldc_I4_0));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Stfld, invokingField));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Ldloca, invokeCtx));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.DisposeMethod));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Endfinally));
+                processor.AppendInstruction(first, leaveTarget);
+                method.Body.ExceptionHandlers.Insert(0, new CecilExceptionHandler(CecilExceptionHandlerType.Finally)
+                {
+                    TryStart = invokeStart,
+                    TryEnd = finallyStart,
+                    HandlerStart = finallyStart,
+                    HandlerEnd = leaveTarget,
+                });
+            }
+            else
+            {
+                processor.AppendInstruction(first, processor.Create(OpCodes.Ldloca, invokeCtx));
+                processor.AppendInstruction(first, processor.Create(OpCodes.Call, reflection.DisposeMethod));
+            }
             processor.AppendInstruction(first, processor.Create(OpCodes.Ret));
             processor.AppendInstruction(first, elseMarker);
 
             return methodCtx;
         }
+
+        MethodReference ResolveBaseMethod(MethodDefinition method)
+        {
+            var baseType = method.DeclaringType.BaseType;
+            while (baseType != null)
+            {
+                var baseDefinition = baseType.Resolve();
+                if (baseDefinition == null)
+                    return null;
+
+                var arguments = new Dictionary<TypeReference, TypeReference>();
+                if (baseType is GenericInstanceType genericBase)
+                {
+                    for (int i = 0; i < genericBase.GenericArguments.Count; i++)
+                        arguments.Add(baseDefinition.GenericParameters[i], genericBase.GenericArguments[i]);
+                }
+
+                foreach (var candidate in baseDefinition.Methods)
+                {
+                    if (!candidate.IsVirtual || candidate.Name != method.Name ||
+                        candidate.CallingConvention != method.CallingConvention ||
+                        candidate.GenericParameters.Count != method.GenericParameters.Count ||
+                        candidate.Parameters.Count != method.Parameters.Count ||
+                        !ReplaceGenericArguments(candidate.ReturnType, arguments).CheckTypeReferenceEqual(method.ReturnType))
+                        continue;
+
+                    if (candidate.Parameters.Where((p, i) => !ReplaceGenericArguments(p.ParameterType, arguments)
+                        .CheckTypeReferenceEqual(method.Parameters[i].ParameterType)).Any())
+                        continue;
+                    if (candidate.IsAbstract)
+                        return null;
+
+                    // The parent type carries the instantiated arguments. The member signature
+                    // still refers to the base declaration's generic parameter positions.
+                    var reference = module.ImportReference(candidate);
+                    if (baseType is GenericInstanceType)
+                        reference = ((GenericInstanceType)module.ImportReference(baseType, method)).GetMethod(reference);
+                    if (method.HasGenericParameters)
+                        reference = reference.MakeGenericInstanceMethod(method.GenericParameters.ToArray());
+                    return reference;
+                }
+
+                baseType = ReplaceGenericArguments(baseDefinition.BaseType, arguments);
+            }
+
+            return null;
+        }
+
+        static TypeReference ReplaceGenericArguments(TypeReference type, Dictionary<TypeReference, TypeReference> arguments)
+        {
+            if (type == null || !type.ContainsGenericParameter || arguments.Count == 0)
+                return type;
+
+            if (type is GenericParameter)
+                return arguments.TryGetValue(type, out var argument) ? argument : type;
+
+            if (type is GenericInstanceType genericType)
+                return genericType.ElementType.MakeGenericInstanceType(genericType.GenericArguments
+                    .Select(arg => ReplaceGenericArguments(arg, arguments)).ToArray());
+
+            if (type is TypeSpecification specification)
+            {
+                var element = ReplaceGenericArguments(specification.ElementType, arguments);
+                if (type is ByReferenceType)
+                    return new ByReferenceType(element);
+                if (type is ArrayType array)
+                {
+                    if (array.IsVector)
+                        return new ArrayType(element);
+                    var result = new ArrayType(element, array.Rank);
+                    for (int i = 0; i < array.Rank; i++)
+                        result.Dimensions[i] = array.Dimensions[i];
+                    return result;
+                }
+                if (type is PointerType)
+                    return new PointerType(element);
+                if (type is OptionalModifierType optional)
+                    return new OptionalModifierType(ReplaceGenericArguments(optional.ModifierType, arguments), element);
+                if (type is RequiredModifierType required)
+                    return new RequiredModifierType(ReplaceGenericArguments(required.ModifierType, arguments), element);
+            }
+            return type;
+        }
+
         public static AssemblyInjector CreateInjector(Stream srcAsm, Stream pdbStream = null, IPatchSettings settings = null, IAssemblyResolver resolver = null)
         {
             return new AssemblyInjector(srcAsm, pdbStream, resolver, settings);
