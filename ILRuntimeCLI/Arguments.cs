@@ -2,21 +2,6 @@ namespace ILRuntimeDebugEngine;
 
 sealed class Arguments
 {
-    public static readonly Dictionary<string,string> Usage = new()
-    {
-        ["discover"] = "[--port N] [--timeout MS]",
-        ["attach"] = "HOST:PORT | (--pid PID | --project NAME) [--port N]",
-        ["sessions"] = "", ["use"] = "ID", ["status"] = "", ["detach"] = "[--all]",
-        ["shutdown"] = "",
-        ["break"] = "add FILE:LINE [--condition EXPR] | list | enable ID | disable ID | condition ID EXPR | remove ID | clear",
-        ["wait"] = "[--timeout MS]", ["continue"] = "[--wait]", ["step"] = "into|over|out [--thread ID]",
-        ["threads"] = "", ["stack"] = "[--thread ID]", ["locals"] = "[--thread ID] [--frame N]",
-        ["events"] = "", ["eval"] = "EXPR [--thread ID] [--frame N] [--depth N] [--limit N]",
-        ["children"] = "REF [--offset N] [--limit N]", ["release"] = "REF",
-        ["install"] = "[--no-path] [--dir PATH] [--json]",
-        ["uninstall"] = "[--no-path] [--dir PATH]", ["doctor"] = "[--dir PATH]",
-        ["skill"] = "install|uninstall SKILLS_ROOT"
-    };
     public readonly string Command;
     public readonly List<string> Items = new();
     readonly Dictionary<string,string> options = new();
@@ -27,18 +12,21 @@ sealed class Arguments
         int n = Has(name) ? int.Parse(this[name]) : standard;
         return n >= min ? n : throw new ArgumentException("Invalid --" + name);
     }
-    public int Timeout => Number("timeout", Command == "discover" ? 2000 : Command == "wait" ? 30000 : 5000, 1);
+    public int Timeout => Number("timeout", Help.Timeout(Command), 1);
     public Arguments(string[] args)
     {
         Command = args[0];
-        if (!Usage.TryGetValue(Command, out string spec)) throw new ArgumentException("Unknown command " + Command);
+        if (!Help.Commands.TryGetValue(Command, out var spec) || Command.Contains(' '))
+            throw new ArgumentException($"Unknown command '{Command}'. Run ilruntime-cli --help.");
         for (int i = 1; i < args.Length; i++)
         {
             if (!args[i].StartsWith("--")) { Items.Add(args[i]); continue; }
             string name = args[i][2..];
-            if (name is not ("session" or "timeout" or "pretty") &&
-                !spec.Split(' ', '[', ']', '(', ')').Contains(args[i])) throw new ArgumentException(args[i]);
-            options.Add(name, name is "pretty" or "wait" or "all" or "json" or "no-path" ? "true" : args[++i]);
+            if (!Help.KnowsOption(name))
+                throw new ArgumentException($"Unknown option '{args[i]}'. Run ilruntime-cli {Command} --help.");
+            if (Help.TakesValue(name) && i + 1 == args.Length)
+                throw new ArgumentException($"Missing value for --{name}. Run ilruntime-cli {Command} --help.");
+            options.Add(name, Help.TakesValue(name) ? args[++i] : "true");
         }
         int expected = Command switch
         {
@@ -48,9 +36,15 @@ sealed class Arguments
             "break" => Items.FirstOrDefault() switch { "list" or "clear" => 1, "condition" => 3, _ => 2 },
             _ => 0
         };
-        if (Items.Count != expected || (Command == "skill" && Items[0] is not ("install" or "uninstall")) ||
+        if (Items.Count != expected ||
             (Has("pid") && Has("project")) ||
-            (Has("condition") && Items[0] != "add") || (Has("all") && Has("session")))
-            throw new ArgumentException(Command + " " + spec);
+            (Has("all") && Has("session")))
+            throw new ArgumentException($"Invalid arguments. Run ilruntime-cli {Command} --help.");
+        string topic = Command is "break" or "skill" ? Command + " " + Items[0] : Command;
+        if (!Help.Commands.TryGetValue(topic, out spec))
+            throw new ArgumentException($"Unknown action '{Items[0]}'. Run ilruntime-cli {Command} --help.");
+        foreach (var key in options.Keys)
+            if (key != "pretty" && !spec.Flags.Contains(key))
+                throw new ArgumentException($"Unknown option '--{key}'. Run ilruntime-cli {topic} --help.");
     }
 }

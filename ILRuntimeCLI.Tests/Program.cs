@@ -21,6 +21,13 @@ JsonElement Run(params string[] command) => Invoke(false, command);
 JsonElement Reject(params string[] command) => Invoke(true, command);
 JsonElement Invoke(bool reject, string[] command)
 {
+    string result = Capture(reject, command);
+    Console.WriteLine(string.Join(" ", command) + " " + result);
+    return JsonDocument.Parse(result).RootElement.GetProperty(reject ? "message" : "data");
+}
+
+string Capture(bool reject, params string[] command)
+{
     var start = new ProcessStartInfo(cli) { RedirectStandardOutput = true, RedirectStandardError = true };
     start.Environment["ILRUNTIME_CLI_PROFILE"] = profile;
     start.Environment["PATH"] = "";
@@ -30,15 +37,28 @@ JsonElement Invoke(bool reject, string[] command)
     var stderr = process.StandardError.ReadToEndAsync();
     if (!process.WaitForExit(12000)) throw new TimeoutException(command[0]);
     string result = (process.ExitCode == 0 ? stdout : stderr).WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
-    Console.WriteLine(string.Join(" ", command) + " " + result);
     if ((process.ExitCode != 0) != reject) throw new Exception(result);
-    return JsonDocument.Parse(result).RootElement.GetProperty(reject ? "message" : "data");
+    return result;
 }
 
 void Eval(string expr, string value)
 {
     if (Run("eval", expr).GetProperty("value").GetString() != value) throw new Exception(expr);
 }
+
+var overview = Capture(false, "--help");
+if (overview != Capture(false) || overview != Capture(false, "-h") ||
+    overview.Contains("ilruntime-cli discover") || !overview.Contains("Inspection"))
+    throw new Exception("Unexpected command overview");
+var evalHelp = Capture(false, "help", "eval");
+if (evalHelp != Capture(false, "eval", "--help") || !evalHelp.Contains("Running:") ||
+    !evalHelp.Contains("Paused:") || !evalHelp.Contains("--frame") || !evalHelp.Contains("Examples"))
+    throw new Exception("Missing eval guidance");
+if (!Capture(false, "break", "add", "-h").Contains("--condition") ||
+    !Capture(false, "help", "skill", "install").Contains("SKILLS_ROOT"))
+    throw new Exception("Missing action help");
+Reject("help", "unknown");
+Console.WriteLine("CLI help checks passed.");
 
 var domain = new ILRuntime.Runtime.Enviorment.AppDomain();
 using var assembly = File.OpenRead(typeof(Game.Player).Assembly.Location);
@@ -85,7 +105,7 @@ var task = Task.Run(() =>
         Reject("eval", "Game.Player.Find(1) +");
         Eval("Game.Player.Calls", "0");
         Reject("break", "add", source + ":" + line, "--condition", "hp <");
-        Run("break", "add", source + ":" + line, "--condition", "hp < 0");
+        Run("break", "add", source + ":" + line, "--condition", "hp < 0", "--timeout", "5000");
         tick.Set();
         Reject("wait", "--timeout", "150");
         Run("break", "condition", "1", "hp == 41 && this.GetHP() > 0 && Player.Items[0] == 10");

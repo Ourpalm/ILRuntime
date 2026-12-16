@@ -122,12 +122,11 @@ static class Program
     static int Main(string[] args)
     {
         if (args is ["--serve"]) { Serve(); return 0; }
-        if (args.Length == 0 || args.Contains("--help"))
+        if (args.Length == 0 || args[0] == "help" || args.Contains("--help") || args.Contains("-h"))
         {
-            foreach (var item in Arguments.Usage.Where(x => args.Length == 0 || args[0] == "--help" || args[0] == x.Key))
-                Console.WriteLine($"ilruntime-cli {item.Key} {item.Value}");
-            Console.WriteLine("Options: --session ID --timeout MS --pretty. Source lines start at 1, frames at 0.");
-            return 0;
+            var help = Execute(() => { Help.Print(args); return null; });
+            if (help.Exit != 0) Console.Error.WriteLine(help.Json);
+            return help.Exit;
         }
         Reply response = null;
         var local = Execute(() =>

@@ -1,0 +1,154 @@
+namespace ILRuntimeDebugEngine;
+
+static class Help
+{
+    internal record Command(string Group, string Summary, string Usage = "", string Options = "",
+        string Notes = "", string Example = "")
+    {
+        public string[] Flags => Options.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    const string Sessions = "Sessions";
+    const string Control = "Breakpoints and execution";
+    const string Inspect = "Inspection";
+    const string Setup = "Setup";
+
+    internal static readonly Dictionary<string, Command> Commands = new()
+    {
+        ["discover"] = new(Sessions, "Find Hosts broadcasting on the local network.", "", "port timeout",
+            "Use the returned TCP port for attach. Connected Hosts stop broadcasting.\nCheck sessions for existing connections.", "discover --timeout 3000"),
+        ["attach"] = new(Sessions, "Connect to a Host or reuse its session.", "HOST:PORT | --pid PID | --project NAME", "pid project port timeout",
+            "Selects the session for later commands. Use one target selector.\nPID and project lookups check active sessions before UDP discovery.\nAfter a disconnect, attach again explicitly.",
+            "attach 127.0.0.1:56000\nattach --project MyGame"),
+        ["status"] = new(Sessions, "Check whether the selected Host is running or paused.", "", "session",
+            "Start here. If no session exists, use discover or attach."),
+        ["sessions"] = new(Sessions, "List sessions and identify the current one."),
+        ["use"] = new(Sessions, "Select the default session for later commands.", "ID", "",
+            "Find the session ID with sessions. Use --session ID for a single command.", "use 2"),
+        ["detach"] = new(Sessions, "Disconnect, clear breakpoints and resume the Host.", "", "session all",
+            "Without --all, only the selected session is detached."),
+        ["shutdown"] = new(Sessions, "Stop the local session manager after detaching."),
+
+        ["break"] = new(Control, "Set and manage source breakpoints.", "<action>", "session",
+            "Use local source that matches the Host symbols. Lines start at 1.\nTypeNotFound means binding is pending until a module loads.",
+            "break add Player.cs:128 --condition \"hp <= 0\"\nwait --timeout 30000"),
+        ["break add"] = new(Control, "Bind a breakpoint to a local C# source line.", "FILE:LINE", "condition session timeout",
+            "Lines start at 1. Check binding before wait. TypeNotFound is pending.",
+            "break add Player.cs:128 --condition \"hp <= 0\""),
+        ["break list"] = new(Control, "Show breakpoint IDs, conditions and binding states.", "", "session"),
+        ["break enable"] = new(Control, "Enable a breakpoint by ID.", "ID", "session"),
+        ["break disable"] = new(Control, "Disable a breakpoint without deleting it.", "ID", "session"),
+        ["break condition"] = new(Control, "Replace the boolean condition on a breakpoint.", "ID EXPR", "session", "",
+            "break condition 1 \"hp > 0 && hp < 10\""),
+        ["break remove"] = new(Control, "Delete one breakpoint by ID.", "ID", "session"),
+        ["break clear"] = new(Control, "Delete all breakpoints in this session.", "", "session"),
+        ["wait"] = new(Control, "Wait for a breakpoint or step to stop execution.", "", "timeout session",
+            "Returns immediately if paused. A timeout leaves the Host running.", "wait --timeout 30000"),
+        ["continue"] = new(Control, "Resume a paused Host.", "", "wait timeout session",
+            "Resuming invalidates object references. --timeout applies to --wait.", "continue --wait"),
+        ["step"] = new(Control, "Step a paused thread and wait for the next stop.", "into|over|out", "thread timeout session",
+            "into enters a call, over advances past it, out returns to the caller.", "step over"),
+        ["events"] = new(Control, "Read and clear queued events for this session.", "", "session"),
+
+        ["eval"] = new(Inspect, "Evaluate an expression on the Host.", "EXPR", "thread frame depth limit timeout session",
+            "Running: start with a fully qualified static member.\nPaused: locals, arguments and this are also available.\nUse children REF to expand data.ref without repeating the call.\nGetters and calls can change state. Never retry a timed-out call automatically.",
+            "eval \"Game.Manager.Instance.HP\"\neval \"this.GetHP()\" --frame 0"),
+        ["children"] = new(Inspect, "Expand a returned object reference by page.", "REF", "offset limit timeout session",
+            "Use data.ref from eval. Stops, resumes and disconnects invalidate refs.", "children 1 --offset 20 --limit 10"),
+        ["release"] = new(Inspect, "Free a retained object reference.", "REF", "session timeout", "", "release 1"),
+        ["threads"] = new(Inspect, "List thread IDs for stack inspection and stepping.", "", "session"),
+        ["stack"] = new(Inspect, "Show stack frames and source lines while paused.", "", "thread session"),
+        ["locals"] = new(Inspect, "Show arguments and locals in a paused frame.", "", "thread frame session", "", "locals --frame 1"),
+
+        ["install"] = new(Setup, "Install the CLI on PATH and print an AI setup prompt.", "", "dir no-path json",
+            "Run the published executable. Restart your shell after changing PATH.\nUse skill install separately for the agent's Skills directory."),
+        ["uninstall"] = new(Setup, "Remove the CLI and PATH entry, keeping Skills.", "", "dir no-path",
+            "Run shutdown first. Use the same installation options from an external copy."),
+        ["doctor"] = new(Setup, "Check the CLI installation, PATH and .NET runtime.", "", "dir"),
+        ["skill"] = new(Setup, "Install or remove the embedded Agent Skill.", "<action> SKILLS_ROOT", "",
+            "Supply the agent's Skills root. The CLI appends ilruntime-cli/SKILL.md.",
+            "skill install \"/path/to/skills\""),
+        ["skill install"] = new(Setup, "Write ilruntime-cli/SKILL.md under the given root.", "SKILLS_ROOT", "",
+            "Existing files with different content are left untouched.", "skill install \"/path/to/skills\""),
+        ["skill uninstall"] = new(Setup, "Remove the matching Skill under the given root.", "SKILLS_ROOT")
+    };
+
+    static readonly Dictionary<string, (string Value, string Description)> Options = new()
+    {
+        ["port"] = ("PORT", "UDP discovery port (default 56000)."),
+        ["pid"] = ("PID", "Select by Host process ID."),
+        ["project"] = ("NAME", "Select by exact project name."),
+        ["session"] = ("ID", "Use this session once without switching the default."),
+        ["thread"] = ("ID", "Paused thread (default: thread that stopped)."),
+        ["frame"] = ("N", "Stack frame index (0 is the top frame)."),
+        ["condition"] = ("EXPR", "Stop only when this expression returns true."),
+        ["timeout"] = ("MS", "Timeout in milliseconds"),
+        ["wait"] = ("", "Wait for the next stop after resuming."),
+        ["all"] = ("", "Detach every session. Cannot combine with --session."),
+        ["depth"] = ("N", "Levels to expand (default 0)."),
+        ["limit"] = ("N", "Maximum children per page (default 20)."),
+        ["offset"] = ("N", "Skip this many children (default 0)."),
+        ["dir"] = ("PATH", "Use a custom CLI installation directory."),
+        ["no-path"] = ("", "Leave PATH unchanged."),
+        ["json"] = ("", "Return JSON including data.prompt."),
+        ["pretty"] = ("", "Indent JSON output.")
+    };
+
+    internal static bool KnowsOption(string key) => Options.ContainsKey(key);
+    internal static bool TakesValue(string key) => Options[key].Value.Length > 0;
+    internal static int Timeout(string name) => name switch { "discover" => 2000, "wait" => 30000, _ => 5000 };
+
+    static void Row(string label, string description, int width = 15) =>
+        Console.WriteLine("  " + label.PadRight(width) + description);
+
+    static void Overview()
+    {
+        Console.WriteLine("Debug a running ILRuntime Host.\n\nUsage: ilruntime-cli <command> [arguments] [options]");
+        foreach (var group in Commands.Where(x => !x.Key.Contains(' ')).GroupBy(x => x.Value.Group))
+        {
+            Console.WriteLine("\n" + group.Key);
+            foreach (var item in group) Row(item.Key, item.Value.Summary);
+        }
+        Console.WriteLine("\nOptions");
+        Row("-h, --help", "Show help for the CLI or a command.");
+        Row("--version", "Show CLI and protocol versions.");
+        Row("--pretty", "Indent JSON output.");
+        Console.WriteLine("\nStart with status. Use discover or attach if no session is active.");
+        Console.WriteLine("Debug commands write JSON to stdout. Errors use stderr and a nonzero exit code.");
+        Console.WriteLine("Run 'ilruntime-cli <command> --help' for arguments and examples.");
+    }
+
+    public static void Print(string[] args)
+    {
+        var words = args.TakeWhile(x => x is not ("-h" or "--help")).ToArray();
+        if (words.FirstOrDefault() == "help") words = words[1..];
+        if (words.Length == 0) { Overview(); return; }
+        string name = words[0];
+        if (words.Length > 1 && name is "break" or "skill") name += " " + words[1];
+        if (!Commands.TryGetValue(name, out var cmd))
+            throw new ArgumentException($"Unknown command '{name}'. Run ilruntime-cli --help.");
+        Console.WriteLine(cmd.Summary);
+        Console.WriteLine($"\nUsage: ilruntime-cli {name} {cmd.Usage}".TrimEnd() + " [options]");
+        var actions = Commands.Where(x => x.Key.StartsWith(name + " ", StringComparison.Ordinal)).ToArray();
+        if (actions.Length != 0)
+        {
+            Console.WriteLine("\nActions");
+            foreach (var (key, action) in actions)
+                Row((key[(name.Length + 1)..] + " " + action.Usage).TrimEnd(), action.Summary, 24);
+        }
+        if (cmd.Notes.Length > 0) Console.WriteLine("\n" + cmd.Notes);
+        Console.WriteLine("\nOptions");
+        foreach (string key in cmd.Flags.Append("pretty"))
+        {
+            var (value, description) = Options[key];
+            if (key == "timeout") description += $" (default {Timeout(words[0])}).";
+            Row(("--" + key + " " + value).TrimEnd(), description, 20);
+        }
+        Row("-h, --help", "Show this help.", 20);
+        if (cmd.Example.Length > 0)
+        {
+            Console.WriteLine("\nExamples");
+            foreach (var example in cmd.Example.Split('\n')) Console.WriteLine("  ilruntime-cli " + example);
+        }
+    }
+}

@@ -1,46 +1,32 @@
 ---
 name: ilruntime-cli
-description: Inspect a running ILRuntime Host, evaluate hotfix objects or methods, and debug C# source with breakpoints and stepping using ilruntime-cli.
+description: Use ilruntime-cli to inspect live ILRuntime values, evaluate C# hotfix expressions, set breakpoints, and step through code in a running application.
 ---
 
-# ILRuntime remote debugging
+# Debug with ilruntime-cli
 
-Use `ilruntime-cli status` first. Reuse the selected session. If disconnected, explicitly attach again.
-Use `sessions` and `use ID` to switch. A connected Host stops broadcasting.
+Start with `ilruntime-cli status`. Confirm the target and whether it is running or paused.
+Reuse the session. To switch, run `ilruntime-cli sessions` then `ilruntime-cli use ID`.
+If disconnected, use `ilruntime-cli discover` then `ilruntime-cli attach --pid PID`,
+or connect directly with `ilruntime-cli attach HOST:PORT`.
 
-```sh
-ilruntime-cli discover
-ilruntime-cli attach --pid 1234
-# Or attach directly with the actual TCP port
-ilruntime-cli attach 127.0.0.1:56000
-```
+## Inspect a value
 
-While running, start with a fully qualified static member. The Host must call
-`DebugService.Pump()` each tick. Prefer fields. Getters and calls can change state.
-Only invoke methods consistent with the user's intent. Never retry a timed-out call automatically.
+While running, start from a fully qualified static member, e.g.
+`ilruntime-cli eval "Game.Manager.Instance.HP"`. When paused, you can also use
+`ilruntime-cli locals` and `ilruntime-cli eval "this.HP" --frame 0`.
 
-```sh
-ilruntime-cli eval 'Game.Manager.Instance.HP'
-ilruntime-cli eval 'Game.Manager.GetPlayer(1)'
-ilruntime-cli children 1 --limit 10
-ilruntime-cli release 1
-```
+- If JSON contains `data.ref`, pass that ID to `ilruntime-cli children REF --limit 10`.
+  Use `ilruntime-cli release REF` when done. References expire on stop, resume or disconnect.
+- Prefer fields. Getters and method calls can change state. Never automatically retry a timed-out call.
 
-Use the returned ref, not the example number. Refs expire on stop, resume or disconnect.
-Use matching local C# source and symbols for frame-specific questions.
+## Stop at a source line
 
-```sh
-ilruntime-cli break add Player.cs:128
-# For a conditional stop, add --condition 'hp <= 0' to break add.
-ilruntime-cli wait --timeout 30000
-ilruntime-cli stack
-ilruntime-cli locals
-ilruntime-cli eval 'this.HP' --frame 0
-ilruntime-cli step over
-ilruntime-cli continue
-```
+1. Run `ilruntime-cli break add Player.cs:128 --condition "hp <= 0"`. Omit the condition for every hit.
+2. Save `data.id`. If `data.binding` is `TypeNotFound`, use `ilruntime-cli break list` to check for `OK` before waiting.
+3. Use `ilruntime-cli wait` if running, or `ilruntime-cli continue --wait` to resume until the next stop.
+4. Inspect `ilruntime-cli stack` and locals. Use `ilruntime-cli step over` to advance one line.
+5. Remove only your temporary breakpoints with `ilruntime-cli break remove ID`.
+   Resume with `ilruntime-cli continue` if appropriate. Keep the session for follow-up work.
 
-Check binding before waiting. TypeNotFound waits for module loading.
-Read JSON from stdout, errors from stderr. Use `ilruntime-cli COMMAND --help` for options.
-Remove temporary breakpoints. Keep the session for follow-up work.
-`detach` clears breakpoints and resumes the Host.
+Use `ilruntime-cli COMMAND --help` for details. Debug commands return JSON on stdout and errors on stderr.
