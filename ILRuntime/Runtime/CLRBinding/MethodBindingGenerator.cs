@@ -11,6 +11,34 @@ namespace ILRuntime.Runtime.CLRBinding
 {
     static class MethodBindingGenerator
     {
+        internal static void AppendNeoArguments(StringBuilder sb, ParameterInfo[] param,
+            List<Type> valueTypeBinders, bool isMultiArr, bool hasStructArgument)
+        {
+            for (int j = 0; j < param.Length; j++)
+            {
+                var p = param[j];
+                if (hasStructArgument && p.ParameterType.IsValueType)
+                {
+                    p.ParameterType.GetClassName(out _, out var realName, out _);
+                    string name = isMultiArr ? "a" + (j + 1) : "@" + p.Name;
+                    Type underlying = Nullable.GetUnderlyingType(p.ParameterType);
+                    if (underlying != null)
+                    {
+                        underlying.GetClassName(out _, out var underlyingName, out _);
+                        sb.AppendLine($"            {realName} {name} = __intp.ReadNeoBoundNullableArgument<{underlyingName}>(__method, {j}, __frameBase, __mStack, ref __curPrim, ref __curRef);");
+                    }
+                    else
+                        sb.AppendLine($"            {realName} {name} = __intp.ReadNeoBoundArgument<{realName}>(__method, {j}, __frameBase, __mStack, ref __curPrim, ref __curRef);");
+                }
+                else
+                {
+                    p.ParameterType.AppendArgumentCodeNeo(sb, j + 1, p.Name, valueTypeBinders, isMultiArr, p.IsOut);
+                    if (hasStructArgument && !p.ParameterType.IsByRef)
+                        sb.AppendLine("            __curRef++;");
+                }
+            }
+        }
+
         static string GenerateParameterTypes(MethodInfo i, bool needBracket)
         {
             string clsName, realClsName;
@@ -308,25 +336,7 @@ namespace ILRuntime.Runtime.CLRBinding
                 }
             }
 
-            for (int j = 0; j < param.Length; j++)
-            {
-                var p = param[j];
-                if (hasStructArgument && !p.ParameterType.IsByRef)
-                {
-                    p.ParameterType.GetClassName(out _, out var realName, out _);
-                    string name = isMultiArr ? "a" + (j + 1) : "@" + p.Name;
-                    Type underlying = Nullable.GetUnderlyingType(p.ParameterType);
-                    if (underlying != null)
-                    {
-                        underlying.GetClassName(out _, out var underlyingName, out _);
-                        sb.AppendLine($"            {realName} {name} = __intp.ReadNeoBoundNullableArgument<{underlyingName}>(__method, {j}, __frameBase, __mStack, ref __curPrim, ref __curRef);");
-                    }
-                    else
-                        sb.AppendLine($"            {realName} {name} = __intp.ReadNeoBoundArgument<{realName}>(__method, {j}, __frameBase, __mStack, ref __curPrim, ref __curRef);");
-                }
-                else
-                    p.ParameterType.AppendArgumentCodeNeo(sb, j + 1, p.Name, valueTypeBinders, isMultiArr, p.IsOut);
-            }
+            AppendNeoArguments(sb, param, valueTypeBinders, isMultiArr, hasStructArgument);
 
             bool valueReceiver = !i.IsStatic && type.IsValueType;
             bool writeBack = valueReceiver || Array.Exists(param, p => p.ParameterType.IsByRef);

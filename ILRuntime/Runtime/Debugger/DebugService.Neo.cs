@@ -113,6 +113,8 @@ namespace ILRuntime.Runtime.Debugger
         static string DiagnosticValue(object value)
         {
             if (value == null) return "null";
+            // Delegate adapters inherit ILTypeInstance but have no interpreted Type.
+            if (value is DelegateAdapter adapter) return adapter.GetType().FullName;
             if (value is ILTypeInstance instance) return instance.Type.FullName;
             var type = value.GetType();
             return type.IsPrimitive || type.IsEnum || value is string || value is decimal

@@ -9,6 +9,36 @@ namespace TestCases
     public class ArrayTest
     {
         public int val = 123;
+
+        static void StoreElement<T>(T[] array, int index, T value) => array[index] = value;
+        static T LoadElement<T>(T[] array, int index) => array[index];
+        static void StoreType(ref Type element, Type value) => element = value;
+
+        enum Effect { None, Damage, Heal }
+
+        public static void EnumArrayInGenericList()
+        {
+            var effects = new Effect[2];
+            effects[0] = Effect.Damage;
+            StoreElement(effects, 1, Effect.Heal);
+            var list = new List<Effect[]> { effects, new Effect[0] };
+            if (list[0][0] != Effect.Damage || LoadElement(list[0], 1) != Effect.Heal || list[1].Length != 0)
+                throw new Exception("Enum array round trip failed");
+        }
+
+        public static void ClrTypeArrayIdentity()
+        {
+            var types = new Type[] { typeof(string), null, null, typeof(ArrayTest) };
+            StoreElement(types, 1, typeof(string));
+            StoreType(ref types[2], typeof(string));
+            var native = Type.GetTypeArray(new object[] { "sample" })[0];
+            for (int i = 0; i < 3; i++)
+                if ((object)types[i] != (object)native)
+                    throw new Exception("CLR type identity lost at array index " + i);
+            if ((object)types[3] != (object)typeof(ArrayTest))
+                throw new Exception("Interpreted type identity lost");
+        }
+
         public static void ArrayTest01()
         {
             var a = new int[0][];  //Assets/ILRuntime/Generated/System_Int32_Binding_Array.cs(26,78): error CS0178: Invalid rank specifier, expecting `,' or `]'

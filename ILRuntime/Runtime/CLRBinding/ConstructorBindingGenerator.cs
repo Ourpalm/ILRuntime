@@ -67,20 +67,27 @@ namespace ILRuntime.Runtime.CLRBinding
                 sb.AppendLine("            int __curPrim = 4;");
                 if (Array.Exists(param, p => !p.ParameterType.IsByRef))
                     sb.AppendLine("            int __curRef = 0;");
-            }
-            else
-                sb.AppendLine("            int __curPrim = isNewObj ? 4 : 0;");
-
-            for (int j = 0; j < param.Length; j++)
-            {
-                var p = param[j];
-                if (type.IsValueType && !p.ParameterType.IsByRef)
+                for (int j = 0; j < param.Length; j++)
                 {
+                    var p = param[j];
+                    if (p.ParameterType.IsByRef)
+                    {
+                        p.ParameterType.AppendArgumentCodeNeo(sb, j + 1, p.Name, valueTypeBinders, isMultiArr, p.IsOut);
+                        continue;
+                    }
                     p.ParameterType.GetClassName(out _, out string argumentType, out _);
                     sb.AppendLine($"            {argumentType} @{p.Name} = __intp.ReadNeoConstructorArgument<{argumentType}>(__method, {j}, __frameBase, __mStack, __retRefBase, ref __curPrim, ref __curRef);");
                 }
-                else
-                    p.ParameterType.AppendArgumentCodeNeo(sb, j + 1, p.Name, valueTypeBinders, isMultiArr, p.IsOut);
+            }
+            else
+            {
+                sb.AppendLine("            int __curPrim = isNewObj ? 4 : 0;");
+                bool hasStructArgument = Array.Exists(param, p => p.ParameterType.IsValueType &&
+                    !p.ParameterType.IsEnum && !p.ParameterType.IsPrimitive);
+                // The reference-type newobj layout reserves slot zero for the receiver.
+                if (hasStructArgument)
+                    sb.AppendLine("            int __curRef = isNewObj ? 1 : 0;");
+                MethodBindingGenerator.AppendNeoArguments(sb, param, valueTypeBinders, isMultiArr, hasStructArgument);
             }
 
             bool writeBack = Array.Exists(param, p => p.ParameterType.IsByRef);
