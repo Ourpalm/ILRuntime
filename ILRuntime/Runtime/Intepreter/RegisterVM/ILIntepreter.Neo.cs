@@ -1222,6 +1222,9 @@ namespace ILRuntime.Runtime.Intepreter
                 IType t;
                 ILType ilType;
                 ILTypeInstance ins;
+                int objIndex, sz;
+                ILTypeInstance fieldIns;
+                CLRType clrType;
                 object obj = null;
                 object otherObject = null;
                 int refCnt, srcIdx, dstIdx, srcRefOffset, dstRefOffset;
@@ -1246,6 +1249,82 @@ namespace ILRuntime.Runtime.Intepreter
                         OpCodeREnum code = ip->Code;
                         switch (code)
                         {
+                            // Keep primitive array and Int32 field accesses on the dispatch fast path.
+                            case OpCodeREnum.Ldelem_I4:
+                                objIndex = *(int*)(frameBase + ip->SrcOffset);
+                                if (objIndex < 0) throw new NullReferenceException();
+                                sz = *(int*)(frameBase + ip->OperandOffset);
+                                if (ip->Operand4 == (int)TypeCode.Int32)
+                                    *(int*)(frameBase + ip->DstOffset) = ((int[])mStack[objIndex])[sz];
+                                else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
+                                break;
+                            case OpCodeREnum.Stelem_I4:
+                                objIndex = *(int*)(frameBase + ip->DstOffset);
+                                if (objIndex < 0) throw new NullReferenceException();
+                                sz = *(int*)(frameBase + ip->SrcOffset);
+                                if (ip->Operand4 == (int)TypeCode.Int32)
+                                    ((int[])mStack[objIndex])[sz] = *(int*)(frameBase + ip->OperandOffset);
+                                else if (ip->Operand4 == (int)TypeCode.UInt32)
+                                    ((uint[])mStack[objIndex])[sz] = *(uint*)(frameBase + ip->OperandOffset);
+                                else StoreNeoTypedArraySlow(mStack, objIndex, sz, frameBase, ip, frameRefBase);
+                                break;
+                            case OpCodeREnum.Ldfld_I4:
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                                    *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<int>(
+                                        ref ins.Primitives[ip->Operand2]);
+                                }
+                                else if (ip->Operand4 > 0)
+                                    *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<int>(
+                                        ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
+                                else
+                                {
+                                    ResolveFieldReceiver(
+                                        frameBase + ip->SrcOffset, ip->Operand4, mStack,
+                                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                                    if (objIndex == -1)
+                                        *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<int>(
+                                            ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
+                                    else if (fieldIns != null || obj is NeoValueOwner)
+                                        *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<int>(
+                                            ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
+                                    else
+                                        clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
+                                }
+                                break;
+                            case OpCodeREnum.Stfld_I4:
+                                if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                                {
+                                    ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                                    Unsafe.WriteUnaligned(
+                                        ref ins.Primitives[ip->Operand2],
+                                        *(int*)(frameBase + ip->SrcOffset));
+                                }
+                                else if (ip->Operand4 > 0)
+                                    Unsafe.WriteUnaligned(
+                                        ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
+                                        *(int*)(frameBase + ip->SrcOffset));
+                                else
+                                {
+                                    ResolveFieldReceiver(
+                                        frameBase + ip->DstOffset, ip->Operand4, mStack,
+                                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                                    if (objIndex == -1)
+                                        Unsafe.WriteUnaligned(
+                                            ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
+                                            *(int*)(frameBase + ip->SrcOffset));
+                                    else if (fieldIns != null || obj is NeoValueOwner)
+                                        Unsafe.WriteUnaligned(
+                                            ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
+                                            *(int*)(frameBase + ip->SrcOffset));
+                                    else
+                                    {
+                                        clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
+                                        CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
+                                    }
+                                }
+                                break;
                             case OpCodeREnum.EnterCatch:
                                 // The dispatcher has already supplied the implicit catch input.
                                 break;
@@ -1341,56 +1420,237 @@ namespace ILRuntime.Runtime.Intepreter
                                     AppDomain.GetType(ip->Operand), mStack, ref lastBoxedField);
                                 break;
                             case OpCodeREnum.Ldsfld:
+                                ExecuteNeoLdsfld(ip, frameBase, frameRefBase, mStack);
+                                break;
                             case OpCodeREnum.Stsfld:
+                                ExecuteNeoStsfld(ip, frameBase, frameRefBase, mStack);
+                                break;
                             case OpCodeREnum.Ldsflda:
-                                ExecuteNeoStaticField(ip, frameBase, frameRefBase, mStack);
+                                ExecuteNeoLdsflda(ip, frameBase, frameRefBase, mStack);
                                 break;
                             case OpCodeREnum.Ldind_I1:
+                                ExecuteNeoLdind_I1(ip, frameBase, frameRefBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldind_U1:
+                                ExecuteNeoLdind_U1(ip, frameBase, frameRefBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldind_I2:
+                                ExecuteNeoLdind_I2(ip, frameBase, frameRefBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldind_U2:
+                                ExecuteNeoLdind_U2(ip, frameBase, frameRefBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldind_I:
                             case OpCodeREnum.Ldind_I4:
+                                ExecuteNeoLdind_I4(ip, frameBase, frameRefBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldind_U4:
+                                ExecuteNeoLdind_U4(ip, frameBase, frameRefBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldind_I8:
+                                ExecuteNeoLdind_I8(ip, frameBase, frameRefBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldind_R4:
+                                ExecuteNeoLdind_R4(ip, frameBase, frameRefBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldind_R8:
+                                ExecuteNeoLdind_R8(ip, frameBase, frameRefBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldind_Ref:
+                                ExecuteNeoLdind_Ref(ip, frameBase, frameRefBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Stind_I1:
+                                ExecuteNeoStind_I1(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Stind_I2:
+                                ExecuteNeoStind_I2(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Stind_I:
                             case OpCodeREnum.Stind_I4:
+                                ExecuteNeoStind_I4(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Stind_I8:
+                                ExecuteNeoStind_I8(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Stind_R4:
+                                ExecuteNeoStind_R4(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Stind_R8:
+                                ExecuteNeoStind_R8(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Stind_Ref:
-                                ExecuteNeoIndirect(ip, frameBase, frameRefBase, mStack, stackBase);
+                                ExecuteNeoStind_Ref(ip, frameBase, mStack, stackBase);
                                 break;
                             case OpCodeREnum.Newarr:
+                                ExecuteNeoNewarr(ip, frameBase, frameRefBase, mStack);
+                                break;
                             case OpCodeREnum.Ldlen:
+                                ExecuteNeoLdlen(ip, frameBase, mStack);
+                                break;
                             case OpCodeREnum.Ldelem_I1:
+                                objIndex = *(int*)(frameBase + ip->SrcOffset);
+                                if (objIndex < 0) throw new NullReferenceException();
+                                sz = *(int*)(frameBase + ip->OperandOffset);
+                                if (ip->Operand4 == (int)TypeCode.SByte)
+                                    *(int*)(frameBase + ip->DstOffset) = ((sbyte[])mStack[objIndex])[sz];
+                                else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
+                                break;
                             case OpCodeREnum.Ldelem_U1:
+                                objIndex = *(int*)(frameBase + ip->SrcOffset);
+                                if (objIndex < 0) throw new NullReferenceException();
+                                sz = *(int*)(frameBase + ip->OperandOffset);
+                                if (ip->Operand4 == (int)TypeCode.Byte)
+                                    *(int*)(frameBase + ip->DstOffset) = ((byte[])mStack[objIndex])[sz];
+                                else if (ip->Operand4 == (int)TypeCode.Boolean)
+                                    *(int*)(frameBase + ip->DstOffset) = ((bool[])mStack[objIndex])[sz] ? 1 : 0;
+                                else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
+                                break;
                             case OpCodeREnum.Ldelem_I2:
+                                objIndex = *(int*)(frameBase + ip->SrcOffset);
+                                if (objIndex < 0) throw new NullReferenceException();
+                                sz = *(int*)(frameBase + ip->OperandOffset);
+                                if (ip->Operand4 == (int)TypeCode.Int16)
+                                    *(int*)(frameBase + ip->DstOffset) = ((short[])mStack[objIndex])[sz];
+                                else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
+                                break;
                             case OpCodeREnum.Ldelem_U2:
-                            case OpCodeREnum.Ldelem_I4:
+                                objIndex = *(int*)(frameBase + ip->SrcOffset);
+                                if (objIndex < 0) throw new NullReferenceException();
+                                sz = *(int*)(frameBase + ip->OperandOffset);
+                                if (ip->Operand4 == (int)TypeCode.UInt16)
+                                    *(int*)(frameBase + ip->DstOffset) = ((ushort[])mStack[objIndex])[sz];
+                                else if (ip->Operand4 == (int)TypeCode.Char)
+                                    *(int*)(frameBase + ip->DstOffset) = ((char[])mStack[objIndex])[sz];
+                                else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
+                                break;
                             case OpCodeREnum.Ldelem_U4:
+                                objIndex = *(int*)(frameBase + ip->SrcOffset);
+                                if (objIndex < 0) throw new NullReferenceException();
+                                sz = *(int*)(frameBase + ip->OperandOffset);
+                                if (ip->Operand4 == (int)TypeCode.UInt32)
+                                    *(uint*)(frameBase + ip->DstOffset) = ((uint[])mStack[objIndex])[sz];
+                                else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
+                                break;
                             case OpCodeREnum.Ldelem_I8:
+                                objIndex = *(int*)(frameBase + ip->SrcOffset);
+                                if (objIndex < 0) throw new NullReferenceException();
+                                sz = *(int*)(frameBase + ip->OperandOffset);
+                                if (ip->Operand4 == (int)TypeCode.Int64)
+                                    *(long*)(frameBase + ip->DstOffset) = ((long[])mStack[objIndex])[sz];
+                                else if (ip->Operand4 == (int)TypeCode.UInt64)
+                                    *(ulong*)(frameBase + ip->DstOffset) = ((ulong[])mStack[objIndex])[sz];
+                                else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
+                                break;
                             case OpCodeREnum.Ldelem_I:
+                                objIndex = *(int*)(frameBase + ip->SrcOffset);
+                                if (objIndex < 0) throw new NullReferenceException();
+                                sz = *(int*)(frameBase + ip->OperandOffset);
+                                if (ip->Operand4 == NeoArrayKind.IntPtr)
+                                {
+                                    if (IntPtr.Size == 8)
+                                        *(long*)(frameBase + ip->DstOffset) = ((IntPtr[])mStack[objIndex])[sz].ToInt64();
+                                    else
+                                        *(int*)(frameBase + ip->DstOffset) = ((IntPtr[])mStack[objIndex])[sz].ToInt32();
+                                }
+                                else if (ip->Operand4 == NeoArrayKind.UIntPtr)
+                                {
+                                    if (IntPtr.Size == 8)
+                                        *(ulong*)(frameBase + ip->DstOffset) = ((UIntPtr[])mStack[objIndex])[sz].ToUInt64();
+                                    else
+                                        *(uint*)(frameBase + ip->DstOffset) = ((UIntPtr[])mStack[objIndex])[sz].ToUInt32();
+                                }
+                                else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
+                                break;
                             case OpCodeREnum.Ldelem_R4:
+                                objIndex = *(int*)(frameBase + ip->SrcOffset);
+                                if (objIndex < 0) throw new NullReferenceException();
+                                sz = *(int*)(frameBase + ip->OperandOffset);
+                                if (ip->Operand4 == (int)TypeCode.Single)
+                                    *(float*)(frameBase + ip->DstOffset) = ((float[])mStack[objIndex])[sz];
+                                else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
+                                break;
                             case OpCodeREnum.Ldelem_R8:
+                                objIndex = *(int*)(frameBase + ip->SrcOffset);
+                                if (objIndex < 0) throw new NullReferenceException();
+                                sz = *(int*)(frameBase + ip->OperandOffset);
+                                if (ip->Operand4 == (int)TypeCode.Double)
+                                    *(double*)(frameBase + ip->DstOffset) = ((double[])mStack[objIndex])[sz];
+                                else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
+                                break;
                             case OpCodeREnum.Ldelema:
+                                ExecuteNeoLdelema(ip, frameBase, frameRefBase, mStack, nf.NeoValueLayouts);
+                                break;
                             case OpCodeREnum.Ldelem_Ref:
+                                ExecuteNeoLdelem_Ref(ip, frameBase, frameRefBase, mStack);
+                                break;
                             case OpCodeREnum.Ldelem_Any:
+                                ExecuteNeoLdelem_Any(ip, frameBase, frameRefBase, mStack, nf.NeoValueLayouts);
+                                break;
                             case OpCodeREnum.Stelem_I1:
+                                objIndex = *(int*)(frameBase + ip->DstOffset);
+                                if (objIndex < 0) throw new NullReferenceException();
+                                sz = *(int*)(frameBase + ip->SrcOffset);
+                                if (ip->Operand4 == (int)TypeCode.SByte)
+                                    ((sbyte[])mStack[objIndex])[sz] = (sbyte)*(int*)(frameBase + ip->OperandOffset);
+                                else if (ip->Operand4 == (int)TypeCode.Byte)
+                                    ((byte[])mStack[objIndex])[sz] = (byte)*(int*)(frameBase + ip->OperandOffset);
+                                else if (ip->Operand4 == (int)TypeCode.Boolean)
+                                    ((bool[])mStack[objIndex])[sz] = *(int*)(frameBase + ip->OperandOffset) != 0;
+                                else StoreNeoTypedArraySlow(mStack, objIndex, sz, frameBase, ip, frameRefBase);
+                                break;
                             case OpCodeREnum.Stelem_I2:
-                            case OpCodeREnum.Stelem_I4:
+                                objIndex = *(int*)(frameBase + ip->DstOffset);
+                                if (objIndex < 0) throw new NullReferenceException();
+                                sz = *(int*)(frameBase + ip->SrcOffset);
+                                if (ip->Operand4 == (int)TypeCode.Int16)
+                                    ((short[])mStack[objIndex])[sz] = (short)*(int*)(frameBase + ip->OperandOffset);
+                                else if (ip->Operand4 == (int)TypeCode.UInt16)
+                                    ((ushort[])mStack[objIndex])[sz] = (ushort)*(int*)(frameBase + ip->OperandOffset);
+                                else if (ip->Operand4 == (int)TypeCode.Char)
+                                    ((char[])mStack[objIndex])[sz] = (char)*(int*)(frameBase + ip->OperandOffset);
+                                else StoreNeoTypedArraySlow(mStack, objIndex, sz, frameBase, ip, frameRefBase);
+                                break;
                             case OpCodeREnum.Stelem_I8:
+                                objIndex = *(int*)(frameBase + ip->DstOffset);
+                                if (objIndex < 0) throw new NullReferenceException();
+                                sz = *(int*)(frameBase + ip->SrcOffset);
+                                if (ip->Operand4 == (int)TypeCode.Int64)
+                                    ((long[])mStack[objIndex])[sz] = *(long*)(frameBase + ip->OperandOffset);
+                                else if (ip->Operand4 == (int)TypeCode.UInt64)
+                                    ((ulong[])mStack[objIndex])[sz] = *(ulong*)(frameBase + ip->OperandOffset);
+                                else StoreNeoTypedArraySlow(mStack, objIndex, sz, frameBase, ip, frameRefBase);
+                                break;
                             case OpCodeREnum.Stelem_I:
+                                objIndex = *(int*)(frameBase + ip->DstOffset);
+                                if (objIndex < 0) throw new NullReferenceException();
+                                sz = *(int*)(frameBase + ip->SrcOffset);
+                                if (ip->Operand4 == NeoArrayKind.IntPtr)
+                                    ((IntPtr[])mStack[objIndex])[sz] = IntPtr.Size == 8 ? new IntPtr(*(long*)(frameBase + ip->OperandOffset)) : new IntPtr(*(int*)(frameBase + ip->OperandOffset));
+                                else if (ip->Operand4 == NeoArrayKind.UIntPtr)
+                                    ((UIntPtr[])mStack[objIndex])[sz] = IntPtr.Size == 8 ? new UIntPtr(*(ulong*)(frameBase + ip->OperandOffset)) : new UIntPtr(*(uint*)(frameBase + ip->OperandOffset));
+                                else StoreNeoTypedArraySlow(mStack, objIndex, sz, frameBase, ip, frameRefBase);
+                                break;
                             case OpCodeREnum.Stelem_R4:
+                                objIndex = *(int*)(frameBase + ip->DstOffset);
+                                if (objIndex < 0) throw new NullReferenceException();
+                                sz = *(int*)(frameBase + ip->SrcOffset);
+                                if (ip->Operand4 == (int)TypeCode.Single)
+                                    ((float[])mStack[objIndex])[sz] = *(float*)(frameBase + ip->OperandOffset);
+                                else StoreNeoTypedArraySlow(mStack, objIndex, sz, frameBase, ip, frameRefBase);
+                                break;
                             case OpCodeREnum.Stelem_R8:
+                                objIndex = *(int*)(frameBase + ip->DstOffset);
+                                if (objIndex < 0) throw new NullReferenceException();
+                                sz = *(int*)(frameBase + ip->SrcOffset);
+                                if (ip->Operand4 == (int)TypeCode.Double)
+                                    ((double[])mStack[objIndex])[sz] = *(double*)(frameBase + ip->OperandOffset);
+                                else StoreNeoTypedArraySlow(mStack, objIndex, sz, frameBase, ip, frameRefBase);
+                                break;
                             case OpCodeREnum.Stelem_Ref:
+                                ExecuteNeoStelem_Ref(ip, frameBase, mStack);
+                                break;
                             case OpCodeREnum.Stelem_Any:
-                                ExecuteNeoArray(ip, frameBase, frameRefBase, mStack, nf.NeoValueLayouts);
+                                ExecuteNeoStelem_Any(ip, frameBase, frameRefBase, mStack, nf.NeoValueLayouts);
                                 break;
                             case OpCodeREnum.Ldc_I4_M1:
                                 *(int*)(frameBase + ip->DstOffset) = -1;
@@ -2732,47 +2992,89 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 goto Return;
                             case OpCodeREnum.Initobj:
+                                ExecuteNeoInitobj(ip, frameBase, frameRefBase, mStack, nf.NeoValueLayouts);
+                                break;
                             case OpCodeREnum.Box:
+                                ExecuteNeoBox(ip, frameBase, frameRefBase, mStack);
+                                break;
                             case OpCodeREnum.Isinst:
                             case OpCodeREnum.Castclass:
-                                ExecuteNeoType(ip, frameBase, frameRefBase, mStack, nf.NeoValueLayouts);
+                                ExecuteNeoTypeCheck(ip, frameBase, frameRefBase, mStack);
                                 break;
                             case OpCodeREnum.Ldfld:
                             case OpCodeREnum.Stfld:
+                                ExecuteNeoField(ip, frameBase, frameRefBase, mStack);
+                                break;
                             case OpCodeREnum.Ldfld_I1:
+                                ExecuteNeoLdfld_I1(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldfld_U1:
+                                ExecuteNeoLdfld_U1(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldfld_I2:
+                                ExecuteNeoLdfld_I2(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldfld_U2:
-                            case OpCodeREnum.Ldfld_I4:
+                                ExecuteNeoLdfld_U2(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldfld_U4:
+                                ExecuteNeoLdfld_U4(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldfld_I8:
+                                ExecuteNeoLdfld_I8(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldfld_U8:
+                                ExecuteNeoLdfld_U8(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldfld_R4:
+                                ExecuteNeoLdfld_R4(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldfld_R8:
+                                ExecuteNeoLdfld_R8(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldfld_Ref:
-                                ExecuteNeoFieldAccess(ip, frameBase, frameRefBase, mStack, stackBase);
+                                ExecuteNeoLdfld_Ref(ip, frameBase, frameRefBase, mStack);
                                 break;
                             case OpCodeREnum.Stfld_I1:
                             case OpCodeREnum.Stfld_U1:
+                                ExecuteNeoStoreByteField(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Stfld_I2:
+                                ExecuteNeoStfld_I2(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Stfld_U2:
-                            case OpCodeREnum.Stfld_I4:
+                                ExecuteNeoStfld_U2(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Stfld_U4:
+                                ExecuteNeoStfld_U4(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Stfld_I8:
+                                ExecuteNeoStfld_I8(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Stfld_U8:
+                                ExecuteNeoStfld_U8(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Stfld_R4:
+                                ExecuteNeoStfld_R4(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Stfld_R8:
+                                ExecuteNeoStfld_R8(ip, frameBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Stfld_Ref:
-                                ExecuteNeoStoreField(ip, frameBase, frameRefBase, mStack, stackBase);
+                                ExecuteNeoStfld_Ref(ip, frameBase, frameRefBase, mStack, stackBase);
                                 break;
                             case OpCodeREnum.Ldfld_Value:
+                                ExecuteNeoLdfld_Value(ip, frameBase, frameRefBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Stfld_Value:
-                                ExecuteNeoValueField(ip, frameBase, frameRefBase, mStack, stackBase);
+                                ExecuteNeoStfld_Value(ip, frameBase, frameRefBase, mStack, stackBase);
                                 break;
                             case OpCodeREnum.Unbox_NullableFrame:
+                                ExecuteNeoUnbox_NullableFrame(ip, frameBase, frameRefBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Unbox:
                             case OpCodeREnum.Unbox_Any:
-                                ExecuteNeoUnbox(ip, frameBase, frameRefBase, mStack, stackBase);
+                                ExecuteNeoUnbox(ip, frameBase, frameRefBase, mStack);
                                 break;
                             default:
                                 throw new NotImplementedException(string.Format("Neo: opcode {0} not yet implemented (Step 6)", code));
@@ -2827,2006 +3129,2005 @@ namespace ILRuntime.Runtime.Intepreter
         }
 
         // Mono reserves space for temporaries from all switch arms on every recursive call.
-        // Keep these operations outside ExecuteNeo so their stack space is released before the next call.
-        void ExecuteNeoStaticField(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
+        // Dispatch directly to the selected operation so cold paths do not repeat the opcode switch.
+        void ExecuteNeoLdsfld(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
         {
-            OpCodeREnum code = ip->Code;
             IType t;
             ILType ilType;
             ILTypeInstance ins;
             CLRType clrType;
             object obj;
-            int sz, refCnt, srcIdx, dstIdx, srcRefOffset, dstRefOffset;
-
-            switch (code)
+            int sz, refCnt, srcIdx, dstIdx, srcRefOffset;
+            t = AppDomain.GetType(ip->Operand2);
+            ilType = t as ILType;
+            if (ilType == null)
             {
-                case OpCodeREnum.Ldsfld:
-                    t = AppDomain.GetType(ip->Operand2);
-                    ilType = t as ILType;
-                    if (ilType == null)
-                    {
-                        clrType = t as CLRType;
-                        if (clrType == null)
-                            throw new TypeLoadException("Neo Ldsfld static declaring type could not be resolved.");
-                        dstIdx = frameRefBase + (ushort)ip->Register2;
-                        clrType.CopyStaticFieldToNeoFrame(
-                            ip->Operand3, this, frameBase + ip->DstOffset, dstIdx, mStack);
-                        break;
-                    }
-                    ins = ilType.StaticInstance;
+                clrType = t as CLRType;
+                if (clrType == null)
+                    throw new TypeLoadException("Neo Ldsfld static declaring type could not be resolved.");
+                dstIdx = frameRefBase + (ushort)ip->Register2;
+                clrType.CopyStaticFieldToNeoFrame(
+                    ip->Operand3, this, frameBase + ip->DstOffset, dstIdx, mStack);
+                return;
+            }
+            ins = ilType.StaticInstance;
 #if DEBUG
-                    if (ins == null)
-                        throw new MissingFieldException(ilType.FullName, "static field");
+            if (ins == null)
+                throw new MissingFieldException(ilType.FullName, "static field");
 #endif
-                    sz = ip->Operand4 & 0xFF;
-                    srcRefOffset = (ip->Operand3 >> 16) & 0xFFFF;
-                    srcIdx = ip->Operand3 & 0xFFFF;
-                    if (sz == (int)NeoStaticFieldKind.Reference)
-                    {
-                        obj = ins.ManagedObjects[srcRefOffset];
-                        dstIdx = frameRefBase + (ushort)ip->Register2;
-                        mStack[dstIdx] = obj;
-                        *(int*)(frameBase + ip->DstOffset) = obj != null ? dstIdx : -1;
-                    }
-                    else if (sz == (int)NeoStaticFieldKind.Value)
-                    {
-                        refCnt = (ip->Operand4 >> 8) & 0xFF;
-                        sz = (int)((uint)ip->Operand4 >> 16);
-                        if (sz > 0)
-                        {
-                            Unsafe.CopyBlockUnaligned(
-                                ref *(byte*)(frameBase + ip->DstOffset),
-                                ref ResolveNeoILTarget(ins, srcIdx),
-                                (uint)sz);
-                        }
-                        dstIdx = frameRefBase + (ushort)ip->Register2;
-                        for (srcIdx = 0; srcIdx < refCnt; srcIdx++)
-                            mStack[dstIdx + srcIdx] = ins.ManagedObjects[srcRefOffset + srcIdx];
-                    }
-                    else
-                    {
-                        LoadNeoStaticPrimitive(
-                            ref *(byte*)(frameBase + ip->DstOffset),
-                            ref ResolveNeoILTarget(ins, srcIdx),
-                            (NeoStaticFieldKind)sz);
-                    }
-                    break;
-                case OpCodeREnum.Stsfld:
-                    t = AppDomain.GetType(ip->Operand2);
-                    ilType = t as ILType;
-                    if (ilType == null)
-                    {
-                        clrType = t as CLRType;
-                        if (clrType == null)
-                            throw new TypeLoadException("Neo Stsfld static declaring type could not be resolved.");
-                        clrType.AssignStaticFieldFromNeoFrame(
-                            ip->Operand3, this, frameBase + ip->SrcOffset, mStack);
-                        break;
-                    }
-                    ins = ilType.StaticInstance;
-#if DEBUG
-                    if (ins == null)
-                        throw new MissingFieldException(ilType.FullName, "static field");
-#endif
-                    sz = ip->Operand4 & 0xFF;
-                    dstRefOffset = (ip->Operand3 >> 16) & 0xFFFF;
-                    dstIdx = ip->Operand3 & 0xFFFF;
-                    if (sz == (int)NeoStaticFieldKind.Reference)
-                    {
-                        srcIdx = *(int*)(frameBase + ip->SrcOffset);
-                        ins.ManagedObjects[dstRefOffset] = srcIdx >= 0 ? mStack[srcIdx] : null;
-                    }
-                    else if (sz == (int)NeoStaticFieldKind.Value)
-                    {
-                        refCnt = (ip->Operand4 >> 8) & 0xFF;
-                        sz = (int)((uint)ip->Operand4 >> 16);
-                        if (sz > 0)
-                        {
-                            Unsafe.CopyBlockUnaligned(
-                                ref ResolveNeoILTarget(ins, dstIdx),
-                                ref *(byte*)(frameBase + ip->SrcOffset),
-                                (uint)sz);
-                        }
-                        srcIdx = frameRefBase + (ushort)ip->Operand;
-                        for (dstIdx = 0; dstIdx < refCnt; dstIdx++)
-                            ins.ManagedObjects[dstRefOffset + dstIdx] = mStack[srcIdx + dstIdx];
-                    }
-                    else
-                    {
-                        StoreNeoStaticPrimitive(
-                            ref ResolveNeoILTarget(ins, dstIdx),
-                            ref *(byte*)(frameBase + ip->SrcOffset),
-                            (NeoStaticFieldKind)sz);
-                    }
-                    break;
-                case OpCodeREnum.Ldsflda:
-                    t = AppDomain.GetType(ip->Operand);
-#if DEBUG
-                    if (t == null)
-                        throw new TypeLoadException("Neo Ldsflda field type could not be resolved.");
-#endif
-
-                    ilType = AppDomain.GetType(ip->Operand3) as ILType;
-                    if (ilType == null)
-                    {
-                        dstIdx = frameRefBase + ip->Operand4;
-                        mStack[dstIdx] = CreateCLRStaticFieldAddressFallback((CLRType)AppDomain.GetType(ip->Operand3));
-                        *(int*)(frameBase + ip->DstOffset) = dstIdx;
-                        *(int*)(frameBase + ip->DstOffset + 4) = ip->Operand2;
-                        break;
-                    }
-                    ins = ilType.StaticInstance;
-#if DEBUG
-                    if (ins == null)
-                        throw new MissingFieldException(ilType.FullName, "static field");
-#endif
-                    dstIdx = frameRefBase + ip->Operand4;
-                    mStack[dstIdx] = ins;
-                    *(int*)(frameBase + ip->DstOffset) = dstIdx;
-                    *(int*)(frameBase + ip->DstOffset + 4) = ip->Operand2;
-                    break;
-                default:
-                    throw new InvalidProgramException($"Unexpected Neo opcode {code}.");
+            sz = ip->Operand4 & 0xFF;
+            srcRefOffset = (ip->Operand3 >> 16) & 0xFFFF;
+            srcIdx = ip->Operand3 & 0xFFFF;
+            if (sz == (int)NeoStaticFieldKind.Reference)
+            {
+                obj = ins.ManagedObjects[srcRefOffset];
+                dstIdx = frameRefBase + (ushort)ip->Register2;
+                mStack[dstIdx] = obj;
+                *(int*)(frameBase + ip->DstOffset) = obj != null ? dstIdx : -1;
+            }
+            else if (sz == (int)NeoStaticFieldKind.Value)
+            {
+                refCnt = (ip->Operand4 >> 8) & 0xFF;
+                sz = (int)((uint)ip->Operand4 >> 16);
+                if (sz > 0)
+                {
+                    Unsafe.CopyBlockUnaligned(
+                        ref *(byte*)(frameBase + ip->DstOffset),
+                        ref ResolveNeoILTarget(ins, srcIdx),
+                        (uint)sz);
+                }
+                dstIdx = frameRefBase + (ushort)ip->Register2;
+                for (srcIdx = 0; srcIdx < refCnt; srcIdx++)
+                    mStack[dstIdx + srcIdx] = ins.ManagedObjects[srcRefOffset + srcIdx];
+            }
+            else
+            {
+                LoadNeoStaticPrimitive(
+                    ref *(byte*)(frameBase + ip->DstOffset),
+                    ref ResolveNeoILTarget(ins, srcIdx),
+                    (NeoStaticFieldKind)sz);
             }
         }
 
-        void ExecuteNeoIndirect(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        void ExecuteNeoStsfld(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
         {
-            OpCodeREnum code = ip->Code;
+            IType t;
+            ILType ilType;
+            ILTypeInstance ins;
+            CLRType clrType;
+            int sz, refCnt, srcIdx, dstIdx, dstRefOffset;
+            t = AppDomain.GetType(ip->Operand2);
+            ilType = t as ILType;
+            if (ilType == null)
+            {
+                clrType = t as CLRType;
+                if (clrType == null)
+                    throw new TypeLoadException("Neo Stsfld static declaring type could not be resolved.");
+                clrType.AssignStaticFieldFromNeoFrame(
+                    ip->Operand3, this, frameBase + ip->SrcOffset, mStack);
+                return;
+            }
+            ins = ilType.StaticInstance;
+#if DEBUG
+            if (ins == null)
+                throw new MissingFieldException(ilType.FullName, "static field");
+#endif
+            sz = ip->Operand4 & 0xFF;
+            dstRefOffset = (ip->Operand3 >> 16) & 0xFFFF;
+            dstIdx = ip->Operand3 & 0xFFFF;
+            if (sz == (int)NeoStaticFieldKind.Reference)
+            {
+                srcIdx = *(int*)(frameBase + ip->SrcOffset);
+                ins.ManagedObjects[dstRefOffset] = srcIdx >= 0 ? mStack[srcIdx] : null;
+            }
+            else if (sz == (int)NeoStaticFieldKind.Value)
+            {
+                refCnt = (ip->Operand4 >> 8) & 0xFF;
+                sz = (int)((uint)ip->Operand4 >> 16);
+                if (sz > 0)
+                {
+                    Unsafe.CopyBlockUnaligned(
+                        ref ResolveNeoILTarget(ins, dstIdx),
+                        ref *(byte*)(frameBase + ip->SrcOffset),
+                        (uint)sz);
+                }
+                srcIdx = frameRefBase + (ushort)ip->Operand;
+                for (dstIdx = 0; dstIdx < refCnt; dstIdx++)
+                    ins.ManagedObjects[dstRefOffset + dstIdx] = mStack[srcIdx + dstIdx];
+            }
+            else
+            {
+                StoreNeoStaticPrimitive(
+                    ref ResolveNeoILTarget(ins, dstIdx),
+                    ref *(byte*)(frameBase + ip->SrcOffset),
+                    (NeoStaticFieldKind)sz);
+            }
+        }
+
+        void ExecuteNeoLdsflda(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
+        {
+            IType t;
+            ILType ilType;
+            ILTypeInstance ins;
+            int dstIdx;
+            t = AppDomain.GetType(ip->Operand);
+#if DEBUG
+            if (t == null)
+                throw new TypeLoadException("Neo Ldsflda field type could not be resolved.");
+#endif
+
+            ilType = AppDomain.GetType(ip->Operand3) as ILType;
+            if (ilType == null)
+            {
+                dstIdx = frameRefBase + ip->Operand4;
+                mStack[dstIdx] = CreateCLRStaticFieldAddressFallback((CLRType)AppDomain.GetType(ip->Operand3));
+                *(int*)(frameBase + ip->DstOffset) = dstIdx;
+                *(int*)(frameBase + ip->DstOffset + 4) = ip->Operand2;
+                return;
+            }
+            ins = ilType.StaticInstance;
+#if DEBUG
+            if (ins == null)
+                throw new MissingFieldException(ilType.FullName, "static field");
+#endif
+            dstIdx = frameRefBase + ip->Operand4;
+            mStack[dstIdx] = ins;
+            *(int*)(frameBase + ip->DstOffset) = dstIdx;
+            *(int*)(frameBase + ip->DstOffset + 4) = ip->Operand2;
+        }
+
+        void ExecuteNeoLdind_I1(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance fieldIns;
+            CLRType clrType;
+            object obj;
+            Array array;
+            int dstIdx, objIndex;
+            ResolveIndirectReceiver(
+                frameBase + ip->SrcOffset, mStack,
+                out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+            if (objIndex == -1)
+                *(int*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<sbyte>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
+            else if (fieldIns != null || obj is NeoValueOwner)
+                *(int*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<sbyte>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
+            else if ((array = obj as Array) != null)
+            {
+                if (ip->Operand4 == (int)TypeCode.SByte) *(int*)(frameBase + ip->DstOffset) = ((sbyte[])array)[dstIdx];
+                else if (ip->Operand4 == (int)TypeCode.Byte) *(int*)(frameBase + ip->DstOffset) = (sbyte)((byte[])array)[dstIdx];
+                else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
+                        mStack, frameRefBase + ip->Operand);
+            }
+            else
+                clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
+        }
+
+        void ExecuteNeoLdind_U1(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance fieldIns;
+            CLRType clrType;
+            object obj;
+            Array array;
+            int dstIdx, objIndex;
+            ResolveIndirectReceiver(
+                frameBase + ip->SrcOffset, mStack,
+                out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+            if (objIndex == -1)
+                *(int*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<byte>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
+            else if (fieldIns != null || obj is NeoValueOwner)
+                *(int*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<byte>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
+            else if ((array = obj as Array) != null)
+            {
+                if (ip->Operand4 == (int)TypeCode.Byte) *(int*)(frameBase + ip->DstOffset) = ((byte[])array)[dstIdx];
+                else if (ip->Operand4 == (int)TypeCode.SByte) *(int*)(frameBase + ip->DstOffset) = (byte)((sbyte[])array)[dstIdx];
+                else if (ip->Operand4 == (int)TypeCode.Boolean) *(int*)(frameBase + ip->DstOffset) = ((bool[])array)[dstIdx] ? 1 : 0;
+                else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
+                        mStack, frameRefBase + ip->Operand);
+            }
+            else
+                clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
+        }
+
+        void ExecuteNeoLdind_I2(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance fieldIns;
+            CLRType clrType;
+            object obj;
+            Array array;
+            int dstIdx, objIndex;
+            ResolveIndirectReceiver(
+                frameBase + ip->SrcOffset, mStack,
+                out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+            if (objIndex == -1)
+                *(int*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<short>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
+            else if (fieldIns != null || obj is NeoValueOwner)
+                *(int*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<short>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
+            else if ((array = obj as Array) != null)
+            {
+                if (ip->Operand4 == (int)TypeCode.Int16) *(int*)(frameBase + ip->DstOffset) = ((short[])array)[dstIdx];
+                else if (ip->Operand4 == (int)TypeCode.UInt16) *(int*)(frameBase + ip->DstOffset) = (short)((ushort[])array)[dstIdx];
+                else if (ip->Operand4 == (int)TypeCode.Char) *(int*)(frameBase + ip->DstOffset) = (short)((char[])array)[dstIdx];
+                else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
+                        mStack, frameRefBase + ip->Operand);
+            }
+            else
+                clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
+        }
+
+        void ExecuteNeoLdind_U2(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance fieldIns;
+            CLRType clrType;
+            object obj;
+            Array array;
+            int dstIdx, objIndex;
+            ResolveIndirectReceiver(
+                frameBase + ip->SrcOffset, mStack,
+                out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+            if (objIndex == -1)
+                *(int*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<ushort>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
+            else if (fieldIns != null || obj is NeoValueOwner)
+                *(int*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<ushort>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
+            else if ((array = obj as Array) != null)
+            {
+                if (ip->Operand4 == (int)TypeCode.UInt16) *(int*)(frameBase + ip->DstOffset) = ((ushort[])array)[dstIdx];
+                else if (ip->Operand4 == (int)TypeCode.Int16) *(int*)(frameBase + ip->DstOffset) = (ushort)((short[])array)[dstIdx];
+                else if (ip->Operand4 == (int)TypeCode.Char) *(int*)(frameBase + ip->DstOffset) = ((char[])array)[dstIdx];
+                else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
+                        mStack, frameRefBase + ip->Operand);
+            }
+            else
+                clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
+        }
+
+        void ExecuteNeoLdind_I4(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance fieldIns;
+            CLRType clrType;
+            object obj;
+            Array array;
+            int dstIdx, objIndex;
+            ResolveIndirectReceiver(
+                frameBase + ip->SrcOffset, mStack,
+                out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+            if (objIndex == -1)
+                *(int*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<int>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
+            else if (fieldIns != null || obj is NeoValueOwner)
+                *(int*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<int>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
+            else if ((array = obj as Array) != null)
+            {
+                if (ip->Operand4 == (int)TypeCode.Int32) *(int*)(frameBase + ip->DstOffset) = ((int[])array)[dstIdx];
+                else if (ip->Operand4 == (int)TypeCode.UInt32) *(uint*)(frameBase + ip->DstOffset) = ((uint[])array)[dstIdx];
+                else if (ip->Operand4 == NeoArrayKind.IntPtr) { if (IntPtr.Size == 8) *(long*)(frameBase + ip->DstOffset) = ((IntPtr[])array)[dstIdx].ToInt64(); else *(int*)(frameBase + ip->DstOffset) = ((IntPtr[])array)[dstIdx].ToInt32(); }
+                else if (ip->Operand4 == NeoArrayKind.UIntPtr) { if (IntPtr.Size == 8) *(ulong*)(frameBase + ip->DstOffset) = ((UIntPtr[])array)[dstIdx].ToUInt64(); else *(uint*)(frameBase + ip->DstOffset) = ((UIntPtr[])array)[dstIdx].ToUInt32(); }
+                else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
+                        mStack, frameRefBase + ip->Operand);
+            }
+            else
+                clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
+        }
+
+        void ExecuteNeoLdind_U4(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance fieldIns;
+            CLRType clrType;
+            object obj;
+            Array array;
+            int dstIdx, objIndex;
+            ResolveIndirectReceiver(
+                frameBase + ip->SrcOffset, mStack,
+                out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+            if (objIndex == -1)
+                *(uint*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<uint>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
+            else if (fieldIns != null || obj is NeoValueOwner)
+                *(uint*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<uint>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
+            else if ((array = obj as Array) != null)
+            {
+                if (ip->Operand4 == (int)TypeCode.UInt32) *(uint*)(frameBase + ip->DstOffset) = ((uint[])array)[dstIdx];
+                else if (ip->Operand4 == (int)TypeCode.Int32) *(int*)(frameBase + ip->DstOffset) = ((int[])array)[dstIdx];
+                else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
+                        mStack, frameRefBase + ip->Operand);
+            }
+            else
+                clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
+        }
+
+        void ExecuteNeoLdind_I8(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance fieldIns;
+            CLRType clrType;
+            object obj;
+            Array array;
+            int dstIdx, objIndex;
+            ResolveIndirectReceiver(
+                frameBase + ip->SrcOffset, mStack,
+                out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+            if (objIndex == -1)
+                *(long*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<long>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
+            else if (fieldIns != null || obj is NeoValueOwner)
+                *(long*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<long>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
+            else if ((array = obj as Array) != null)
+            {
+                if (ip->Operand4 == (int)TypeCode.Int64) *(long*)(frameBase + ip->DstOffset) = ((long[])array)[dstIdx];
+                else if (ip->Operand4 == (int)TypeCode.UInt64) *(ulong*)(frameBase + ip->DstOffset) = ((ulong[])array)[dstIdx];
+                else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
+                        mStack, frameRefBase + ip->Operand);
+            }
+            else
+                clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
+        }
+
+        void ExecuteNeoLdind_R4(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance fieldIns;
+            CLRType clrType;
+            object obj;
+            Array array;
+            int dstIdx, objIndex;
+            ResolveIndirectReceiver(
+                frameBase + ip->SrcOffset, mStack,
+                out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+            if (objIndex == -1)
+                *(float*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<float>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
+            else if (fieldIns != null || obj is NeoValueOwner)
+                *(float*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<float>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
+            else if ((array = obj as Array) != null)
+            {
+                if (ip->Operand4 == (int)TypeCode.Single) *(float*)(frameBase + ip->DstOffset) = ((float[])array)[dstIdx];
+                else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
+                        mStack, frameRefBase + ip->Operand);
+            }
+            else
+                clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
+        }
+
+        void ExecuteNeoLdind_R8(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance fieldIns;
+            CLRType clrType;
+            object obj;
+            Array array;
+            int dstIdx, objIndex;
+            ResolveIndirectReceiver(
+                frameBase + ip->SrcOffset, mStack,
+                out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+            if (objIndex == -1)
+                *(double*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<double>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
+            else if (fieldIns != null || obj is NeoValueOwner)
+                *(double*)(frameBase + ip->DstOffset) =
+                    Unsafe.ReadUnaligned<double>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
+            else if ((array = obj as Array) != null)
+            {
+                if (ip->Operand4 == (int)TypeCode.Double) *(double*)(frameBase + ip->DstOffset) = ((double[])array)[dstIdx];
+                else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
+                        mStack, frameRefBase + ip->Operand);
+            }
+            else
+                clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
+        }
+
+        void ExecuteNeoLdind_Ref(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance fieldIns;
+            CLRType clrType;
+            object obj;
+            Array array;
+            int srcIdx, dstIdx, objIndex;
+            NeoValueOwner owner;
+            ResolveIndirectReceiver(
+                frameBase + ip->SrcOffset, mStack,
+                out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+            if (objIndex == -1)
+            {
+                // FRAME_REF 目标是 primitive slot（一个 mStack index），不携带 IL ref
+                // 语义。ldind_ref 在此路径下读到的是被解引用变量当前持有的 index，
+                // 直接搬到消费者 ref-region 即可。
+                srcIdx = Unsafe.ReadUnaligned<int>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
+#if DEBUG
+                if (srcIdx < -1 || srcIdx >= mStack.Count)
+                    throw new NullReferenceException("Neo indirect reference target is invalid.");
+#endif
+                obj = srcIdx >= 0 ? mStack[srcIdx] : null;
+            }
+            else if (fieldIns != null)
+            {
+                obj = fieldIns.ManagedObjects[ReferenceOffset(fieldIns.Type, dstIdx, fieldIns is ILTypeStaticInstance)];
+            }
+            else if ((owner = obj as NeoValueOwner) != null)
+                obj = owner.References[ReferenceOffset(owner.Type, dstIdx)];
+            else if ((array = obj as Array) != null)
+            {
+                obj = array.GetValue(dstIdx);
+            }
+            else
+            {
+                obj = clrType.GetFieldValue(dstIdx, obj);
+            }
+            dstIdx = frameRefBase + ip->Operand;
+            mStack[dstIdx] = obj;
+            *(int*)(frameBase + ip->DstOffset) = obj != null ? dstIdx : -1;
+        }
+
+        void ExecuteNeoStind_I1(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance fieldIns;
+            CLRType clrType;
+            object obj;
+            Array array;
+            int dstIdx, objIndex;
+            ResolveIndirectReceiver(
+                frameBase + ip->DstOffset, mStack,
+                out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+            if (objIndex == -1)
+                Unsafe.WriteUnaligned(
+                    ref ResolveNeoFrameTarget(stackBase, dstIdx),
+                    *(sbyte*)(frameBase + ip->SrcOffset));
+            else if (fieldIns != null || obj is NeoValueOwner)
+                Unsafe.WriteUnaligned(
+                    ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
+                    *(sbyte*)(frameBase + ip->SrcOffset));
+            else if ((array = obj as Array) != null)
+            {
+                if (ip->Operand4 == (int)TypeCode.SByte) ((sbyte[])array)[dstIdx] = *(sbyte*)(frameBase + ip->SrcOffset);
+                else if (ip->Operand4 == (int)TypeCode.Byte) ((byte[])array)[dstIdx] = *(byte*)(frameBase + ip->SrcOffset);
+                else if (ip->Operand4 == (int)TypeCode.Boolean) ((bool[])array)[dstIdx] = *(byte*)(frameBase + ip->SrcOffset) != 0;
+                else StoreNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->SrcOffset, mStack);
+            }
+            else
+            {
+                clrType.AssignFieldFromNeoFrame(dstIdx, ref obj, this, frameBase + ip->SrcOffset, mStack);
+                CommitIndirectOwner(mStack, objIndex, obj);
+            }
+        }
+
+        void ExecuteNeoStind_I2(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance fieldIns;
+            CLRType clrType;
+            object obj;
+            Array array;
+            int dstIdx, objIndex;
+            ResolveIndirectReceiver(
+                frameBase + ip->DstOffset, mStack,
+                out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+            if (objIndex == -1)
+                Unsafe.WriteUnaligned(
+                    ref ResolveNeoFrameTarget(stackBase, dstIdx),
+                    *(short*)(frameBase + ip->SrcOffset));
+            else if (fieldIns != null || obj is NeoValueOwner)
+                Unsafe.WriteUnaligned(
+                    ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
+                    *(short*)(frameBase + ip->SrcOffset));
+            else if ((array = obj as Array) != null)
+            {
+                if (ip->Operand4 == (int)TypeCode.Int16) ((short[])array)[dstIdx] = *(short*)(frameBase + ip->SrcOffset);
+                else if (ip->Operand4 == (int)TypeCode.UInt16) ((ushort[])array)[dstIdx] = *(ushort*)(frameBase + ip->SrcOffset);
+                else if (ip->Operand4 == (int)TypeCode.Char) ((char[])array)[dstIdx] = *(char*)(frameBase + ip->SrcOffset);
+                else StoreNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->SrcOffset, mStack);
+            }
+            else
+            {
+                clrType.AssignFieldFromNeoFrame(dstIdx, ref obj, this, frameBase + ip->SrcOffset, mStack);
+                CommitIndirectOwner(mStack, objIndex, obj);
+            }
+        }
+
+        void ExecuteNeoStind_I4(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance fieldIns;
+            CLRType clrType;
+            object obj;
+            Array array;
+            int dstIdx, objIndex;
+            ResolveIndirectReceiver(
+                frameBase + ip->DstOffset, mStack,
+                out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+            if (objIndex == -1)
+                Unsafe.WriteUnaligned(
+                    ref ResolveNeoFrameTarget(stackBase, dstIdx),
+                    *(int*)(frameBase + ip->SrcOffset));
+            else if (fieldIns != null || obj is NeoValueOwner)
+                Unsafe.WriteUnaligned(
+                    ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
+                    *(int*)(frameBase + ip->SrcOffset));
+            else if ((array = obj as Array) != null)
+            {
+                if (ip->Operand4 == (int)TypeCode.Int32) ((int[])array)[dstIdx] = *(int*)(frameBase + ip->SrcOffset);
+                else if (ip->Operand4 == (int)TypeCode.UInt32) ((uint[])array)[dstIdx] = *(uint*)(frameBase + ip->SrcOffset);
+                else if (ip->Operand4 == NeoArrayKind.IntPtr) ((IntPtr[])array)[dstIdx] = IntPtr.Size == 8 ? new IntPtr(*(long*)(frameBase + ip->SrcOffset)) : new IntPtr(*(int*)(frameBase + ip->SrcOffset));
+                else if (ip->Operand4 == NeoArrayKind.UIntPtr) ((UIntPtr[])array)[dstIdx] = IntPtr.Size == 8 ? new UIntPtr(*(ulong*)(frameBase + ip->SrcOffset)) : new UIntPtr(*(uint*)(frameBase + ip->SrcOffset));
+                else StoreNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->SrcOffset, mStack);
+            }
+            else
+            {
+                clrType.AssignFieldFromNeoFrame(dstIdx, ref obj, this, frameBase + ip->SrcOffset, mStack);
+                CommitIndirectOwner(mStack, objIndex, obj);
+            }
+        }
+
+        void ExecuteNeoStind_I8(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance fieldIns;
+            CLRType clrType;
+            object obj;
+            Array array;
+            int dstIdx, objIndex;
+            ResolveIndirectReceiver(
+                frameBase + ip->DstOffset, mStack,
+                out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+            if (objIndex == -1)
+                Unsafe.WriteUnaligned(
+                    ref ResolveNeoFrameTarget(stackBase, dstIdx),
+                    *(long*)(frameBase + ip->SrcOffset));
+            else if (fieldIns != null || obj is NeoValueOwner)
+                Unsafe.WriteUnaligned(
+                    ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
+                    *(long*)(frameBase + ip->SrcOffset));
+            else if ((array = obj as Array) != null)
+            {
+                if (ip->Operand4 == (int)TypeCode.Int64) ((long[])array)[dstIdx] = *(long*)(frameBase + ip->SrcOffset);
+                else if (ip->Operand4 == (int)TypeCode.UInt64) ((ulong[])array)[dstIdx] = *(ulong*)(frameBase + ip->SrcOffset);
+                else StoreNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->SrcOffset, mStack);
+            }
+            else
+            {
+                clrType.AssignFieldFromNeoFrame(dstIdx, ref obj, this, frameBase + ip->SrcOffset, mStack);
+                CommitIndirectOwner(mStack, objIndex, obj);
+            }
+        }
+
+        void ExecuteNeoStind_R4(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance fieldIns;
+            CLRType clrType;
+            object obj;
+            Array array;
+            int dstIdx, objIndex;
+            ResolveIndirectReceiver(
+                frameBase + ip->DstOffset, mStack,
+                out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+            if (objIndex == -1)
+                Unsafe.WriteUnaligned(
+                    ref ResolveNeoFrameTarget(stackBase, dstIdx),
+                    *(float*)(frameBase + ip->SrcOffset));
+            else if (fieldIns != null || obj is NeoValueOwner)
+                Unsafe.WriteUnaligned(
+                    ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
+                    *(float*)(frameBase + ip->SrcOffset));
+            else if ((array = obj as Array) != null)
+            {
+                if (ip->Operand4 == (int)TypeCode.Single) ((float[])array)[dstIdx] = *(float*)(frameBase + ip->SrcOffset);
+                else StoreNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->SrcOffset, mStack);
+            }
+            else
+            {
+                clrType.AssignFieldFromNeoFrame(dstIdx, ref obj, this, frameBase + ip->SrcOffset, mStack);
+                CommitIndirectOwner(mStack, objIndex, obj);
+            }
+        }
+
+        void ExecuteNeoStind_R8(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance fieldIns;
+            CLRType clrType;
+            object obj;
+            Array array;
+            int dstIdx, objIndex;
+            ResolveIndirectReceiver(
+                frameBase + ip->DstOffset, mStack,
+                out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+            if (objIndex == -1)
+                Unsafe.WriteUnaligned(
+                    ref ResolveNeoFrameTarget(stackBase, dstIdx),
+                    *(double*)(frameBase + ip->SrcOffset));
+            else if (fieldIns != null || obj is NeoValueOwner)
+                Unsafe.WriteUnaligned(
+                    ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
+                    *(double*)(frameBase + ip->SrcOffset));
+            else if ((array = obj as Array) != null)
+            {
+                if (ip->Operand4 == (int)TypeCode.Double) ((double[])array)[dstIdx] = *(double*)(frameBase + ip->SrcOffset);
+                else StoreNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->SrcOffset, mStack);
+            }
+            else
+            {
+                clrType.AssignFieldFromNeoFrame(dstIdx, ref obj, this, frameBase + ip->SrcOffset, mStack);
+                CommitIndirectOwner(mStack, objIndex, obj);
+            }
+        }
+
+        void ExecuteNeoStind_Ref(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
             ILTypeInstance fieldIns;
             CLRType clrType;
             object obj;
             Array array;
             int srcIdx, dstIdx, targetRef, objIndex;
             NeoValueOwner owner;
-
-            switch (code)
+            ResolveIndirectReceiver(
+                frameBase + ip->DstOffset, mStack,
+                out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+            srcIdx = *(int*)(frameBase + ip->SrcOffset);
+#if DEBUG
+            if (srcIdx < -1 || srcIdx >= mStack.Count)
+                throw new NullReferenceException("Neo indirect reference value is invalid.");
+#endif
+            if (objIndex == -1)
             {
-                case OpCodeREnum.Ldind_I1:
-                    ResolveIndirectReceiver(
-                        frameBase + ip->SrcOffset, mStack,
-                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                    if (objIndex == -1)
-                        *(int*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<sbyte>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-                    else if (fieldIns != null || obj is NeoValueOwner)
-                        *(int*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<sbyte>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
-                    else if ((array = obj as Array) != null)
-                    {
-                        if (ip->Operand4 == (int)TypeCode.SByte) *(int*)(frameBase + ip->DstOffset) = ((sbyte[])array)[dstIdx];
-                        else if (ip->Operand4 == (int)TypeCode.Byte) *(int*)(frameBase + ip->DstOffset) = (sbyte)((byte[])array)[dstIdx];
-                        else LoadNeoArrayIndirect(array, dstIdx, code, frameBase + ip->DstOffset,
-                                mStack, frameRefBase + ip->Operand);
-                    }
-                    else
-                        clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    break;
-                case OpCodeREnum.Ldind_U1:
-                    ResolveIndirectReceiver(
-                        frameBase + ip->SrcOffset, mStack,
-                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                    if (objIndex == -1)
-                        *(int*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<byte>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-                    else if (fieldIns != null || obj is NeoValueOwner)
-                        *(int*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<byte>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
-                    else if ((array = obj as Array) != null)
-                    {
-                        if (ip->Operand4 == (int)TypeCode.Byte) *(int*)(frameBase + ip->DstOffset) = ((byte[])array)[dstIdx];
-                        else if (ip->Operand4 == (int)TypeCode.SByte) *(int*)(frameBase + ip->DstOffset) = (byte)((sbyte[])array)[dstIdx];
-                        else if (ip->Operand4 == (int)TypeCode.Boolean) *(int*)(frameBase + ip->DstOffset) = ((bool[])array)[dstIdx] ? 1 : 0;
-                        else LoadNeoArrayIndirect(array, dstIdx, code, frameBase + ip->DstOffset,
-                                mStack, frameRefBase + ip->Operand);
-                    }
-                    else
-                        clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    break;
-                case OpCodeREnum.Ldind_I2:
-                    ResolveIndirectReceiver(
-                        frameBase + ip->SrcOffset, mStack,
-                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                    if (objIndex == -1)
-                        *(int*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<short>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-                    else if (fieldIns != null || obj is NeoValueOwner)
-                        *(int*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<short>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
-                    else if ((array = obj as Array) != null)
-                    {
-                        if (ip->Operand4 == (int)TypeCode.Int16) *(int*)(frameBase + ip->DstOffset) = ((short[])array)[dstIdx];
-                        else if (ip->Operand4 == (int)TypeCode.UInt16) *(int*)(frameBase + ip->DstOffset) = (short)((ushort[])array)[dstIdx];
-                        else if (ip->Operand4 == (int)TypeCode.Char) *(int*)(frameBase + ip->DstOffset) = (short)((char[])array)[dstIdx];
-                        else LoadNeoArrayIndirect(array, dstIdx, code, frameBase + ip->DstOffset,
-                                mStack, frameRefBase + ip->Operand);
-                    }
-                    else
-                        clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    break;
-                case OpCodeREnum.Ldind_U2:
-                    ResolveIndirectReceiver(
-                        frameBase + ip->SrcOffset, mStack,
-                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                    if (objIndex == -1)
-                        *(int*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<ushort>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-                    else if (fieldIns != null || obj is NeoValueOwner)
-                        *(int*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<ushort>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
-                    else if ((array = obj as Array) != null)
-                    {
-                        if (ip->Operand4 == (int)TypeCode.UInt16) *(int*)(frameBase + ip->DstOffset) = ((ushort[])array)[dstIdx];
-                        else if (ip->Operand4 == (int)TypeCode.Int16) *(int*)(frameBase + ip->DstOffset) = (ushort)((short[])array)[dstIdx];
-                        else if (ip->Operand4 == (int)TypeCode.Char) *(int*)(frameBase + ip->DstOffset) = ((char[])array)[dstIdx];
-                        else LoadNeoArrayIndirect(array, dstIdx, code, frameBase + ip->DstOffset,
-                                mStack, frameRefBase + ip->Operand);
-                    }
-                    else
-                        clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    break;
-                case OpCodeREnum.Ldind_I:
-                case OpCodeREnum.Ldind_I4:
-                    ResolveIndirectReceiver(
-                        frameBase + ip->SrcOffset, mStack,
-                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                    if (objIndex == -1)
-                        *(int*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<int>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-                    else if (fieldIns != null || obj is NeoValueOwner)
-                        *(int*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<int>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
-                    else if ((array = obj as Array) != null)
-                    {
-                        if (ip->Operand4 == (int)TypeCode.Int32) *(int*)(frameBase + ip->DstOffset) = ((int[])array)[dstIdx];
-                        else if (ip->Operand4 == (int)TypeCode.UInt32) *(uint*)(frameBase + ip->DstOffset) = ((uint[])array)[dstIdx];
-                        else if (ip->Operand4 == NeoArrayKind.IntPtr) { if (IntPtr.Size == 8) *(long*)(frameBase + ip->DstOffset) = ((IntPtr[])array)[dstIdx].ToInt64(); else *(int*)(frameBase + ip->DstOffset) = ((IntPtr[])array)[dstIdx].ToInt32(); }
-                        else if (ip->Operand4 == NeoArrayKind.UIntPtr) { if (IntPtr.Size == 8) *(ulong*)(frameBase + ip->DstOffset) = ((UIntPtr[])array)[dstIdx].ToUInt64(); else *(uint*)(frameBase + ip->DstOffset) = ((UIntPtr[])array)[dstIdx].ToUInt32(); }
-                        else LoadNeoArrayIndirect(array, dstIdx, code, frameBase + ip->DstOffset,
-                                mStack, frameRefBase + ip->Operand);
-                    }
-                    else
-                        clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    break;
-                case OpCodeREnum.Ldind_U4:
-                    ResolveIndirectReceiver(
-                        frameBase + ip->SrcOffset, mStack,
-                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                    if (objIndex == -1)
-                        *(uint*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<uint>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-                    else if (fieldIns != null || obj is NeoValueOwner)
-                        *(uint*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<uint>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
-                    else if ((array = obj as Array) != null)
-                    {
-                        if (ip->Operand4 == (int)TypeCode.UInt32) *(uint*)(frameBase + ip->DstOffset) = ((uint[])array)[dstIdx];
-                        else if (ip->Operand4 == (int)TypeCode.Int32) *(int*)(frameBase + ip->DstOffset) = ((int[])array)[dstIdx];
-                        else LoadNeoArrayIndirect(array, dstIdx, code, frameBase + ip->DstOffset,
-                                mStack, frameRefBase + ip->Operand);
-                    }
-                    else
-                        clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    break;
-                case OpCodeREnum.Ldind_I8:
-                    ResolveIndirectReceiver(
-                        frameBase + ip->SrcOffset, mStack,
-                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                    if (objIndex == -1)
-                        *(long*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<long>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-                    else if (fieldIns != null || obj is NeoValueOwner)
-                        *(long*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<long>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
-                    else if ((array = obj as Array) != null)
-                    {
-                        if (ip->Operand4 == (int)TypeCode.Int64) *(long*)(frameBase + ip->DstOffset) = ((long[])array)[dstIdx];
-                        else if (ip->Operand4 == (int)TypeCode.UInt64) *(ulong*)(frameBase + ip->DstOffset) = ((ulong[])array)[dstIdx];
-                        else LoadNeoArrayIndirect(array, dstIdx, code, frameBase + ip->DstOffset,
-                                mStack, frameRefBase + ip->Operand);
-                    }
-                    else
-                        clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    break;
-                case OpCodeREnum.Ldind_R4:
-                    ResolveIndirectReceiver(
-                        frameBase + ip->SrcOffset, mStack,
-                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                    if (objIndex == -1)
-                        *(float*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<float>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-                    else if (fieldIns != null || obj is NeoValueOwner)
-                        *(float*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<float>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
-                    else if ((array = obj as Array) != null)
-                    {
-                        if (ip->Operand4 == (int)TypeCode.Single) *(float*)(frameBase + ip->DstOffset) = ((float[])array)[dstIdx];
-                        else LoadNeoArrayIndirect(array, dstIdx, code, frameBase + ip->DstOffset,
-                                mStack, frameRefBase + ip->Operand);
-                    }
-                    else
-                        clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    break;
-                case OpCodeREnum.Ldind_R8:
-                    ResolveIndirectReceiver(
-                        frameBase + ip->SrcOffset, mStack,
-                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                    if (objIndex == -1)
-                        *(double*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<double>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-                    else if (fieldIns != null || obj is NeoValueOwner)
-                        *(double*)(frameBase + ip->DstOffset) =
-                            Unsafe.ReadUnaligned<double>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
-                    else if ((array = obj as Array) != null)
-                    {
-                        if (ip->Operand4 == (int)TypeCode.Double) *(double*)(frameBase + ip->DstOffset) = ((double[])array)[dstIdx];
-                        else LoadNeoArrayIndirect(array, dstIdx, code, frameBase + ip->DstOffset,
-                                mStack, frameRefBase + ip->Operand);
-                    }
-                    else
-                        clrType.CopyFieldToNeoFrame(dstIdx, obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    break;
-                case OpCodeREnum.Ldind_Ref:
-                    ResolveIndirectReceiver(
-                        frameBase + ip->SrcOffset, mStack,
-                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                    if (objIndex == -1)
-                    {
-                        // FRAME_REF 目标是 primitive slot（一个 mStack index），不携带 IL ref
-                        // 语义。ldind_ref 在此路径下读到的是被解引用变量当前持有的 index，
-                        // 直接搬到消费者 ref-region 即可。
-                        srcIdx = Unsafe.ReadUnaligned<int>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-#if DEBUG
-                        if (srcIdx < -1 || srcIdx >= mStack.Count)
-                            throw new NullReferenceException("Neo indirect reference target is invalid.");
-#endif
-                        obj = srcIdx >= 0 ? mStack[srcIdx] : null;
-                    }
-                    else if (fieldIns != null)
-                    {
-                        obj = fieldIns.ManagedObjects[ReferenceOffset(fieldIns.Type, dstIdx, fieldIns is ILTypeStaticInstance)];
-                    }
-                    else if ((owner = obj as NeoValueOwner) != null)
-                        obj = owner.References[ReferenceOffset(owner.Type, dstIdx)];
-                    else if ((array = obj as Array) != null)
-                    {
-                        obj = array.GetValue(dstIdx);
-                    }
-                    else
-                    {
-                        obj = clrType.GetFieldValue(dstIdx, obj);
-                    }
-                    dstIdx = frameRefBase + ip->Operand;
-                    mStack[dstIdx] = obj;
-                    *(int*)(frameBase + ip->DstOffset) = obj != null ? dstIdx : -1;
-                    break;
-                case OpCodeREnum.Stind_I1:
-                    ResolveIndirectReceiver(
-                        frameBase + ip->DstOffset, mStack,
-                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                    if (objIndex == -1)
-                        Unsafe.WriteUnaligned(
-                            ref ResolveNeoFrameTarget(stackBase, dstIdx),
-                            *(sbyte*)(frameBase + ip->SrcOffset));
-                    else if (fieldIns != null || obj is NeoValueOwner)
-                        Unsafe.WriteUnaligned(
-                            ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
-                            *(sbyte*)(frameBase + ip->SrcOffset));
-                    else if ((array = obj as Array) != null)
-                    {
-                        if (ip->Operand4 == (int)TypeCode.SByte) ((sbyte[])array)[dstIdx] = *(sbyte*)(frameBase + ip->SrcOffset);
-                        else if (ip->Operand4 == (int)TypeCode.Byte) ((byte[])array)[dstIdx] = *(byte*)(frameBase + ip->SrcOffset);
-                        else if (ip->Operand4 == (int)TypeCode.Boolean) ((bool[])array)[dstIdx] = *(byte*)(frameBase + ip->SrcOffset) != 0;
-                        else StoreNeoArrayIndirect(array, dstIdx, code, frameBase + ip->SrcOffset, mStack);
-                    }
-                    else
-                    {
-                        clrType.AssignFieldFromNeoFrame(dstIdx, ref obj, this, frameBase + ip->SrcOffset, mStack);
-                        CommitIndirectOwner(mStack, objIndex, obj);
-                    }
-                    break;
-                case OpCodeREnum.Stind_I2:
-                    ResolveIndirectReceiver(
-                        frameBase + ip->DstOffset, mStack,
-                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                    if (objIndex == -1)
-                        Unsafe.WriteUnaligned(
-                            ref ResolveNeoFrameTarget(stackBase, dstIdx),
-                            *(short*)(frameBase + ip->SrcOffset));
-                    else if (fieldIns != null || obj is NeoValueOwner)
-                        Unsafe.WriteUnaligned(
-                            ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
-                            *(short*)(frameBase + ip->SrcOffset));
-                    else if ((array = obj as Array) != null)
-                    {
-                        if (ip->Operand4 == (int)TypeCode.Int16) ((short[])array)[dstIdx] = *(short*)(frameBase + ip->SrcOffset);
-                        else if (ip->Operand4 == (int)TypeCode.UInt16) ((ushort[])array)[dstIdx] = *(ushort*)(frameBase + ip->SrcOffset);
-                        else if (ip->Operand4 == (int)TypeCode.Char) ((char[])array)[dstIdx] = *(char*)(frameBase + ip->SrcOffset);
-                        else StoreNeoArrayIndirect(array, dstIdx, code, frameBase + ip->SrcOffset, mStack);
-                    }
-                    else
-                    {
-                        clrType.AssignFieldFromNeoFrame(dstIdx, ref obj, this, frameBase + ip->SrcOffset, mStack);
-                        CommitIndirectOwner(mStack, objIndex, obj);
-                    }
-                    break;
-                case OpCodeREnum.Stind_I:
-                case OpCodeREnum.Stind_I4:
-                    ResolveIndirectReceiver(
-                        frameBase + ip->DstOffset, mStack,
-                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                    if (objIndex == -1)
-                        Unsafe.WriteUnaligned(
-                            ref ResolveNeoFrameTarget(stackBase, dstIdx),
-                            *(int*)(frameBase + ip->SrcOffset));
-                    else if (fieldIns != null || obj is NeoValueOwner)
-                        Unsafe.WriteUnaligned(
-                            ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
-                            *(int*)(frameBase + ip->SrcOffset));
-                    else if ((array = obj as Array) != null)
-                    {
-                        if (ip->Operand4 == (int)TypeCode.Int32) ((int[])array)[dstIdx] = *(int*)(frameBase + ip->SrcOffset);
-                        else if (ip->Operand4 == (int)TypeCode.UInt32) ((uint[])array)[dstIdx] = *(uint*)(frameBase + ip->SrcOffset);
-                        else if (ip->Operand4 == NeoArrayKind.IntPtr) ((IntPtr[])array)[dstIdx] = IntPtr.Size == 8 ? new IntPtr(*(long*)(frameBase + ip->SrcOffset)) : new IntPtr(*(int*)(frameBase + ip->SrcOffset));
-                        else if (ip->Operand4 == NeoArrayKind.UIntPtr) ((UIntPtr[])array)[dstIdx] = IntPtr.Size == 8 ? new UIntPtr(*(ulong*)(frameBase + ip->SrcOffset)) : new UIntPtr(*(uint*)(frameBase + ip->SrcOffset));
-                        else StoreNeoArrayIndirect(array, dstIdx, code, frameBase + ip->SrcOffset, mStack);
-                    }
-                    else
-                    {
-                        clrType.AssignFieldFromNeoFrame(dstIdx, ref obj, this, frameBase + ip->SrcOffset, mStack);
-                        CommitIndirectOwner(mStack, objIndex, obj);
-                    }
-                    break;
-                case OpCodeREnum.Stind_I8:
-                    ResolveIndirectReceiver(
-                        frameBase + ip->DstOffset, mStack,
-                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                    if (objIndex == -1)
-                        Unsafe.WriteUnaligned(
-                            ref ResolveNeoFrameTarget(stackBase, dstIdx),
-                            *(long*)(frameBase + ip->SrcOffset));
-                    else if (fieldIns != null || obj is NeoValueOwner)
-                        Unsafe.WriteUnaligned(
-                            ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
-                            *(long*)(frameBase + ip->SrcOffset));
-                    else if ((array = obj as Array) != null)
-                    {
-                        if (ip->Operand4 == (int)TypeCode.Int64) ((long[])array)[dstIdx] = *(long*)(frameBase + ip->SrcOffset);
-                        else if (ip->Operand4 == (int)TypeCode.UInt64) ((ulong[])array)[dstIdx] = *(ulong*)(frameBase + ip->SrcOffset);
-                        else StoreNeoArrayIndirect(array, dstIdx, code, frameBase + ip->SrcOffset, mStack);
-                    }
-                    else
-                    {
-                        clrType.AssignFieldFromNeoFrame(dstIdx, ref obj, this, frameBase + ip->SrcOffset, mStack);
-                        CommitIndirectOwner(mStack, objIndex, obj);
-                    }
-                    break;
-                case OpCodeREnum.Stind_R4:
-                    ResolveIndirectReceiver(
-                        frameBase + ip->DstOffset, mStack,
-                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                    if (objIndex == -1)
-                        Unsafe.WriteUnaligned(
-                            ref ResolveNeoFrameTarget(stackBase, dstIdx),
-                            *(float*)(frameBase + ip->SrcOffset));
-                    else if (fieldIns != null || obj is NeoValueOwner)
-                        Unsafe.WriteUnaligned(
-                            ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
-                            *(float*)(frameBase + ip->SrcOffset));
-                    else if ((array = obj as Array) != null)
-                    {
-                        if (ip->Operand4 == (int)TypeCode.Single) ((float[])array)[dstIdx] = *(float*)(frameBase + ip->SrcOffset);
-                        else StoreNeoArrayIndirect(array, dstIdx, code, frameBase + ip->SrcOffset, mStack);
-                    }
-                    else
-                    {
-                        clrType.AssignFieldFromNeoFrame(dstIdx, ref obj, this, frameBase + ip->SrcOffset, mStack);
-                        CommitIndirectOwner(mStack, objIndex, obj);
-                    }
-                    break;
-                case OpCodeREnum.Stind_R8:
-                    ResolveIndirectReceiver(
-                        frameBase + ip->DstOffset, mStack,
-                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                    if (objIndex == -1)
-                        Unsafe.WriteUnaligned(
-                            ref ResolveNeoFrameTarget(stackBase, dstIdx),
-                            *(double*)(frameBase + ip->SrcOffset));
-                    else if (fieldIns != null || obj is NeoValueOwner)
-                        Unsafe.WriteUnaligned(
-                            ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
-                            *(double*)(frameBase + ip->SrcOffset));
-                    else if ((array = obj as Array) != null)
-                    {
-                        if (ip->Operand4 == (int)TypeCode.Double) ((double[])array)[dstIdx] = *(double*)(frameBase + ip->SrcOffset);
-                        else StoreNeoArrayIndirect(array, dstIdx, code, frameBase + ip->SrcOffset, mStack);
-                    }
-                    else
-                    {
-                        clrType.AssignFieldFromNeoFrame(dstIdx, ref obj, this, frameBase + ip->SrcOffset, mStack);
-                        CommitIndirectOwner(mStack, objIndex, obj);
-                    }
-                    break;
-                case OpCodeREnum.Stind_Ref:
-                    ResolveIndirectReceiver(
-                        frameBase + ip->DstOffset, mStack,
-                        out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                    srcIdx = *(int*)(frameBase + ip->SrcOffset);
-#if DEBUG
-                    if (srcIdx < -1 || srcIdx >= mStack.Count)
-                        throw new NullReferenceException("Neo indirect reference value is invalid.");
-#endif
-                    if (objIndex == -1)
-                    {
-                        targetRef = FrameReferenceIndex(dstIdx);
-                        mStack[targetRef] = srcIdx < 0 ? null : mStack[srcIdx];
-                        Unsafe.WriteUnaligned(ref ResolveNeoFrameTarget(stackBase, dstIdx), srcIdx < 0 ? -1 : targetRef);
-                    }
-                    else if (fieldIns != null)
-                    {
-                        fieldIns.ManagedObjects[ReferenceOffset(fieldIns.Type, dstIdx, fieldIns is ILTypeStaticInstance)] = srcIdx < 0 ? null : mStack[srcIdx];
-                    }
-                    else if ((owner = obj as NeoValueOwner) != null)
-                    {
-                        int root = ReferenceOffset(owner.Type, dstIdx);
-                        owner.References[root] = srcIdx < 0 ? null : mStack[srcIdx];
-                        Unsafe.WriteUnaligned(ref owner.Bytes[dstIdx], srcIdx < 0 ? -1 : root);
-                    }
-                    else if ((array = obj as Array) != null)
-                        StoreNeoArrayIndirect(array, dstIdx, code, frameBase + ip->SrcOffset, mStack);
-                    else
-                    {
-                        clrType.AssignFieldFromNeoFrame(dstIdx, ref obj, this, frameBase + ip->SrcOffset, mStack);
-                        CommitIndirectOwner(mStack, objIndex, obj);
-                    }
-                    break;
-                default:
-                    throw new InvalidProgramException($"Unexpected Neo opcode {code}.");
+                targetRef = FrameReferenceIndex(dstIdx);
+                mStack[targetRef] = srcIdx < 0 ? null : mStack[srcIdx];
+                Unsafe.WriteUnaligned(ref ResolveNeoFrameTarget(stackBase, dstIdx), srcIdx < 0 ? -1 : targetRef);
+            }
+            else if (fieldIns != null)
+            {
+                fieldIns.ManagedObjects[ReferenceOffset(fieldIns.Type, dstIdx, fieldIns is ILTypeStaticInstance)] = srcIdx < 0 ? null : mStack[srcIdx];
+            }
+            else if ((owner = obj as NeoValueOwner) != null)
+            {
+                int root = ReferenceOffset(owner.Type, dstIdx);
+                owner.References[root] = srcIdx < 0 ? null : mStack[srcIdx];
+                Unsafe.WriteUnaligned(ref owner.Bytes[dstIdx], srcIdx < 0 ? -1 : root);
+            }
+            else if ((array = obj as Array) != null)
+                StoreNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->SrcOffset, mStack);
+            else
+            {
+                clrType.AssignFieldFromNeoFrame(dstIdx, ref obj, this, frameBase + ip->SrcOffset, mStack);
+                CommitIndirectOwner(mStack, objIndex, obj);
             }
         }
 
-        void ExecuteNeoArray(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, NeoValueLayout[] layouts)
+        void ExecuteNeoNewarr(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
         {
-            OpCodeREnum code = ip->Code;
             IType t;
             ILType ilType;
+            Array array;
+            int sz, dstIdx;
+            t = AppDomain.GetType(ip->Operand);
+            if (t == null)
+                throw new TypeLoadException("Neo newarr element type could not be resolved.");
+            sz = *(int*)(frameBase + ip->SrcOffset);
+            if (sz < 0)
+                throw new OverflowException();
+            ilType = t as ILType;
+            // CLR generic arguments map interpreted enums to their underlying primitive.
+            // Allocate the matching array even when it is empty.
+            if (ilType != null && !ilType.IsArray && !ilType.IsEnum)
+            {
+                var elements = new ILTypeInstance[sz];
+                if (ilType.IsValueType)
+                    for (int i = 0; i < sz; i++)
+                        elements[i] = ilType.Instantiate(true);
+                array = elements;
+            }
+            else
+                array = Array.CreateInstance(t.TypeForCLR, sz);
+            dstIdx = frameRefBase + ip->Operand3;
+            mStack[dstIdx] = array;
+            *(int*)(frameBase + ip->DstOffset) = dstIdx;
+        }
+
+        void ExecuteNeoLdlen(OpCodeR* ip, byte* frameBase, AutoList mStack)
+        {
+            Array array;
+            array = GetNeoArray(mStack, *(int*)(frameBase + ip->SrcOffset));
+            *(int*)(frameBase + ip->DstOffset) = array.Length;
+        }
+
+        void ExecuteNeoLdelema(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, NeoValueLayout[] layouts)
+        {
+            IType t;
+            Array array;
+            int sz, dstIdx, objIndex;
+            objIndex = *(int*)(frameBase + ip->SrcOffset);
+            array = GetNeoArray(mStack, objIndex);
+            sz = *(int*)(frameBase + ip->OperandOffset);
+            CheckNeoArrayIndex(array, sz);
+            t = layouts[ip->Operand2].Type;
+            dstIdx = frameRefBase + ip->Operand3;
+            if (t is ILType { IsValueType: true, IsEnum: false })
+            {
+                // A struct element owns stable storage even across whole-element assignments.
+                mStack[dstIdx] = ((ILTypeInstance[])array)[sz];
+                sz = 0;
+            }
+            else
+            {
+                if (!(array is ILTypeInstance[]) && array.GetType().GetElementType() != t.TypeForCLR)
+                    throw new ArrayTypeMismatchException();
+                mStack[dstIdx] = array;
+            }
+            *(int*)(frameBase + ip->DstOffset) = dstIdx;
+            *(int*)(frameBase + ip->DstOffset + 4) = sz;
+        }
+
+        void ExecuteNeoLdelem_Ref(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
+        {
+            object otherObject;
+            int sz, dstIdx, objIndex;
+            objIndex = *(int*)(frameBase + ip->SrcOffset);
+            if (objIndex < 0) throw new NullReferenceException();
+            sz = *(int*)(frameBase + ip->OperandOffset);
+            otherObject = ((object[])mStack[objIndex])[sz];
+            dstIdx = frameRefBase + ip->Operand3;
+            WriteNeoCLRReference(frameBase + ip->DstOffset, mStack, dstIdx, otherObject);
+        }
+
+        void ExecuteNeoLdelem_Any(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, NeoValueLayout[] layouts)
+        {
+            IType t;
             ILTypeInstance ins;
             object otherObject;
             Array array;
-            int sz, srcIdx, dstIdx, objIndex;
-
-            switch (code)
+            int sz, dstIdx, objIndex;
+            objIndex = *(int*)(frameBase + ip->SrcOffset);
+            array = GetNeoArray(mStack, objIndex);
+            sz = *(int*)(frameBase + ip->OperandOffset);
+            CheckNeoArrayIndex(array, sz);
+            otherObject = array.GetValue(sz);
+            var loadLayout = layouts[ip->Operand2];
+            t = loadLayout.Type;
+            if (t is ILType { IsValueType: true, IsEnum: false })
             {
-                case OpCodeREnum.Newarr:
-                    t = AppDomain.GetType(ip->Operand);
-                    if (t == null)
-                        throw new TypeLoadException("Neo newarr element type could not be resolved.");
-                    sz = *(int*)(frameBase + ip->SrcOffset);
-                    if (sz < 0)
-                        throw new OverflowException();
-                    ilType = t as ILType;
-                    // CLR generic arguments map interpreted enums to their underlying primitive.
-                    // Allocate the matching array even when it is empty.
-                    if (ilType != null && !ilType.IsArray && !ilType.IsEnum)
-                    {
-                        var elements = new ILTypeInstance[sz];
-                        if (ilType.IsValueType)
-                            for (int i = 0; i < sz; i++)
-                                elements[i] = ilType.Instantiate(true);
-                        array = elements;
-                    }
-                    else
-                        array = Array.CreateInstance(t.TypeForCLR, sz);
-                    dstIdx = frameRefBase + ip->Operand3;
-                    mStack[dstIdx] = array;
-                    *(int*)(frameBase + ip->DstOffset) = dstIdx;
-                    break;
-                case OpCodeREnum.Ldlen:
-                    array = GetNeoArray(mStack, *(int*)(frameBase + ip->SrcOffset));
-                    *(int*)(frameBase + ip->DstOffset) = array.Length;
-                    break;
-                case OpCodeREnum.Ldelem_I1:
-                    objIndex = *(int*)(frameBase + ip->SrcOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->OperandOffset);
-                    if (ip->Operand4 == (int)TypeCode.SByte)
-                        *(int*)(frameBase + ip->DstOffset) = ((sbyte[])mStack[objIndex])[sz];
-                    else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
-                    break;
-                case OpCodeREnum.Ldelem_U1:
-                    objIndex = *(int*)(frameBase + ip->SrcOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->OperandOffset);
-                    if (ip->Operand4 == (int)TypeCode.Byte)
-                        *(int*)(frameBase + ip->DstOffset) = ((byte[])mStack[objIndex])[sz];
-                    else if (ip->Operand4 == (int)TypeCode.Boolean)
-                        *(int*)(frameBase + ip->DstOffset) = ((bool[])mStack[objIndex])[sz] ? 1 : 0;
-                    else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
-                    break;
-                case OpCodeREnum.Ldelem_I2:
-                    objIndex = *(int*)(frameBase + ip->SrcOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->OperandOffset);
-                    if (ip->Operand4 == (int)TypeCode.Int16)
-                        *(int*)(frameBase + ip->DstOffset) = ((short[])mStack[objIndex])[sz];
-                    else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
-                    break;
-                case OpCodeREnum.Ldelem_U2:
-                    objIndex = *(int*)(frameBase + ip->SrcOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->OperandOffset);
-                    if (ip->Operand4 == (int)TypeCode.UInt16)
-                        *(int*)(frameBase + ip->DstOffset) = ((ushort[])mStack[objIndex])[sz];
-                    else if (ip->Operand4 == (int)TypeCode.Char)
-                        *(int*)(frameBase + ip->DstOffset) = ((char[])mStack[objIndex])[sz];
-                    else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
-                    break;
-                case OpCodeREnum.Ldelem_I4:
-                    objIndex = *(int*)(frameBase + ip->SrcOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->OperandOffset);
-                    if (ip->Operand4 == (int)TypeCode.Int32)
-                        *(int*)(frameBase + ip->DstOffset) = ((int[])mStack[objIndex])[sz];
-                    else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
-                    break;
-                case OpCodeREnum.Ldelem_U4:
-                    objIndex = *(int*)(frameBase + ip->SrcOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->OperandOffset);
-                    if (ip->Operand4 == (int)TypeCode.UInt32)
-                        *(uint*)(frameBase + ip->DstOffset) = ((uint[])mStack[objIndex])[sz];
-                    else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
-                    break;
-                case OpCodeREnum.Ldelem_I8:
-                    objIndex = *(int*)(frameBase + ip->SrcOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->OperandOffset);
-                    if (ip->Operand4 == (int)TypeCode.Int64)
-                        *(long*)(frameBase + ip->DstOffset) = ((long[])mStack[objIndex])[sz];
-                    else if (ip->Operand4 == (int)TypeCode.UInt64)
-                        *(ulong*)(frameBase + ip->DstOffset) = ((ulong[])mStack[objIndex])[sz];
-                    else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
-                    break;
-                case OpCodeREnum.Ldelem_I:
-                    objIndex = *(int*)(frameBase + ip->SrcOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->OperandOffset);
-                    if (ip->Operand4 == NeoArrayKind.IntPtr)
-                    {
-                        if (IntPtr.Size == 8)
-                            *(long*)(frameBase + ip->DstOffset) = ((IntPtr[])mStack[objIndex])[sz].ToInt64();
-                        else
-                            *(int*)(frameBase + ip->DstOffset) = ((IntPtr[])mStack[objIndex])[sz].ToInt32();
-                    }
-                    else if (ip->Operand4 == NeoArrayKind.UIntPtr)
-                    {
-                        if (IntPtr.Size == 8)
-                            *(ulong*)(frameBase + ip->DstOffset) = ((UIntPtr[])mStack[objIndex])[sz].ToUInt64();
-                        else
-                            *(uint*)(frameBase + ip->DstOffset) = ((UIntPtr[])mStack[objIndex])[sz].ToUInt32();
-                    }
-                    else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
-                    break;
-                case OpCodeREnum.Ldelem_R4:
-                    objIndex = *(int*)(frameBase + ip->SrcOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->OperandOffset);
-                    if (ip->Operand4 == (int)TypeCode.Single)
-                        *(float*)(frameBase + ip->DstOffset) = ((float[])mStack[objIndex])[sz];
-                    else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
-                    break;
-                case OpCodeREnum.Ldelem_R8:
-                    objIndex = *(int*)(frameBase + ip->SrcOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->OperandOffset);
-                    if (ip->Operand4 == (int)TypeCode.Double)
-                        *(double*)(frameBase + ip->DstOffset) = ((double[])mStack[objIndex])[sz];
-                    else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
-                    break;
-                case OpCodeREnum.Ldelema:
-                    objIndex = *(int*)(frameBase + ip->SrcOffset);
-                    array = GetNeoArray(mStack, objIndex);
-                    sz = *(int*)(frameBase + ip->OperandOffset);
-                    CheckNeoArrayIndex(array, sz);
-                    t = layouts[ip->Operand2].Type;
-                    dstIdx = frameRefBase + ip->Operand3;
-                    if (t is ILType { IsValueType: true, IsEnum: false })
-                    {
-                        // A struct element owns stable storage even across whole-element assignments.
-                        mStack[dstIdx] = ((ILTypeInstance[])array)[sz];
-                        sz = 0;
-                    }
-                    else
-                    {
-                        if (!(array is ILTypeInstance[]) && array.GetType().GetElementType() != t.TypeForCLR)
-                            throw new ArrayTypeMismatchException();
-                        mStack[dstIdx] = array;
-                    }
-                    *(int*)(frameBase + ip->DstOffset) = dstIdx;
-                    *(int*)(frameBase + ip->DstOffset + 4) = sz;
-                    break;
-                case OpCodeREnum.Ldelem_Ref:
-                    objIndex = *(int*)(frameBase + ip->SrcOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->OperandOffset);
-                    otherObject = ((object[])mStack[objIndex])[sz];
-                    dstIdx = frameRefBase + ip->Operand3;
-                    WriteNeoCLRReference(frameBase + ip->DstOffset, mStack, dstIdx, otherObject);
-                    break;
-                case OpCodeREnum.Ldelem_Any:
-                    objIndex = *(int*)(frameBase + ip->SrcOffset);
-                    array = GetNeoArray(mStack, objIndex);
-                    sz = *(int*)(frameBase + ip->OperandOffset);
-                    CheckNeoArrayIndex(array, sz);
-                    otherObject = array.GetValue(sz);
-                    var loadLayout = layouts[ip->Operand2];
-                    t = loadLayout.Type;
-                    if (t is ILType { IsValueType: true, IsEnum: false })
-                    {
-                        ins = (ILTypeInstance)otherObject;
-                        fixed (byte* bytes = ins.Primitives)
-                            CopyNeoValue(loadLayout, bytes, ins.ManagedObjects, 0,
-                                frameBase + ip->DstOffset, mStack, frameRefBase + ip->Operand3);
-                    }
-                    else if (!t.IsValueType)
-                    {
-                        dstIdx = frameRefBase + ip->Operand3;
-                        mStack[dstIdx] = otherObject;
-                        *(int*)(frameBase + ip->DstOffset) = otherObject == null ? -1 : dstIdx;
-                    }
-                    else if (t.IsEnum)
-                        WriteNeoPrimitive(frameBase + ip->DstOffset, t, otherObject);
-                    else if (t is CLRType inlineType && inlineType.IsValueType && !inlineType.IsPrimitive &&
-                             inlineType.StructStorage == StructStorage.Inline)
-                        CopyBoxedClrObjectToFrame(otherObject, inlineType,
-                            frameBase + ip->DstOffset, mStack, frameRefBase + ip->Operand3);
-                    else if (t is CLRType boxedType && boxedType.IsValueType && !boxedType.IsPrimitive)
-                    {
-                        dstIdx = frameRefBase + ip->Operand3;
-                        mStack[dstIdx] = otherObject;
-                        *(int*)(frameBase + ip->DstOffset) = dstIdx;
-                    }
-                    else
-                        WriteNeoPrimitive(frameBase + ip->DstOffset, t, otherObject);
-                    break;
-                case OpCodeREnum.Stelem_I1:
-                    objIndex = *(int*)(frameBase + ip->DstOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->SrcOffset);
-                    if (ip->Operand4 == (int)TypeCode.SByte)
-                        ((sbyte[])mStack[objIndex])[sz] = (sbyte)*(int*)(frameBase + ip->OperandOffset);
-                    else if (ip->Operand4 == (int)TypeCode.Byte)
-                        ((byte[])mStack[objIndex])[sz] = (byte)*(int*)(frameBase + ip->OperandOffset);
-                    else if (ip->Operand4 == (int)TypeCode.Boolean)
-                        ((bool[])mStack[objIndex])[sz] = *(int*)(frameBase + ip->OperandOffset) != 0;
-                    else StoreNeoTypedArraySlow(mStack, objIndex, sz, frameBase, ip, frameRefBase);
-                    break;
-                case OpCodeREnum.Stelem_I2:
-                    objIndex = *(int*)(frameBase + ip->DstOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->SrcOffset);
-                    if (ip->Operand4 == (int)TypeCode.Int16)
-                        ((short[])mStack[objIndex])[sz] = (short)*(int*)(frameBase + ip->OperandOffset);
-                    else if (ip->Operand4 == (int)TypeCode.UInt16)
-                        ((ushort[])mStack[objIndex])[sz] = (ushort)*(int*)(frameBase + ip->OperandOffset);
-                    else if (ip->Operand4 == (int)TypeCode.Char)
-                        ((char[])mStack[objIndex])[sz] = (char)*(int*)(frameBase + ip->OperandOffset);
-                    else StoreNeoTypedArraySlow(mStack, objIndex, sz, frameBase, ip, frameRefBase);
-                    break;
-                case OpCodeREnum.Stelem_I4:
-                    objIndex = *(int*)(frameBase + ip->DstOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->SrcOffset);
-                    if (ip->Operand4 == (int)TypeCode.Int32)
-                        ((int[])mStack[objIndex])[sz] = *(int*)(frameBase + ip->OperandOffset);
-                    else if (ip->Operand4 == (int)TypeCode.UInt32)
-                        ((uint[])mStack[objIndex])[sz] = *(uint*)(frameBase + ip->OperandOffset);
-                    else StoreNeoTypedArraySlow(mStack, objIndex, sz, frameBase, ip, frameRefBase);
-                    break;
-                case OpCodeREnum.Stelem_I8:
-                    objIndex = *(int*)(frameBase + ip->DstOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->SrcOffset);
-                    if (ip->Operand4 == (int)TypeCode.Int64)
-                        ((long[])mStack[objIndex])[sz] = *(long*)(frameBase + ip->OperandOffset);
-                    else if (ip->Operand4 == (int)TypeCode.UInt64)
-                        ((ulong[])mStack[objIndex])[sz] = *(ulong*)(frameBase + ip->OperandOffset);
-                    else StoreNeoTypedArraySlow(mStack, objIndex, sz, frameBase, ip, frameRefBase);
-                    break;
-                case OpCodeREnum.Stelem_I:
-                    objIndex = *(int*)(frameBase + ip->DstOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->SrcOffset);
-                    if (ip->Operand4 == NeoArrayKind.IntPtr)
-                        ((IntPtr[])mStack[objIndex])[sz] = IntPtr.Size == 8 ? new IntPtr(*(long*)(frameBase + ip->OperandOffset)) : new IntPtr(*(int*)(frameBase + ip->OperandOffset));
-                    else if (ip->Operand4 == NeoArrayKind.UIntPtr)
-                        ((UIntPtr[])mStack[objIndex])[sz] = IntPtr.Size == 8 ? new UIntPtr(*(ulong*)(frameBase + ip->OperandOffset)) : new UIntPtr(*(uint*)(frameBase + ip->OperandOffset));
-                    else StoreNeoTypedArraySlow(mStack, objIndex, sz, frameBase, ip, frameRefBase);
-                    break;
-                case OpCodeREnum.Stelem_R4:
-                    objIndex = *(int*)(frameBase + ip->DstOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->SrcOffset);
-                    if (ip->Operand4 == (int)TypeCode.Single)
-                        ((float[])mStack[objIndex])[sz] = *(float*)(frameBase + ip->OperandOffset);
-                    else StoreNeoTypedArraySlow(mStack, objIndex, sz, frameBase, ip, frameRefBase);
-                    break;
-                case OpCodeREnum.Stelem_R8:
-                    objIndex = *(int*)(frameBase + ip->DstOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->SrcOffset);
-                    if (ip->Operand4 == (int)TypeCode.Double)
-                        ((double[])mStack[objIndex])[sz] = *(double*)(frameBase + ip->OperandOffset);
-                    else StoreNeoTypedArraySlow(mStack, objIndex, sz, frameBase, ip, frameRefBase);
-                    break;
-                case OpCodeREnum.Stelem_Ref:
-                    objIndex = *(int*)(frameBase + ip->DstOffset);
-                    if (objIndex < 0) throw new NullReferenceException();
-                    sz = *(int*)(frameBase + ip->SrcOffset);
-                    srcIdx = *(int*)(frameBase + ip->OperandOffset);
-                    if (srcIdx >= mStack.Count)
-                        throw new InvalidProgramException(string.Format(
-                            "Neo stelem.ref source index {0} exceeds mStack count {1}.",
-                            srcIdx, mStack.Count));
-                    otherObject = srcIdx < 0 ? null : mStack[srcIdx];
-                    array = (object[])mStack[objIndex];
-                    ((object[])array)[sz] = NeoArrayReference(array, otherObject);
-                    break;
-                case OpCodeREnum.Stelem_Any:
-                    array = GetNeoArray(mStack, *(int*)(frameBase + ip->DstOffset));
-                    sz = *(int*)(frameBase + ip->SrcOffset);
-                    CheckNeoArrayIndex(array, sz);
-                    var storeLayout = layouts[ip->Operand2];
-                    t = storeLayout.Type;
-                    if (t is ILType { IsValueType: true, IsEnum: false })
-                    {
-                        ins = ((ILTypeInstance[])array)[sz];
-                        fixed (byte* bytes = ins.Primitives)
-                            CopyNeoValue(storeLayout, frameBase + ip->OperandOffset, mStack,
-                                frameRefBase + ip->Operand3, bytes, ins.ManagedObjects, 0);
-                    }
-                    else if (!t.IsValueType)
-                    {
-                        srcIdx = *(int*)(frameBase + ip->OperandOffset);
-                        if (srcIdx >= mStack.Count)
-                            throw new InvalidProgramException(string.Format(
-                                "Neo stelem.ref source index {0} exceeds mStack count {1}.", srcIdx, mStack.Count));
-                        otherObject = srcIdx < 0 ? null : mStack[srcIdx];
-                        ((object[])array)[sz] = NeoArrayReference(array, otherObject);
-                    }
-                    else if (t.IsEnum)
-                        array.SetValue(ReadNeoPrimitive(frameBase + ip->OperandOffset, t), sz);
-                    else if (t is CLRType clrElement && clrElement.IsValueType &&
-                             !clrElement.IsPrimitive && clrElement.StructStorage == StructStorage.Inline)
-                    {
-                        otherObject = Activator.CreateInstance(t.TypeForCLR);
-                        CopyFrameToBoxedClrObject(otherObject, clrElement,
-                            frameBase + ip->OperandOffset, mStack, frameRefBase + ip->Operand3);
-                        array.SetValue(otherObject, sz);
-                    }
-                    else if (t is CLRType boxedElement && boxedElement.IsValueType && !boxedElement.IsPrimitive)
-                    {
-                        srcIdx = *(int*)(frameBase + ip->OperandOffset);
-                        array.SetValue(srcIdx < 0 ? null : mStack[srcIdx], sz);
-                    }
-                    else
-                        array.SetValue(ReadNeoPrimitive(frameBase + ip->OperandOffset, t), sz);
-                    break;
-                default:
-                    throw new InvalidProgramException($"Unexpected Neo opcode {code}.");
+                ins = (ILTypeInstance)otherObject;
+                fixed (byte* bytes = ins.Primitives)
+                    CopyNeoValue(loadLayout, bytes, ins.ManagedObjects, 0,
+                        frameBase + ip->DstOffset, mStack, frameRefBase + ip->Operand3);
             }
+            else if (!t.IsValueType)
+            {
+                dstIdx = frameRefBase + ip->Operand3;
+                mStack[dstIdx] = otherObject;
+                *(int*)(frameBase + ip->DstOffset) = otherObject == null ? -1 : dstIdx;
+            }
+            else if (t.IsEnum)
+                WriteNeoPrimitive(frameBase + ip->DstOffset, t, otherObject);
+            else if (t is CLRType inlineType && inlineType.IsValueType && !inlineType.IsPrimitive &&
+                     inlineType.StructStorage == StructStorage.Inline)
+                CopyBoxedClrObjectToFrame(otherObject, inlineType,
+                    frameBase + ip->DstOffset, mStack, frameRefBase + ip->Operand3);
+            else if (t is CLRType boxedType && boxedType.IsValueType && !boxedType.IsPrimitive)
+            {
+                dstIdx = frameRefBase + ip->Operand3;
+                mStack[dstIdx] = otherObject;
+                *(int*)(frameBase + ip->DstOffset) = dstIdx;
+            }
+            else
+                WriteNeoPrimitive(frameBase + ip->DstOffset, t, otherObject);
         }
 
-        void ExecuteNeoType(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, NeoValueLayout[] layouts)
+        void ExecuteNeoStelem_Ref(OpCodeR* ip, byte* frameBase, AutoList mStack)
         {
-            OpCodeREnum code = ip->Code;
+            object otherObject;
+            Array array;
+            int sz, srcIdx, objIndex;
+            objIndex = *(int*)(frameBase + ip->DstOffset);
+            if (objIndex < 0) throw new NullReferenceException();
+            sz = *(int*)(frameBase + ip->SrcOffset);
+            srcIdx = *(int*)(frameBase + ip->OperandOffset);
+            if (srcIdx >= mStack.Count)
+                throw new InvalidProgramException(string.Format(
+                    "Neo stelem.ref source index {0} exceeds mStack count {1}.",
+                    srcIdx, mStack.Count));
+            otherObject = srcIdx < 0 ? null : mStack[srcIdx];
+            array = (object[])mStack[objIndex];
+            ((object[])array)[sz] = NeoArrayReference(array, otherObject);
+        }
+
+        void ExecuteNeoStelem_Any(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, NeoValueLayout[] layouts)
+        {
+            IType t;
+            ILTypeInstance ins;
+            object otherObject;
+            Array array;
+            int sz, srcIdx;
+            array = GetNeoArray(mStack, *(int*)(frameBase + ip->DstOffset));
+            sz = *(int*)(frameBase + ip->SrcOffset);
+            CheckNeoArrayIndex(array, sz);
+            var storeLayout = layouts[ip->Operand2];
+            t = storeLayout.Type;
+            if (t is ILType { IsValueType: true, IsEnum: false })
+            {
+                ins = ((ILTypeInstance[])array)[sz];
+                fixed (byte* bytes = ins.Primitives)
+                    CopyNeoValue(storeLayout, frameBase + ip->OperandOffset, mStack,
+                        frameRefBase + ip->Operand3, bytes, ins.ManagedObjects, 0);
+            }
+            else if (!t.IsValueType)
+            {
+                srcIdx = *(int*)(frameBase + ip->OperandOffset);
+                if (srcIdx >= mStack.Count)
+                    throw new InvalidProgramException(string.Format(
+                        "Neo stelem.ref source index {0} exceeds mStack count {1}.", srcIdx, mStack.Count));
+                otherObject = srcIdx < 0 ? null : mStack[srcIdx];
+                ((object[])array)[sz] = NeoArrayReference(array, otherObject);
+            }
+            else if (t.IsEnum)
+                array.SetValue(ReadNeoPrimitive(frameBase + ip->OperandOffset, t), sz);
+            else if (t is CLRType clrElement && clrElement.IsValueType &&
+                     !clrElement.IsPrimitive && clrElement.StructStorage == StructStorage.Inline)
+            {
+                otherObject = Activator.CreateInstance(t.TypeForCLR);
+                CopyFrameToBoxedClrObject(otherObject, clrElement,
+                    frameBase + ip->OperandOffset, mStack, frameRefBase + ip->Operand3);
+                array.SetValue(otherObject, sz);
+            }
+            else if (t is CLRType boxedElement && boxedElement.IsValueType && !boxedElement.IsPrimitive)
+            {
+                srcIdx = *(int*)(frameBase + ip->OperandOffset);
+                array.SetValue(srcIdx < 0 ? null : mStack[srcIdx], sz);
+            }
+            else
+                array.SetValue(ReadNeoPrimitive(frameBase + ip->OperandOffset, t), sz);
+        }
+
+        void ExecuteNeoInitobj(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, NeoValueLayout[] layouts)
+        {
+            IType t;
+            object obj;
+            if (ip->Operand2 >= 0)
+            {
+                var layout = layouts[ip->Operand2];
+                if (ip->Operand4 >= 0)
+                {
+                    ClearNeoValue(frameBase + ip->DstOffset, layout.Size, mStack,
+                        frameRefBase + ip->Operand3, layout.ReferenceCount);
+                    return;
+                }
+                byte* address = frameBase + ip->DstOffset;
+                ref byte value = ref ResolveNeoValueAddress(*(int*)address, *(int*)(address + 4),
+                    layout.Size, layout.ReferenceCount, mStack, out var ownerRefs, out int refBase);
+                if (!Unsafe.IsNullRef(ref value))
+                {
+                    fixed (byte* destination = &value)
+                        ClearNeoValue(destination, layout.Size, ownerRefs, refBase, layout.ReferenceCount);
+                    return;
+                }
+            }
+            t = AppDomain.GetType(ip->Operand);
+            if (ip->Operand4 < 0)
+            {
+                obj = t is ILType initIL && initIL.IsValueType
+                    ? initIL.IsEnum ? (object)0 : initIL.Instantiate(true)
+                    : t.IsValueType ? ((CLRType)t).CreateZeroInitializedValue() : null;
+                WriteAddress(*(int*)(frameBase + ip->DstOffset),
+                    *(int*)(frameBase + ip->DstOffset + 4), t, obj, mStack);
+            }
+            else if (t.IsPrimitive || t.IsEnum)
+                Unsafe.InitBlockUnaligned(frameBase + ip->DstOffset, 0, (uint)StorageSize(t));
+            else
+                WriteValue(frameBase + ip->DstOffset, t,
+                    t.IsValueType ? ((CLRType)t).CreateZeroInitializedValue() : null, mStack, frameRefBase + ip->Operand3);
+        }
+
+        void ExecuteNeoBox(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
+        {
             IType t;
             ILType ilType;
             ILTypeInstance ins;
             CLRType clrType;
             object obj;
             int sz, srcIdx, dstIdx, srcRefOffset, dstRefOffset;
-
-            switch (code)
+            dstRefOffset = ip->Operand3;
+            srcRefOffset = (short)ip->Operand4;
+            t = AppDomain.GetType(ip->Operand);
+            if (t is CLRType { IsNeoNullable: true } boxedNullable)
             {
-                case OpCodeREnum.Initobj:
-                    if (ip->Operand2 >= 0)
+                obj = ReadNullable(frameBase + ip->SrcOffset, boxedNullable, mStack, frameRefBase + srcRefOffset);
+                CommitNeoReferenceResult(frameBase + ip->DstOffset, mStack, frameRefBase + dstRefOffset, obj);
+                return;
+            }
+            ilType = t as ILType;
+            if (ilType != null)
+            {
+                if (ilType.IsEnum)
+                {
+                    ins = new ILEnumTypeInstance(ilType);
+                    sz = AppDomain.GetPrimitiveSize(ilType.FieldTypes[0]);
+                    if (sz > 0)
                     {
-                        var layout = layouts[ip->Operand2];
-                        if (ip->Operand4 >= 0)
-                        {
-                            ClearNeoValue(frameBase + ip->DstOffset, layout.Size, mStack,
-                                frameRefBase + ip->Operand3, layout.ReferenceCount);
-                            break;
-                        }
-                        byte* address = frameBase + ip->DstOffset;
-                        ref byte value = ref ResolveNeoValueAddress(*(int*)address, *(int*)(address + 4),
-                            layout.Size, layout.ReferenceCount, mStack, out var ownerRefs, out int refBase);
-                        if (!Unsafe.IsNullRef(ref value))
-                        {
-                            fixed (byte* destination = &value)
-                                ClearNeoValue(destination, layout.Size, ownerRefs, refBase, layout.ReferenceCount);
-                            break;
-                        }
+                        ref byte dstP = ref MemoryMarshal.GetReference(ins.Primitives.AsSpan());
+                        Unsafe.CopyBlock(ref dstP, ref *(frameBase + ip->SrcOffset), (uint)sz);
                     }
-                    t = AppDomain.GetType(ip->Operand);
-                    if (ip->Operand4 < 0)
+                }
+                else if (ilType.IsPrimitive)
+                {
+                    // Boxing a primitive IL type isn't a regular path
+                    // (compiler usually boxes CLR primitives), but handle for completeness.
+                    ins = ilType.Instantiate(false);
+                    sz = AppDomain.GetPrimitiveSize(ilType);
+                    if (sz > 0 && ins.Primitives != null)
                     {
-                        obj = t is ILType initIL && initIL.IsValueType
-                            ? initIL.IsEnum ? (object)0 : initIL.Instantiate(true)
-                            : t.IsValueType ? ((CLRType)t).CreateZeroInitializedValue() : null;
-                        WriteAddress(*(int*)(frameBase + ip->DstOffset),
-                            *(int*)(frameBase + ip->DstOffset + 4), t, obj, mStack);
+                        ref byte dstP = ref MemoryMarshal.GetReference(ins.Primitives.AsSpan());
+                        Unsafe.CopyBlock(ref dstP, ref *(frameBase + ip->SrcOffset), (uint)sz);
                     }
-                    else if (t.IsPrimitive || t.IsEnum)
-                        Unsafe.InitBlockUnaligned(frameBase + ip->DstOffset, 0, (uint)StorageSize(t));
-                    else
-                        WriteValue(frameBase + ip->DstOffset, t,
-                            t.IsValueType ? ((CLRType)t).CreateZeroInitializedValue() : null, mStack, frameRefBase + ip->Operand3);
-                    break;
-                case OpCodeREnum.Box:
-                    dstRefOffset = ip->Operand3;
-                    srcRefOffset = (short)ip->Operand4;
-                    t = AppDomain.GetType(ip->Operand);
-                    if (t is CLRType { IsNeoNullable: true } boxedNullable)
-                    {
-                        obj = ReadNullable(frameBase + ip->SrcOffset, boxedNullable, mStack, frameRefBase + srcRefOffset);
-                        CommitNeoReferenceResult(frameBase + ip->DstOffset, mStack, frameRefBase + dstRefOffset, obj);
-                        break;
-                    }
-                    ilType = t as ILType;
-                    if (ilType != null)
-                    {
-                        if (ilType.IsEnum)
-                        {
-                            ins = new ILEnumTypeInstance(ilType);
-                            sz = AppDomain.GetPrimitiveSize(ilType.FieldTypes[0]);
-                            if (sz > 0)
-                            {
-                                ref byte dstP = ref MemoryMarshal.GetReference(ins.Primitives.AsSpan());
-                                Unsafe.CopyBlock(ref dstP, ref *(frameBase + ip->SrcOffset), (uint)sz);
-                            }
-                        }
-                        else if (ilType.IsPrimitive)
-                        {
-                            // Boxing a primitive IL type isn't a regular path
-                            // (compiler usually boxes CLR primitives), but handle for completeness.
-                            ins = ilType.Instantiate(false);
-                            sz = AppDomain.GetPrimitiveSize(ilType);
-                            if (sz > 0 && ins.Primitives != null)
-                            {
-                                ref byte dstP = ref MemoryMarshal.GetReference(ins.Primitives.AsSpan());
-                                Unsafe.CopyBlock(ref dstP, ref *(frameBase + ip->SrcOffset), (uint)sz);
-                            }
-                        }
-                        else if (ilType.IsValueType)
-                        {
-                            ins = ilType.Instantiate(false);
-                            CopyFrameToIL(frameBase, ip->SrcOffset, srcRefOffset,
-                                          ilType.TotalPrimitiveSize, ilType.TotalReferenceCount,
-                                          mStack, frameRefBase, ins);
-                        }
-                        else
-                        {
-                            // Boxing a reference type is a no-op: the same instance flows through.
-                            srcIdx = *(int*)(frameBase + ip->SrcOffset);
-                            obj = srcIdx >= 0 ? mStack[srcIdx] : null;
-                            dstIdx = frameRefBase + dstRefOffset;
-                            mStack[dstIdx] = obj;
-                            *(int*)(frameBase + ip->DstOffset) = obj != null ? dstIdx : -1;
-                            break;
-                        }
-                        ins.Boxed = true;
-                        dstIdx = frameRefBase + dstRefOffset;
-                        mStack[dstIdx] = ins;
-                        *(int*)(frameBase + ip->DstOffset) = dstIdx;
-                    }
-                    else
-                    {
-                        // CLR value type Box. Dispatch by StructStorage classification.
-                        clrType = t as CLRType;
-                        if (clrType == null)
-                            throw new NotImplementedException("Neo Box on non-IL, non-CLRType target.");
-                        if (clrType.IsPrimitive)
-                        {
-                            obj = ReadNeoPrimitive(frameBase + ip->SrcOffset, clrType);
-                            dstIdx = frameRefBase + dstRefOffset;
-                            mStack[dstIdx] = obj;
-                            *(int*)(frameBase + ip->DstOffset) = dstIdx;
-                        }
-                        else if (clrType.StructStorage == ILRuntime.CLR.TypeSystem.StructStorage.Inline)
-                        {
-                            // Framework-uniform Inline → boxed: iterate declared fields, read each
-                            // from the frame layout (primitive by offset, reference by mStack index),
-                            // and reflectively set it on a freshly-boxed CLR instance.
-                            obj = clrType.CreateDefaultInstance();
-                            CopyFrameToBoxedClrObject(obj, clrType,
-                                                      frameBase + ip->SrcOffset,
-                                                      mStack, frameRefBase + srcRefOffset);
-                            dstIdx = frameRefBase + dstRefOffset;
-                            mStack[dstIdx] = obj;
-                            *(int*)(frameBase + ip->DstOffset) = dstIdx;
-                        }
-                        else
-                        {
-                            // Boxed storage: box is a no-op, propagate the mStack index.
-                            srcIdx = *(int*)(frameBase + ip->SrcOffset);
-                            obj = srcIdx >= 0 ? mStack[srcIdx] : null;
-                            dstIdx = frameRefBase + dstRefOffset;
-                            mStack[dstIdx] = obj;
-                            *(int*)(frameBase + ip->DstOffset) = obj != null ? dstIdx : -1;
-                        }
-                    }
-                    break;
-                case OpCodeREnum.Isinst:
-                case OpCodeREnum.Castclass:
-                    dstRefOffset = ip->Operand3;
-                    t = AppDomain.GetType(ip->Operand);
-                    if (t == null)
-                        throw new NullReferenceException();
-
+                }
+                else if (ilType.IsValueType)
+                {
+                    ins = ilType.Instantiate(false);
+                    CopyFrameToIL(frameBase, ip->SrcOffset, srcRefOffset,
+                                  ilType.TotalPrimitiveSize, ilType.TotalReferenceCount,
+                                  mStack, frameRefBase, ins);
+                }
+                else
+                {
+                    // Boxing a reference type is a no-op: the same instance flows through.
                     srcIdx = *(int*)(frameBase + ip->SrcOffset);
                     obj = srcIdx >= 0 ? mStack[srcIdx] : null;
-                    bool canAssign = obj == null;
-                    if (t is CLRType { IsNeoNullable: true } testNullable)
-                        canAssign = obj == null || MatchesNullablePayload(testNullable, obj);
-                    else if (obj is ILTypeInstance typeInstance)
-                        canAssign = typeInstance.CanAssignTo(t);
-                    else if (obj != null)
-                        canAssign = t.TypeForCLR.IsAssignableFrom(obj.GetType());
-
-                    if (!canAssign)
-                    {
-                        if (code == OpCodeREnum.Castclass)
-                            throw new InvalidCastException(string.Format(
-                                "Cannot cast {0} to {1}.", obj.GetType().FullName, t.FullName));
-
-                        dstIdx = frameRefBase + dstRefOffset;
-                        mStack[dstIdx] = null;
-                        *(int*)(frameBase + ip->DstOffset) = -1;
-                        break;
-                    }
-
-                    if (obj == null)
-                    {
-                        dstIdx = frameRefBase + dstRefOffset;
-                        mStack[dstIdx] = null;
-                        *(int*)(frameBase + ip->DstOffset) = -1;
-                    }
-                    else
-                    {
-                        dstIdx = frameRefBase + dstRefOffset;
-                        mStack[dstIdx] = obj;
-                        *(int*)(frameBase + ip->DstOffset) = dstIdx;
-                    }
-                    break;
-                default:
-                    throw new InvalidProgramException($"Unexpected Neo opcode {code}.");
+                    dstIdx = frameRefBase + dstRefOffset;
+                    mStack[dstIdx] = obj;
+                    *(int*)(frameBase + ip->DstOffset) = obj != null ? dstIdx : -1;
+                    return;
+                }
+                ins.Boxed = true;
+                dstIdx = frameRefBase + dstRefOffset;
+                mStack[dstIdx] = ins;
+                *(int*)(frameBase + ip->DstOffset) = dstIdx;
+            }
+            else
+            {
+                // CLR value type Box. Dispatch by StructStorage classification.
+                clrType = t as CLRType;
+                if (clrType == null)
+                    throw new NotImplementedException("Neo Box on non-IL, non-CLRType target.");
+                if (clrType.IsPrimitive)
+                {
+                    obj = ReadNeoPrimitive(frameBase + ip->SrcOffset, clrType);
+                    dstIdx = frameRefBase + dstRefOffset;
+                    mStack[dstIdx] = obj;
+                    *(int*)(frameBase + ip->DstOffset) = dstIdx;
+                }
+                else if (clrType.StructStorage == ILRuntime.CLR.TypeSystem.StructStorage.Inline)
+                {
+                    // Framework-uniform Inline → boxed: iterate declared fields, read each
+                    // from the frame layout (primitive by offset, reference by mStack index),
+                    // and reflectively set it on a freshly-boxed CLR instance.
+                    obj = clrType.CreateDefaultInstance();
+                    CopyFrameToBoxedClrObject(obj, clrType,
+                                              frameBase + ip->SrcOffset,
+                                              mStack, frameRefBase + srcRefOffset);
+                    dstIdx = frameRefBase + dstRefOffset;
+                    mStack[dstIdx] = obj;
+                    *(int*)(frameBase + ip->DstOffset) = dstIdx;
+                }
+                else
+                {
+                    // Boxed storage: box is a no-op, propagate the mStack index.
+                    srcIdx = *(int*)(frameBase + ip->SrcOffset);
+                    obj = srcIdx >= 0 ? mStack[srcIdx] : null;
+                    dstIdx = frameRefBase + dstRefOffset;
+                    mStack[dstIdx] = obj;
+                    *(int*)(frameBase + ip->DstOffset) = obj != null ? dstIdx : -1;
+                }
             }
         }
 
-        void ExecuteNeoFieldAccess(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        void ExecuteNeoTypeCheck(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
         {
-            OpCodeREnum code = ip->Code;
             IType t;
+            object obj;
+            int srcIdx, dstIdx, dstRefOffset;
+            dstRefOffset = ip->Operand3;
+            t = AppDomain.GetType(ip->Operand);
+            if (t == null)
+                throw new NullReferenceException();
+
+            srcIdx = *(int*)(frameBase + ip->SrcOffset);
+            obj = srcIdx >= 0 ? mStack[srcIdx] : null;
+            bool canAssign = obj == null;
+            if (t is CLRType { IsNeoNullable: true } testNullable)
+                canAssign = obj == null || MatchesNullablePayload(testNullable, obj);
+            else if (obj is ILTypeInstance typeInstance)
+                canAssign = typeInstance.CanAssignTo(t);
+            else if (obj != null)
+                canAssign = t.TypeForCLR.IsAssignableFrom(obj.GetType());
+
+            if (!canAssign)
+            {
+                if (ip->Code == OpCodeREnum.Castclass)
+                    throw new InvalidCastException(string.Format(
+                        "Cannot cast {0} to {1}.", obj.GetType().FullName, t.FullName));
+
+                dstIdx = frameRefBase + dstRefOffset;
+                mStack[dstIdx] = null;
+                *(int*)(frameBase + ip->DstOffset) = -1;
+                return;
+            }
+
+            if (obj == null)
+            {
+                dstIdx = frameRefBase + dstRefOffset;
+                mStack[dstIdx] = null;
+                *(int*)(frameBase + ip->DstOffset) = -1;
+            }
+            else
+            {
+                dstIdx = frameRefBase + dstRefOffset;
+                mStack[dstIdx] = obj;
+                *(int*)(frameBase + ip->DstOffset) = dstIdx;
+            }
+        }
+
+        void ExecuteNeoField(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
+        {
+            IType t;
+            CLRType clrType;
+            object obj;
+            int objIndex;
+            {
+                bool load = ip->Code == OpCodeREnum.Ldfld;
+                byte* receiver = frameBase + (load ? ip->SrcOffset : ip->DstOffset);
+                clrType = (CLRType)AppDomain.GetType(ip->Operand3);
+                objIndex = *(int*)receiver;
+                if (ip->Operand4 < 0)
+                    obj = ReadAddress(objIndex, *(int*)(receiver + 4), clrType, mStack);
+                else
+                {
+                    if (objIndex < 0 || mStack[objIndex] == null)
+                        throw new NullReferenceException();
+                    obj = mStack[objIndex];
+                    if (obj is ILTypeInstance)
+                        obj = ((ILTypeInstance)obj).CLRInstance;
+                }
+                t = AppDomain.GetType(clrType.Fields[ip->Operand2].FieldType);
+                if (load)
+                {
+                    object value = clrType.GetFieldValue(ip->Operand2, obj);
+                    if (t.IsValueType)
+                        WriteValue(frameBase + ip->DstOffset, t, value, mStack, frameRefBase + ip->Operand);
+                    else
+                        WriteNeoCLRReference(frameBase + ip->DstOffset, mStack, frameRefBase + ip->Operand, value);
+                }
+                else
+                {
+                    object value = ReadValue(frameBase + ip->SrcOffset, t, mStack, frameRefBase + ip->Operand);
+                    if (value is ILTypeInstance && !t.TypeForCLR.IsInstanceOfType(value))
+                        value = t.TypeForCLR.CheckCLRTypes(value);
+                    clrType.SetFieldValue(ip->Operand2, ref obj, value);
+                    if (ip->Operand4 < 0 && clrType.IsValueType)
+                        WriteAddress(objIndex, *(int*)(receiver + 4), clrType, obj, mStack);
+                }
+                return;
+            }
+        }
+
+        void ExecuteNeoLdfld_I1(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
             ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int dstIdx, objIndex;
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<sbyte>(
+                    ref ins.Primitives[ip->Operand2]);
+            }
+            else if (ip->Operand4 > 0)
+                *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<sbyte>(
+                    ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->SrcOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                    *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<sbyte>(
+                        ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
+                else if (fieldIns != null || obj is NeoValueOwner)
+                    *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<sbyte>(
+                        ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
+                else
+                {
+                    obj = clrType.GetFieldValue(FieldHash(clrType, ip->Operand2), obj);
+                    *(int*)(frameBase + ip->DstOffset) =
+                        obj is bool ? ((bool)obj ? 1 : 0) : Convert.ToSByte(obj);
+                }
+            }
+        }
+
+        void ExecuteNeoLdfld_U1(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int dstIdx, objIndex;
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<byte>(
+                    ref ins.Primitives[ip->Operand2]);
+            }
+            else if (ip->Operand4 > 0)
+                *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<byte>(
+                    ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->SrcOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                    *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<byte>(
+                        ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
+                else if (fieldIns != null || obj is NeoValueOwner)
+                    *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<byte>(
+                        ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
+                else
+                    clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
+            }
+        }
+
+        void ExecuteNeoLdfld_I2(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int dstIdx, objIndex;
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<short>(
+                    ref ins.Primitives[ip->Operand2]);
+            }
+            else if (ip->Operand4 > 0)
+                *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<short>(
+                    ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->SrcOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                    *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<short>(
+                        ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
+                else if (fieldIns != null || obj is NeoValueOwner)
+                    *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<short>(
+                        ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
+                else
+                    clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
+            }
+        }
+
+        void ExecuteNeoLdfld_U2(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int dstIdx, objIndex;
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ushort>(
+                    ref ins.Primitives[ip->Operand2]);
+            }
+            else if (ip->Operand4 > 0)
+                *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ushort>(
+                    ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->SrcOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                    *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ushort>(
+                        ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
+                else if (fieldIns != null || obj is NeoValueOwner)
+                    *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ushort>(
+                        ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
+                else
+                    clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
+            }
+        }
+
+        void ExecuteNeoLdfld_U4(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int dstIdx, objIndex;
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                *(uint*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<uint>(
+                    ref ins.Primitives[ip->Operand2]);
+            }
+            else if (ip->Operand4 > 0)
+                *(uint*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<uint>(
+                    ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->SrcOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                    *(uint*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<uint>(
+                        ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
+                else if (fieldIns != null || obj is NeoValueOwner)
+                    *(uint*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<uint>(
+                        ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
+                else
+                    clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
+            }
+        }
+
+        void ExecuteNeoLdfld_I8(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int dstIdx, objIndex;
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                *(long*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<long>(
+                    ref ins.Primitives[ip->Operand2]);
+            }
+            else if (ip->Operand4 > 0)
+                *(long*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<long>(
+                    ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->SrcOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                    *(long*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<long>(
+                        ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
+                else if (fieldIns != null || obj is NeoValueOwner)
+                    *(long*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<long>(
+                        ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
+                else
+                    clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
+            }
+        }
+
+        void ExecuteNeoLdfld_U8(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int dstIdx, objIndex;
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                *(ulong*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ulong>(
+                    ref ins.Primitives[ip->Operand2]);
+            }
+            else if (ip->Operand4 > 0)
+                *(ulong*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ulong>(
+                    ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->SrcOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                    *(ulong*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ulong>(
+                        ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
+                else if (fieldIns != null || obj is NeoValueOwner)
+                    *(ulong*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ulong>(
+                        ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
+                else
+                    clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
+            }
+        }
+
+        void ExecuteNeoLdfld_R4(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int dstIdx, objIndex;
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                *(float*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<float>(
+                    ref ins.Primitives[ip->Operand2]);
+            }
+            else if (ip->Operand4 > 0)
+                *(float*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<float>(
+                    ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->SrcOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                    *(float*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<float>(
+                        ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
+                else if (fieldIns != null || obj is NeoValueOwner)
+                    *(float*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<float>(
+                        ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
+                else
+                    clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
+            }
+        }
+
+        void ExecuteNeoLdfld_R8(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int dstIdx, objIndex;
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                *(double*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<double>(
+                    ref ins.Primitives[ip->Operand2]);
+            }
+            else if (ip->Operand4 > 0)
+                *(double*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<double>(
+                    ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->SrcOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                    *(double*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<double>(
+                        ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
+                else if (fieldIns != null || obj is NeoValueOwner)
+                    *(double*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<double>(
+                        ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
+                else
+                    clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
+            }
+        }
+
+        void ExecuteNeoLdfld_Ref(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
+        {
+            ILTypeInstance fieldIns;
             CLRType clrType;
             object obj;
             int srcIdx, dstIdx, srcRefOffset, objIndex;
             NeoValueOwner owner;
-
-            switch (code)
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                obj = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset)).ManagedObjects[ip->Operand3];
+            else if (ip->Operand4 > 0)
             {
-                case OpCodeREnum.Ldfld:
-                case OpCodeREnum.Stfld:
-                    {
-                        bool load = code == OpCodeREnum.Ldfld;
-                        byte* receiver = frameBase + (load ? ip->SrcOffset : ip->DstOffset);
-                        clrType = (CLRType)AppDomain.GetType(ip->Operand3);
-                        objIndex = *(int*)receiver;
-                        if (ip->Operand4 < 0)
-                            obj = ReadAddress(objIndex, *(int*)(receiver + 4), clrType, mStack);
-                        else
-                        {
-                            if (objIndex < 0 || mStack[objIndex] == null)
-                                throw new NullReferenceException();
-                            obj = mStack[objIndex];
-                            if (obj is ILTypeInstance)
-                                obj = ((ILTypeInstance)obj).CLRInstance;
-                        }
-                        t = AppDomain.GetType(clrType.Fields[ip->Operand2].FieldType);
-                        if (load)
-                        {
-                            object value = clrType.GetFieldValue(ip->Operand2, obj);
-                            if (t.IsValueType)
-                                WriteValue(frameBase + ip->DstOffset, t, value, mStack, frameRefBase + ip->Operand);
-                            else
-                                WriteNeoCLRReference(frameBase + ip->DstOffset, mStack, frameRefBase + ip->Operand, value);
-                        }
-                        else
-                        {
-                            object value = ReadValue(frameBase + ip->SrcOffset, t, mStack, frameRefBase + ip->Operand);
-                            if (value is ILTypeInstance && !t.TypeForCLR.IsInstanceOfType(value))
-                                value = t.TypeForCLR.CheckCLRTypes(value);
-                            clrType.SetFieldValue(ip->Operand2, ref obj, value);
-                            if (ip->Operand4 < 0 && clrType.IsValueType)
-                                WriteAddress(objIndex, *(int*)(receiver + 4), clrType, obj, mStack);
-                        }
-                        break;
-                    }
-                case OpCodeREnum.Ldfld_I1:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
-                        *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<sbyte>(
-                            ref ins.Primitives[ip->Operand2]);
-                    }
-                    else if (ip->Operand4 > 0)
-                        *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<sbyte>(
-                            ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->SrcOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<sbyte>(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<sbyte>(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
-                        else
-                        {
-                            obj = clrType.GetFieldValue(FieldHash(clrType, ip->Operand2), obj);
-                            *(int*)(frameBase + ip->DstOffset) =
-                                obj is bool ? ((bool)obj ? 1 : 0) : Convert.ToSByte(obj);
-                        }
-                    }
-                    break;
-                case OpCodeREnum.Ldfld_U1:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
-                        *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<byte>(
-                            ref ins.Primitives[ip->Operand2]);
-                    }
-                    else if (ip->Operand4 > 0)
-                        *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<byte>(
-                            ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->SrcOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<byte>(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<byte>(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
-                        else
-                            clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    }
-                    break;
-                case OpCodeREnum.Ldfld_I2:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
-                        *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<short>(
-                            ref ins.Primitives[ip->Operand2]);
-                    }
-                    else if (ip->Operand4 > 0)
-                        *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<short>(
-                            ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->SrcOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<short>(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<short>(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
-                        else
-                            clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    }
-                    break;
-                case OpCodeREnum.Ldfld_U2:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
-                        *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ushort>(
-                            ref ins.Primitives[ip->Operand2]);
-                    }
-                    else if (ip->Operand4 > 0)
-                        *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ushort>(
-                            ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->SrcOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ushort>(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ushort>(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
-                        else
-                            clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    }
-                    break;
-                case OpCodeREnum.Ldfld_I4:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
-                        *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<int>(
-                            ref ins.Primitives[ip->Operand2]);
-                    }
-                    else if (ip->Operand4 > 0)
-                        *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<int>(
-                            ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->SrcOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<int>(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<int>(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
-                        else
-                            clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    }
-                    break;
-                case OpCodeREnum.Ldfld_U4:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
-                        *(uint*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<uint>(
-                            ref ins.Primitives[ip->Operand2]);
-                    }
-                    else if (ip->Operand4 > 0)
-                        *(uint*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<uint>(
-                            ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->SrcOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            *(uint*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<uint>(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            *(uint*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<uint>(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
-                        else
-                            clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    }
-                    break;
-                case OpCodeREnum.Ldfld_I8:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
-                        *(long*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<long>(
-                            ref ins.Primitives[ip->Operand2]);
-                    }
-                    else if (ip->Operand4 > 0)
-                        *(long*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<long>(
-                            ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->SrcOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            *(long*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<long>(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            *(long*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<long>(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
-                        else
-                            clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    }
-                    break;
-                case OpCodeREnum.Ldfld_U8:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
-                        *(ulong*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ulong>(
-                            ref ins.Primitives[ip->Operand2]);
-                    }
-                    else if (ip->Operand4 > 0)
-                        *(ulong*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ulong>(
-                            ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->SrcOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            *(ulong*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ulong>(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            *(ulong*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ulong>(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
-                        else
-                            clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    }
-                    break;
-                case OpCodeREnum.Ldfld_R4:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
-                        *(float*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<float>(
-                            ref ins.Primitives[ip->Operand2]);
-                    }
-                    else if (ip->Operand4 > 0)
-                        *(float*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<float>(
-                            ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->SrcOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            *(float*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<float>(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            *(float*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<float>(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
-                        else
-                            clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    }
-                    break;
-                case OpCodeREnum.Ldfld_R8:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
-                        *(double*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<double>(
-                            ref ins.Primitives[ip->Operand2]);
-                    }
-                    else if (ip->Operand4 > 0)
-                        *(double*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<double>(
-                            ref *(byte*)(frameBase + ip->SrcOffset + ip->Operand2));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->SrcOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            *(double*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<double>(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            *(double*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<double>(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
-                        else
-                            clrType.CopyFieldToNeoFrame(FieldHash(clrType, ip->Operand2), obj, this, frameBase + ip->DstOffset, 0, mStack);
-                    }
-                    break;
-                case OpCodeREnum.Ldfld_Ref:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                        obj = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset)).ManagedObjects[ip->Operand3];
-                    else if (ip->Operand4 > 0)
-                    {
-                        // inline direct: struct.RefOffset + 1
-                        srcIdx = frameRefBase + (ip->Operand4 - 1) + ip->Operand3;
-                        if (srcIdx < 0 || srcIdx >= mStack.Count)
-                            throw new InvalidProgramException(
-                                string.Format("Neo Ldfld_Ref inline mStack index {0} is out of range [0,{1}).",
-                                    srcIdx, mStack.Count));
-                        obj = mStack[srcIdx];
-                    }
-                    else if (ip->Operand4 < 0)
-                    {
-                        // Ref-Slot receiver: -1 - structRefOffset
-                        srcRefOffset = -1 - ip->Operand4;
-                        ResolveFieldReceiver(
-                            frameBase + ip->SrcOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                        {
-                            // FRAME_REF：帧内 struct 的引用字段位于 mStack 的定位 ref 区。
-                            srcIdx = FrameReferenceIndex(dstIdx) + ip->Operand3;
-                            if (srcIdx < 0 || srcIdx >= mStack.Count)
-                                throw new InvalidProgramException(
-                                    string.Format("Neo Ldfld_Ref frame mStack index {0} is out of range [0,{1}).",
-                                        srcIdx, mStack.Count));
-                            obj = mStack[srcIdx];
-                        }
-                        else if (fieldIns != null)
-                        {
-                            obj = fieldIns.ManagedObjects[ReferenceOffset(fieldIns.Type, dstIdx, fieldIns is ILTypeStaticInstance) + ip->Operand3];
-                        }
-                        else if ((owner = obj as NeoValueOwner) != null)
-                            obj = owner.References[ReferenceOffset(owner.Type, dstIdx) + ip->Operand3];
-                        else
-                        {
-                            obj = clrType.GetFieldValue(FieldHash(clrType, ip->Operand2), obj);
-                        }
-                    }
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->SrcOffset, 0, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (fieldIns != null)
-                            obj = fieldIns.ManagedObjects[ip->Operand3];
-                        else
-                            obj = clrType.GetFieldValue(FieldHash(clrType, ip->Operand2), obj);
-                    }
-                    dstIdx = ip->Operand;
-                    if (dstIdx < 0)
-                    {
-                        dstIdx = ~dstIdx;
-                        obj = RuntimeHelpers.GetObjectValue(obj);
-                    }
-                    dstIdx += frameRefBase;
-                    if (dstIdx < 0 || dstIdx >= mStack.Count)
+                // inline direct: struct.RefOffset + 1
+                srcIdx = frameRefBase + (ip->Operand4 - 1) + ip->Operand3;
+                if (srcIdx < 0 || srcIdx >= mStack.Count)
+                    throw new InvalidProgramException(
+                        string.Format("Neo Ldfld_Ref inline mStack index {0} is out of range [0,{1}).",
+                            srcIdx, mStack.Count));
+                obj = mStack[srcIdx];
+            }
+            else if (ip->Operand4 < 0)
+            {
+                // Ref-Slot receiver: -1 - structRefOffset
+                srcRefOffset = -1 - ip->Operand4;
+                ResolveFieldReceiver(
+                    frameBase + ip->SrcOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                {
+                    // FRAME_REF：帧内 struct 的引用字段位于 mStack 的定位 ref 区。
+                    srcIdx = FrameReferenceIndex(dstIdx) + ip->Operand3;
+                    if (srcIdx < 0 || srcIdx >= mStack.Count)
                         throw new InvalidProgramException(
-                            string.Format("Neo Ldfld_Ref destination mStack index {0} is out of range [0,{1}).",
-                                dstIdx, mStack.Count));
-                    mStack[dstIdx] = obj;
-                    *(int*)(frameBase + ip->DstOffset) = obj != null ? dstIdx : -1;
-                    break;
-                default:
-                    throw new InvalidProgramException($"Unexpected Neo opcode {code}.");
+                            string.Format("Neo Ldfld_Ref frame mStack index {0} is out of range [0,{1}).",
+                                srcIdx, mStack.Count));
+                    obj = mStack[srcIdx];
+                }
+                else if (fieldIns != null)
+                {
+                    obj = fieldIns.ManagedObjects[ReferenceOffset(fieldIns.Type, dstIdx, fieldIns is ILTypeStaticInstance) + ip->Operand3];
+                }
+                else if ((owner = obj as NeoValueOwner) != null)
+                    obj = owner.References[ReferenceOffset(owner.Type, dstIdx) + ip->Operand3];
+                else
+                {
+                    obj = clrType.GetFieldValue(FieldHash(clrType, ip->Operand2), obj);
+                }
+            }
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->SrcOffset, 0, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (fieldIns != null)
+                    obj = fieldIns.ManagedObjects[ip->Operand3];
+                else
+                    obj = clrType.GetFieldValue(FieldHash(clrType, ip->Operand2), obj);
+            }
+            dstIdx = ip->Operand;
+            if (dstIdx < 0)
+            {
+                dstIdx = ~dstIdx;
+                obj = RuntimeHelpers.GetObjectValue(obj);
+            }
+            dstIdx += frameRefBase;
+            if (dstIdx < 0 || dstIdx >= mStack.Count)
+                throw new InvalidProgramException(
+                    string.Format("Neo Ldfld_Ref destination mStack index {0} is out of range [0,{1}).",
+                        dstIdx, mStack.Count));
+            mStack[dstIdx] = obj;
+            *(int*)(frameBase + ip->DstOffset) = obj != null ? dstIdx : -1;
+        }
+
+        void ExecuteNeoStoreByteField(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int dstIdx, objIndex;
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                Unsafe.WriteUnaligned(
+                    ref ins.Primitives[ip->Operand2],
+                    *(byte*)(frameBase + ip->SrcOffset));
+            }
+            else if (ip->Operand4 > 0)
+                Unsafe.WriteUnaligned(
+                    ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
+                    *(byte*)(frameBase + ip->SrcOffset));
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->DstOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                    Unsafe.WriteUnaligned(
+                        ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
+                        *(byte*)(frameBase + ip->SrcOffset));
+                else if (fieldIns != null || obj is NeoValueOwner)
+                    Unsafe.WriteUnaligned(
+                        ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
+                        *(byte*)(frameBase + ip->SrcOffset));
+                else
+                {
+                    clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
+                    CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
+                }
             }
         }
 
-        void ExecuteNeoStoreField(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        void ExecuteNeoStfld_I2(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
         {
-            OpCodeREnum code = ip->Code;
             ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int dstIdx, objIndex;
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                Unsafe.WriteUnaligned(
+                    ref ins.Primitives[ip->Operand2],
+                    *(short*)(frameBase + ip->SrcOffset));
+            }
+            else if (ip->Operand4 > 0)
+                Unsafe.WriteUnaligned(
+                    ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
+                    *(short*)(frameBase + ip->SrcOffset));
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->DstOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                    Unsafe.WriteUnaligned(
+                        ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
+                        *(short*)(frameBase + ip->SrcOffset));
+                else if (fieldIns != null || obj is NeoValueOwner)
+                    Unsafe.WriteUnaligned(
+                        ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
+                        *(short*)(frameBase + ip->SrcOffset));
+                else
+                {
+                    clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
+                    CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
+                }
+            }
+        }
+
+        void ExecuteNeoStfld_U2(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int dstIdx, objIndex;
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                Unsafe.WriteUnaligned(
+                    ref ins.Primitives[ip->Operand2],
+                    *(ushort*)(frameBase + ip->SrcOffset));
+            }
+            else if (ip->Operand4 > 0)
+                Unsafe.WriteUnaligned(
+                    ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
+                    *(ushort*)(frameBase + ip->SrcOffset));
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->DstOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                    Unsafe.WriteUnaligned(
+                        ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
+                        *(ushort*)(frameBase + ip->SrcOffset));
+                else if (fieldIns != null || obj is NeoValueOwner)
+                    Unsafe.WriteUnaligned(
+                        ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
+                        *(ushort*)(frameBase + ip->SrcOffset));
+                else
+                {
+                    clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
+                    CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
+                }
+            }
+        }
+
+        void ExecuteNeoStfld_U4(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int dstIdx, objIndex;
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                Unsafe.WriteUnaligned(
+                    ref ins.Primitives[ip->Operand2],
+                    *(uint*)(frameBase + ip->SrcOffset));
+            }
+            else if (ip->Operand4 > 0)
+                Unsafe.WriteUnaligned(
+                    ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
+                    *(uint*)(frameBase + ip->SrcOffset));
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->DstOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                    Unsafe.WriteUnaligned(
+                        ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
+                        *(uint*)(frameBase + ip->SrcOffset));
+                else if (fieldIns != null || obj is NeoValueOwner)
+                    Unsafe.WriteUnaligned(
+                        ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
+                        *(uint*)(frameBase + ip->SrcOffset));
+                else
+                {
+                    clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
+                    CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
+                }
+            }
+        }
+
+        void ExecuteNeoStfld_I8(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int dstIdx, objIndex;
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                Unsafe.WriteUnaligned(
+                    ref ins.Primitives[ip->Operand2],
+                    *(long*)(frameBase + ip->SrcOffset));
+            }
+            else if (ip->Operand4 > 0)
+                Unsafe.WriteUnaligned(
+                    ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
+                    *(long*)(frameBase + ip->SrcOffset));
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->DstOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                    Unsafe.WriteUnaligned(
+                        ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
+                        *(long*)(frameBase + ip->SrcOffset));
+                else if (fieldIns != null || obj is NeoValueOwner)
+                    Unsafe.WriteUnaligned(
+                        ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
+                        *(long*)(frameBase + ip->SrcOffset));
+                else
+                {
+                    clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
+                    CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
+                }
+            }
+        }
+
+        void ExecuteNeoStfld_U8(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int dstIdx, objIndex;
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                Unsafe.WriteUnaligned(
+                    ref ins.Primitives[ip->Operand2],
+                    *(ulong*)(frameBase + ip->SrcOffset));
+            }
+            else if (ip->Operand4 > 0)
+                Unsafe.WriteUnaligned(
+                    ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
+                    *(ulong*)(frameBase + ip->SrcOffset));
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->DstOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                    Unsafe.WriteUnaligned(
+                        ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
+                        *(ulong*)(frameBase + ip->SrcOffset));
+                else if (fieldIns != null || obj is NeoValueOwner)
+                    Unsafe.WriteUnaligned(
+                        ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
+                        *(ulong*)(frameBase + ip->SrcOffset));
+                else
+                {
+                    clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
+                    CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
+                }
+            }
+        }
+
+        void ExecuteNeoStfld_R4(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int dstIdx, objIndex;
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                Unsafe.WriteUnaligned(
+                    ref ins.Primitives[ip->Operand2],
+                    *(float*)(frameBase + ip->SrcOffset));
+            }
+            else if (ip->Operand4 > 0)
+                Unsafe.WriteUnaligned(
+                    ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
+                    *(float*)(frameBase + ip->SrcOffset));
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->DstOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                    Unsafe.WriteUnaligned(
+                        ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
+                        *(float*)(frameBase + ip->SrcOffset));
+                else if (fieldIns != null || obj is NeoValueOwner)
+                    Unsafe.WriteUnaligned(
+                        ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
+                        *(float*)(frameBase + ip->SrcOffset));
+                else
+                {
+                    clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
+                    CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
+                }
+            }
+        }
+
+        void ExecuteNeoStfld_R8(OpCodeR* ip, byte* frameBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int dstIdx, objIndex;
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                Unsafe.WriteUnaligned(
+                    ref ins.Primitives[ip->Operand2],
+                    *(double*)(frameBase + ip->SrcOffset));
+            }
+            else if (ip->Operand4 > 0)
+                Unsafe.WriteUnaligned(
+                    ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
+                    *(double*)(frameBase + ip->SrcOffset));
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->DstOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                    Unsafe.WriteUnaligned(
+                        ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
+                        *(double*)(frameBase + ip->SrcOffset));
+                else if (fieldIns != null || obj is NeoValueOwner)
+                    Unsafe.WriteUnaligned(
+                        ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
+                        *(double*)(frameBase + ip->SrcOffset));
+                else
+                {
+                    clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
+                    CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
+                }
+            }
+        }
+
+        void ExecuteNeoStfld_Ref(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        {
+            ILTypeInstance fieldIns;
             CLRType clrType;
             object obj;
             int srcIdx, dstIdx, dstRefOffset, targetRef, objIndex;
             NeoValueOwner owner;
-
-            switch (code)
+            srcIdx = *(int*)(frameBase + ip->SrcOffset);
+            object srcObj;
+            if (srcIdx < 0)
+                srcObj = null;
+            else
             {
-                case OpCodeREnum.Stfld_I1:
-                case OpCodeREnum.Stfld_U1:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
-                        Unsafe.WriteUnaligned(
-                            ref ins.Primitives[ip->Operand2],
-                            *(byte*)(frameBase + ip->SrcOffset));
-                    }
-                    else if (ip->Operand4 > 0)
-                        Unsafe.WriteUnaligned(
-                            ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
-                            *(byte*)(frameBase + ip->SrcOffset));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->DstOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
-                                *(byte*)(frameBase + ip->SrcOffset));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
-                                *(byte*)(frameBase + ip->SrcOffset));
-                        else
-                        {
-                            clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
-                            CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
-                        }
-                    }
-                    break;
-                case OpCodeREnum.Stfld_I2:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
-                        Unsafe.WriteUnaligned(
-                            ref ins.Primitives[ip->Operand2],
-                            *(short*)(frameBase + ip->SrcOffset));
-                    }
-                    else if (ip->Operand4 > 0)
-                        Unsafe.WriteUnaligned(
-                            ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
-                            *(short*)(frameBase + ip->SrcOffset));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->DstOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
-                                *(short*)(frameBase + ip->SrcOffset));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
-                                *(short*)(frameBase + ip->SrcOffset));
-                        else
-                        {
-                            clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
-                            CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
-                        }
-                    }
-                    break;
-                case OpCodeREnum.Stfld_U2:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
-                        Unsafe.WriteUnaligned(
-                            ref ins.Primitives[ip->Operand2],
-                            *(ushort*)(frameBase + ip->SrcOffset));
-                    }
-                    else if (ip->Operand4 > 0)
-                        Unsafe.WriteUnaligned(
-                            ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
-                            *(ushort*)(frameBase + ip->SrcOffset));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->DstOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
-                                *(ushort*)(frameBase + ip->SrcOffset));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
-                                *(ushort*)(frameBase + ip->SrcOffset));
-                        else
-                        {
-                            clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
-                            CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
-                        }
-                    }
-                    break;
-                case OpCodeREnum.Stfld_I4:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
-                        Unsafe.WriteUnaligned(
-                            ref ins.Primitives[ip->Operand2],
-                            *(int*)(frameBase + ip->SrcOffset));
-                    }
-                    else if (ip->Operand4 > 0)
-                        Unsafe.WriteUnaligned(
-                            ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
-                            *(int*)(frameBase + ip->SrcOffset));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->DstOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
-                                *(int*)(frameBase + ip->SrcOffset));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
-                                *(int*)(frameBase + ip->SrcOffset));
-                        else
-                        {
-                            clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
-                            CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
-                        }
-                    }
-                    break;
-                case OpCodeREnum.Stfld_U4:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
-                        Unsafe.WriteUnaligned(
-                            ref ins.Primitives[ip->Operand2],
-                            *(uint*)(frameBase + ip->SrcOffset));
-                    }
-                    else if (ip->Operand4 > 0)
-                        Unsafe.WriteUnaligned(
-                            ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
-                            *(uint*)(frameBase + ip->SrcOffset));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->DstOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
-                                *(uint*)(frameBase + ip->SrcOffset));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
-                                *(uint*)(frameBase + ip->SrcOffset));
-                        else
-                        {
-                            clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
-                            CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
-                        }
-                    }
-                    break;
-                case OpCodeREnum.Stfld_I8:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
-                        Unsafe.WriteUnaligned(
-                            ref ins.Primitives[ip->Operand2],
-                            *(long*)(frameBase + ip->SrcOffset));
-                    }
-                    else if (ip->Operand4 > 0)
-                        Unsafe.WriteUnaligned(
-                            ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
-                            *(long*)(frameBase + ip->SrcOffset));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->DstOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
-                                *(long*)(frameBase + ip->SrcOffset));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
-                                *(long*)(frameBase + ip->SrcOffset));
-                        else
-                        {
-                            clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
-                            CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
-                        }
-                    }
-                    break;
-                case OpCodeREnum.Stfld_U8:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
-                        Unsafe.WriteUnaligned(
-                            ref ins.Primitives[ip->Operand2],
-                            *(ulong*)(frameBase + ip->SrcOffset));
-                    }
-                    else if (ip->Operand4 > 0)
-                        Unsafe.WriteUnaligned(
-                            ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
-                            *(ulong*)(frameBase + ip->SrcOffset));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->DstOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
-                                *(ulong*)(frameBase + ip->SrcOffset));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
-                                *(ulong*)(frameBase + ip->SrcOffset));
-                        else
-                        {
-                            clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
-                            CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
-                        }
-                    }
-                    break;
-                case OpCodeREnum.Stfld_R4:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
-                        Unsafe.WriteUnaligned(
-                            ref ins.Primitives[ip->Operand2],
-                            *(float*)(frameBase + ip->SrcOffset));
-                    }
-                    else if (ip->Operand4 > 0)
-                        Unsafe.WriteUnaligned(
-                            ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
-                            *(float*)(frameBase + ip->SrcOffset));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->DstOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
-                                *(float*)(frameBase + ip->SrcOffset));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
-                                *(float*)(frameBase + ip->SrcOffset));
-                        else
-                        {
-                            clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
-                            CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
-                        }
-                    }
-                    break;
-                case OpCodeREnum.Stfld_R8:
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
-                        Unsafe.WriteUnaligned(
-                            ref ins.Primitives[ip->Operand2],
-                            *(double*)(frameBase + ip->SrcOffset));
-                    }
-                    else if (ip->Operand4 > 0)
-                        Unsafe.WriteUnaligned(
-                            ref *(byte*)(frameBase + ip->DstOffset + ip->Operand2),
-                            *(double*)(frameBase + ip->SrcOffset));
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->DstOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
-                                *(double*)(frameBase + ip->SrcOffset));
-                        else if (fieldIns != null || obj is NeoValueOwner)
-                            Unsafe.WriteUnaligned(
-                                ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
-                                *(double*)(frameBase + ip->SrcOffset));
-                        else
-                        {
-                            clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
-                            CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
-                        }
-                    }
-                    break;
-                case OpCodeREnum.Stfld_Ref:
-                    srcIdx = *(int*)(frameBase + ip->SrcOffset);
-                    object srcObj;
-                    if (srcIdx < 0)
-                        srcObj = null;
-                    else
-                    {
-                        if (srcIdx >= mStack.Count)
-                            throw new InvalidProgramException(
-                                string.Format("Neo Stfld_Ref source mStack index {0} is out of range [0,{1}).",
-                                    srcIdx, mStack.Count));
-                        srcObj = mStack[srcIdx];
-                    }
-                    if (ip->Operand4 == OpCodeR.ILHeapReceiver)
-                        GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset)).ManagedObjects[ip->Operand3] = srcObj;
-                    else if (ip->Operand4 > 0)
-                    {
-                        // inline direct: struct.RefOffset + 1
-                        dstIdx = frameRefBase + (ip->Operand4 - 1) + ip->Operand3;
-                        if (dstIdx < 0 || dstIdx >= mStack.Count)
-                            throw new InvalidProgramException(
-                                string.Format("Neo Stfld_Ref inline destination mStack index {0} is out of range [0,{1}).",
-                                    dstIdx, mStack.Count));
-                        mStack[dstIdx] = srcObj;
-                        *(int*)(frameBase + ip->DstOffset + ip->Operand2) =
-                            srcObj != null ? dstIdx : -1;
-                    }
-                    else if (ip->Operand4 < 0)
-                    {
-                        // Ref-Slot receiver: -1 - structRefOffset
-                        dstRefOffset = -1 - ip->Operand4;
-                        ResolveFieldReceiver(
-                            frameBase + ip->DstOffset, ip->Operand4, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                        {
-                            targetRef = FrameReferenceIndex(dstIdx) + ip->Operand3;
-                            mStack[targetRef] = srcObj;
-                            Unsafe.WriteUnaligned(ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2), srcObj == null ? -1 : targetRef);
-                        }
-                        else if (fieldIns != null)
-                        {
-                            targetRef = ReferenceOffset(fieldIns.Type, dstIdx, fieldIns is ILTypeStaticInstance) + ip->Operand3;
-                            fieldIns.ManagedObjects[targetRef] = srcObj;
-                            Unsafe.WriteUnaligned(ref ResolveNeoILTarget(fieldIns, dstIdx + ip->Operand2),
-                                srcObj == null ? -1 : targetRef);
-                        }
-                        else if ((owner = obj as NeoValueOwner) != null)
-                        {
-                            targetRef = ReferenceOffset(owner.Type, dstIdx) + ip->Operand3;
-                            owner.References[targetRef] = srcObj;
-                            Unsafe.WriteUnaligned(ref owner.Bytes[dstIdx + ip->Operand2], srcObj == null ? -1 : targetRef);
-                        }
-                        else
-                        {
-                            clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
-                            CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
-                        }
-                    }
-                    else
-                    {
-                        ResolveFieldReceiver(
-                            frameBase + ip->DstOffset, 0, mStack,
-                            out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
-                        if (fieldIns != null)
-                            fieldIns.ManagedObjects[ip->Operand3] =
-                                srcIdx >= 0 ? mStack[srcIdx] : null;
-                        else
-                        {
-                            clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
-                            CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
-                        }
-                    }
-                    break;
-                default:
-                    throw new InvalidProgramException($"Unexpected Neo opcode {code}.");
+                if (srcIdx >= mStack.Count)
+                    throw new InvalidProgramException(
+                        string.Format("Neo Stfld_Ref source mStack index {0} is out of range [0,{1}).",
+                            srcIdx, mStack.Count));
+                srcObj = mStack[srcIdx];
+            }
+            if (ip->Operand4 == OpCodeR.ILHeapReceiver)
+                GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset)).ManagedObjects[ip->Operand3] = srcObj;
+            else if (ip->Operand4 > 0)
+            {
+                // inline direct: struct.RefOffset + 1
+                dstIdx = frameRefBase + (ip->Operand4 - 1) + ip->Operand3;
+                if (dstIdx < 0 || dstIdx >= mStack.Count)
+                    throw new InvalidProgramException(
+                        string.Format("Neo Stfld_Ref inline destination mStack index {0} is out of range [0,{1}).",
+                            dstIdx, mStack.Count));
+                mStack[dstIdx] = srcObj;
+                *(int*)(frameBase + ip->DstOffset + ip->Operand2) =
+                    srcObj != null ? dstIdx : -1;
+            }
+            else if (ip->Operand4 < 0)
+            {
+                // Ref-Slot receiver: -1 - structRefOffset
+                dstRefOffset = -1 - ip->Operand4;
+                ResolveFieldReceiver(
+                    frameBase + ip->DstOffset, ip->Operand4, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                {
+                    targetRef = FrameReferenceIndex(dstIdx) + ip->Operand3;
+                    mStack[targetRef] = srcObj;
+                    Unsafe.WriteUnaligned(ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2), srcObj == null ? -1 : targetRef);
+                }
+                else if (fieldIns != null)
+                {
+                    targetRef = ReferenceOffset(fieldIns.Type, dstIdx, fieldIns is ILTypeStaticInstance) + ip->Operand3;
+                    fieldIns.ManagedObjects[targetRef] = srcObj;
+                    Unsafe.WriteUnaligned(ref ResolveNeoILTarget(fieldIns, dstIdx + ip->Operand2),
+                        srcObj == null ? -1 : targetRef);
+                }
+                else if ((owner = obj as NeoValueOwner) != null)
+                {
+                    targetRef = ReferenceOffset(owner.Type, dstIdx) + ip->Operand3;
+                    owner.References[targetRef] = srcObj;
+                    Unsafe.WriteUnaligned(ref owner.Bytes[dstIdx + ip->Operand2], srcObj == null ? -1 : targetRef);
+                }
+                else
+                {
+                    clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
+                    CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
+                }
+            }
+            else
+            {
+                ResolveFieldReceiver(
+                    frameBase + ip->DstOffset, 0, mStack,
+                    out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
+                if (fieldIns != null)
+                    fieldIns.ManagedObjects[ip->Operand3] =
+                        srcIdx >= 0 ? mStack[srcIdx] : null;
+                else
+                {
+                    clrType.AssignFieldFromNeoFrame(FieldHash(clrType, ip->Operand2), ref obj, this, frameBase + ip->SrcOffset, mStack);
+                    CommitFieldReceiver(mStack, objIndex, dstIdx, obj);
+                }
             }
         }
 
-        void ExecuteNeoValueField(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        void ExecuteNeoLdfld_Value(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
         {
-            OpCodeREnum code = ip->Code;
             IType t;
             ILTypeInstance ins, fieldIns;
             CLRType clrType;
             object obj;
             int sz, refCnt, srcIdx, dstIdx, srcRefOffset, dstRefOffset, hash, objIndex;
             NeoValueOwner owner;
-
-            switch (code)
+            sz = ip->Operand;
+            srcRefOffset = ip->Operand2 & 0xFFFF;
+            srcIdx = (ip->Operand2 >> 16) & 0xFFFF;
+            dstRefOffset = ip->Operand3 & 0xFFFF;
+            refCnt = (ip->Operand3 >> 16) & 0xFFFF;
+            if (ip->Operand4 > 0)
             {
-                case OpCodeREnum.Ldfld_Value:
-                    sz = ip->Operand;
-                    srcRefOffset = ip->Operand2 & 0xFFFF;
-                    srcIdx = (ip->Operand2 >> 16) & 0xFFFF;
-                    dstRefOffset = ip->Operand3 & 0xFFFF;
-                    refCnt = (ip->Operand3 >> 16) & 0xFFFF;
-                    if (ip->Operand4 > 0)
-                    {
-                        // inline direct: dst struct.RefOffset + 1
-                        dstIdx = ip->Operand4 - 1;
-                        if (sz > 0)
-                            Unsafe.CopyBlockUnaligned(
-                                ref *(byte*)(frameBase + ip->DstOffset),
-                                ref *(byte*)(frameBase + ip->SrcOffset + srcRefOffset),
-                                (uint)sz);
-                        if (refCnt > 0)
-                            mStack.CopyTo(frameRefBase + dstIdx + dstRefOffset, mStack, frameRefBase + srcIdx, refCnt);
-                    }
-                    else if (ip->Operand4 < 0)
-                    {
-                        // Ref-Slot receiver: -1 - structRefOffset
-                        dstIdx = -1 - ip->Operand4;
-                        ResolveFieldReceiver(
-                            frameBase + ip->SrcOffset, ip->Operand4, mStack,
-                            out objIndex, out dstRefOffset, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                        {
-                            // FRAME_REF: primitive block copy + ref-region 定位
-                            if (sz > 0)
-                                Unsafe.CopyBlockUnaligned(
-                                    ref *(byte*)(frameBase + ip->DstOffset),
-                                    ref ResolveNeoFrameTarget(stackBase, dstRefOffset + srcRefOffset),
-                                    (uint)sz);
-                            if (refCnt > 0)
-                                mStack.CopyTo(FrameReferenceIndex(dstRefOffset) + (ip->Operand3 & 0xFFFF), mStack, frameRefBase + srcIdx, refCnt);
-                        }
-                        else if (fieldIns != null)
-                        {
+                // inline direct: dst struct.RefOffset + 1
+                dstIdx = ip->Operand4 - 1;
+                if (sz > 0)
+                    Unsafe.CopyBlockUnaligned(
+                        ref *(byte*)(frameBase + ip->DstOffset),
+                        ref *(byte*)(frameBase + ip->SrcOffset + srcRefOffset),
+                        (uint)sz);
+                if (refCnt > 0)
+                    mStack.CopyTo(frameRefBase + dstIdx + dstRefOffset, mStack, frameRefBase + srcIdx, refCnt);
+            }
+            else if (ip->Operand4 < 0)
+            {
+                // Ref-Slot receiver: -1 - structRefOffset
+                dstIdx = -1 - ip->Operand4;
+                ResolveFieldReceiver(
+                    frameBase + ip->SrcOffset, ip->Operand4, mStack,
+                    out objIndex, out dstRefOffset, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                {
+                    // FRAME_REF: primitive block copy + ref-region 定位
+                    if (sz > 0)
+                        Unsafe.CopyBlockUnaligned(
+                            ref *(byte*)(frameBase + ip->DstOffset),
+                            ref ResolveNeoFrameTarget(stackBase, dstRefOffset + srcRefOffset),
+                            (uint)sz);
+                    if (refCnt > 0)
+                        mStack.CopyTo(FrameReferenceIndex(dstRefOffset) + (ip->Operand3 & 0xFFFF), mStack, frameRefBase + srcIdx, refCnt);
+                }
+                else if (fieldIns != null)
+                {
 
-                            if (sz > 0)
-                                Unsafe.CopyBlockUnaligned(
-                                    ref *(byte*)(frameBase + ip->DstOffset),
-                                    ref ResolveNeoILTarget(fieldIns, dstRefOffset + srcRefOffset),
-                                    (uint)sz);
-                            if (refCnt > 0)
-                                fieldIns.ManagedObjects.CopyTo(ReferenceOffset(fieldIns.Type, dstRefOffset, fieldIns is ILTypeStaticInstance) + (ip->Operand3 & 0xFFFF), mStack, frameRefBase + srcIdx, refCnt);
-                        }
-                        else if ((owner = obj as NeoValueOwner) != null)
-                        {
-                            if (sz > 0)
-                                Unsafe.CopyBlockUnaligned(ref *(frameBase + ip->DstOffset),
-                                    ref owner.Bytes[dstRefOffset + srcRefOffset], (uint)sz);
-                            if (refCnt > 0)
-                                owner.References.CopyTo(ReferenceOffset(owner.Type, dstRefOffset) + (ip->Operand3 & 0xFFFF),
-                                    mStack, frameRefBase + srcIdx, refCnt);
-                        }
-                        else
-                        {
-                            hash = FieldHash(clrType, srcRefOffset);
-                            t = AppDomain.GetType(clrType.Fields[hash].FieldType);
-                            WriteValue(frameBase + ip->DstOffset, t, clrType.GetFieldValue(hash, obj), mStack, frameRefBase + srcIdx);
-                        }
-                    }
-                    else
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
-                        if (sz > 0)
-                            Unsafe.CopyBlockUnaligned(
-                                ref *(byte*)(frameBase + ip->DstOffset),
-                                ref ResolveNeoILTarget(ins, srcRefOffset),
-                                (uint)sz);
-                        if (refCnt > 0)
-                            ins.ManagedObjects.CopyTo(dstRefOffset, mStack, frameRefBase + srcIdx, refCnt);
-                    }
-                    break;
-                case OpCodeREnum.Stfld_Value:
-                    sz = ip->Operand;
-                    srcRefOffset = ip->Operand2 & 0xFFFF;
-                    srcIdx = (ip->Operand2 >> 16) & 0xFFFF;
-                    dstRefOffset = ip->Operand3 & 0xFFFF;
-                    refCnt = (ip->Operand3 >> 16) & 0xFFFF;
-                    if (ip->Operand4 > 0)
-                    {
-                        // inline direct: receiver struct.RefOffset + 1
-                        dstIdx = ip->Operand4 - 1;
-                        if (sz > 0)
-                            Unsafe.CopyBlockUnaligned(
-                                ref *(byte*)(frameBase + ip->DstOffset + srcRefOffset),
-                                ref *(byte*)(frameBase + ip->SrcOffset),
-                                (uint)sz);
-                        if (refCnt > 0)
-                            mStack.CopyTo(frameRefBase + srcIdx, mStack, frameRefBase + dstIdx + dstRefOffset, refCnt);
-                    }
-                    else if (ip->Operand4 < 0)
-                    {
-                        // Ref-Slot receiver: -1 - structRefOffset
-                        dstIdx = -1 - ip->Operand4;
-                        ResolveFieldReceiver(
-                            frameBase + ip->DstOffset, ip->Operand4, mStack,
-                            out objIndex, out dstRefOffset, out obj, out fieldIns, out clrType);
-                        if (objIndex == -1)
-                        {
-                            if (sz > 0)
-                                Unsafe.CopyBlockUnaligned(
-                                    ref ResolveNeoFrameTarget(stackBase, dstRefOffset + srcRefOffset),
-                                    ref *(byte*)(frameBase + ip->SrcOffset),
-                                    (uint)sz);
-                            if (refCnt > 0)
-                                mStack.CopyTo(frameRefBase + srcIdx, mStack, FrameReferenceIndex(dstRefOffset) + (ip->Operand3 & 0xFFFF), refCnt);
-                        }
-                        else if (fieldIns != null)
-                        {
-
-                            if (sz > 0)
-                                Unsafe.CopyBlockUnaligned(
-                                    ref ResolveNeoILTarget(fieldIns, dstRefOffset + srcRefOffset),
-                                    ref *(byte*)(frameBase + ip->SrcOffset),
-                                    (uint)sz);
-                            if (refCnt > 0)
-                                mStack.CopyTo(frameRefBase + srcIdx, fieldIns.ManagedObjects, ReferenceOffset(fieldIns.Type, dstRefOffset, fieldIns is ILTypeStaticInstance) + (ip->Operand3 & 0xFFFF), refCnt);
-                        }
-                        else if ((owner = obj as NeoValueOwner) != null)
-                        {
-                            if (sz > 0)
-                                Unsafe.CopyBlockUnaligned(ref owner.Bytes[dstRefOffset + srcRefOffset],
-                                    ref *(frameBase + ip->SrcOffset), (uint)sz);
-                            if (refCnt > 0)
-                                mStack.CopyTo(frameRefBase + srcIdx, owner.References,
-                                    ReferenceOffset(owner.Type, dstRefOffset) + (ip->Operand3 & 0xFFFF), refCnt);
-                        }
-                        else
-                        {
-                            hash = FieldHash(clrType, srcRefOffset);
-                            t = AppDomain.GetType(clrType.Fields[hash].FieldType);
-                            clrType.SetFieldValue(hash, ref obj, ReadValue(frameBase + ip->SrcOffset, t, mStack, frameRefBase + srcIdx));
-                            CommitFieldReceiver(mStack, objIndex, dstRefOffset, obj);
-                        }
-                    }
-                    else
-                    {
-                        ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
-                        if (sz > 0)
-                            Unsafe.CopyBlockUnaligned(
-                                ref ResolveNeoILTarget(ins, srcRefOffset),
-                                ref *(byte*)(frameBase + ip->SrcOffset),
-                                (uint)sz);
-                        if (refCnt > 0)
-                            mStack.CopyTo(frameRefBase + srcIdx, ins.ManagedObjects, dstRefOffset, refCnt);
-                    }
-                    break;
-                default:
-                    throw new InvalidProgramException($"Unexpected Neo opcode {code}.");
+                    if (sz > 0)
+                        Unsafe.CopyBlockUnaligned(
+                            ref *(byte*)(frameBase + ip->DstOffset),
+                            ref ResolveNeoILTarget(fieldIns, dstRefOffset + srcRefOffset),
+                            (uint)sz);
+                    if (refCnt > 0)
+                        fieldIns.ManagedObjects.CopyTo(ReferenceOffset(fieldIns.Type, dstRefOffset, fieldIns is ILTypeStaticInstance) + (ip->Operand3 & 0xFFFF), mStack, frameRefBase + srcIdx, refCnt);
+                }
+                else if ((owner = obj as NeoValueOwner) != null)
+                {
+                    if (sz > 0)
+                        Unsafe.CopyBlockUnaligned(ref *(frameBase + ip->DstOffset),
+                            ref owner.Bytes[dstRefOffset + srcRefOffset], (uint)sz);
+                    if (refCnt > 0)
+                        owner.References.CopyTo(ReferenceOffset(owner.Type, dstRefOffset) + (ip->Operand3 & 0xFFFF),
+                            mStack, frameRefBase + srcIdx, refCnt);
+                }
+                else
+                {
+                    hash = FieldHash(clrType, srcRefOffset);
+                    t = AppDomain.GetType(clrType.Fields[hash].FieldType);
+                    WriteValue(frameBase + ip->DstOffset, t, clrType.GetFieldValue(hash, obj), mStack, frameRefBase + srcIdx);
+                }
+            }
+            else
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset));
+                if (sz > 0)
+                    Unsafe.CopyBlockUnaligned(
+                        ref *(byte*)(frameBase + ip->DstOffset),
+                        ref ResolveNeoILTarget(ins, srcRefOffset),
+                        (uint)sz);
+                if (refCnt > 0)
+                    ins.ManagedObjects.CopyTo(dstRefOffset, mStack, frameRefBase + srcIdx, refCnt);
             }
         }
 
-        void ExecuteNeoUnbox(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        void ExecuteNeoStfld_Value(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
         {
-            OpCodeREnum code = ip->Code;
+            IType t;
+            ILTypeInstance ins, fieldIns;
+            CLRType clrType;
+            object obj;
+            int sz, refCnt, srcIdx, dstIdx, srcRefOffset, dstRefOffset, hash, objIndex;
+            NeoValueOwner owner;
+            sz = ip->Operand;
+            srcRefOffset = ip->Operand2 & 0xFFFF;
+            srcIdx = (ip->Operand2 >> 16) & 0xFFFF;
+            dstRefOffset = ip->Operand3 & 0xFFFF;
+            refCnt = (ip->Operand3 >> 16) & 0xFFFF;
+            if (ip->Operand4 > 0)
+            {
+                // inline direct: receiver struct.RefOffset + 1
+                dstIdx = ip->Operand4 - 1;
+                if (sz > 0)
+                    Unsafe.CopyBlockUnaligned(
+                        ref *(byte*)(frameBase + ip->DstOffset + srcRefOffset),
+                        ref *(byte*)(frameBase + ip->SrcOffset),
+                        (uint)sz);
+                if (refCnt > 0)
+                    mStack.CopyTo(frameRefBase + srcIdx, mStack, frameRefBase + dstIdx + dstRefOffset, refCnt);
+            }
+            else if (ip->Operand4 < 0)
+            {
+                // Ref-Slot receiver: -1 - structRefOffset
+                dstIdx = -1 - ip->Operand4;
+                ResolveFieldReceiver(
+                    frameBase + ip->DstOffset, ip->Operand4, mStack,
+                    out objIndex, out dstRefOffset, out obj, out fieldIns, out clrType);
+                if (objIndex == -1)
+                {
+                    if (sz > 0)
+                        Unsafe.CopyBlockUnaligned(
+                            ref ResolveNeoFrameTarget(stackBase, dstRefOffset + srcRefOffset),
+                            ref *(byte*)(frameBase + ip->SrcOffset),
+                            (uint)sz);
+                    if (refCnt > 0)
+                        mStack.CopyTo(frameRefBase + srcIdx, mStack, FrameReferenceIndex(dstRefOffset) + (ip->Operand3 & 0xFFFF), refCnt);
+                }
+                else if (fieldIns != null)
+                {
+
+                    if (sz > 0)
+                        Unsafe.CopyBlockUnaligned(
+                            ref ResolveNeoILTarget(fieldIns, dstRefOffset + srcRefOffset),
+                            ref *(byte*)(frameBase + ip->SrcOffset),
+                            (uint)sz);
+                    if (refCnt > 0)
+                        mStack.CopyTo(frameRefBase + srcIdx, fieldIns.ManagedObjects, ReferenceOffset(fieldIns.Type, dstRefOffset, fieldIns is ILTypeStaticInstance) + (ip->Operand3 & 0xFFFF), refCnt);
+                }
+                else if ((owner = obj as NeoValueOwner) != null)
+                {
+                    if (sz > 0)
+                        Unsafe.CopyBlockUnaligned(ref owner.Bytes[dstRefOffset + srcRefOffset],
+                            ref *(frameBase + ip->SrcOffset), (uint)sz);
+                    if (refCnt > 0)
+                        mStack.CopyTo(frameRefBase + srcIdx, owner.References,
+                            ReferenceOffset(owner.Type, dstRefOffset) + (ip->Operand3 & 0xFFFF), refCnt);
+                }
+                else
+                {
+                    hash = FieldHash(clrType, srcRefOffset);
+                    t = AppDomain.GetType(clrType.Fields[hash].FieldType);
+                    clrType.SetFieldValue(hash, ref obj, ReadValue(frameBase + ip->SrcOffset, t, mStack, frameRefBase + srcIdx));
+                    CommitFieldReceiver(mStack, objIndex, dstRefOffset, obj);
+                }
+            }
+            else
+            {
+                ins = GetNeoILInstance(mStack, *(int*)(frameBase + ip->DstOffset));
+                if (sz > 0)
+                    Unsafe.CopyBlockUnaligned(
+                        ref ResolveNeoILTarget(ins, srcRefOffset),
+                        ref *(byte*)(frameBase + ip->SrcOffset),
+                        (uint)sz);
+                if (refCnt > 0)
+                    mStack.CopyTo(frameRefBase + srcIdx, ins.ManagedObjects, dstRefOffset, refCnt);
+            }
+        }
+
+        void ExecuteNeoUnbox_NullableFrame(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        {
+            {
+                var nullable = (CLRType)AppDomain.GetType(ip->Operand);
+                int sourceIndex = *(int*)(frameBase + ip->SrcOffset);
+                byte* value = frameBase + ip->Operand2;
+                WriteNullable(value, nullable, sourceIndex >= 0 ? mStack[sourceIndex] : null,
+                    mStack, frameRefBase + ip->Operand3);
+                *(int*)(frameBase + ip->DstOffset) = -1;
+                *(int*)(frameBase + ip->DstOffset + 4) = (int)(value - stackBase);
+            }
+        }
+
+        void ExecuteNeoUnbox(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
+        {
             IType t;
             ILType ilType;
             ILTypeInstance ins;
@@ -4834,141 +5135,121 @@ namespace ILRuntime.Runtime.Intepreter
             object obj;
             int sz, srcIdx, dstIdx, dstRefOffset;
             NeoValueOwner owner;
-
-            switch (code)
+            dstRefOffset = ip->Operand3;
+            t = AppDomain.GetType(ip->Operand);
+            if (t == null)
+                throw new NullReferenceException();
+            srcIdx = *(int*)(frameBase + ip->SrcOffset);
+            obj = srcIdx >= 0 ? mStack[srcIdx] : null;
+            if (t is CLRType { IsNeoNullable: true } unboxedNullable)
             {
-                case OpCodeREnum.Unbox_NullableFrame:
+                if (ip->Code == OpCodeREnum.Unbox_Any)
+                    WriteNullable(frameBase + ip->DstOffset, unboxedNullable, obj, mStack, frameRefBase + dstRefOffset);
+                else
+                {
+                    owner = new NeoValueOwner(unboxedNullable, unboxedNullable.NeoValueLayout);
+                    fixed (byte* bytes = owner.Bytes)
+                        WriteNullable(bytes, unboxedNullable, obj, owner.References, 0);
+                    int anchor = frameRefBase + dstRefOffset;
+                    mStack[anchor] = owner;
+                    *(int*)(frameBase + ip->DstOffset) = anchor;
+                    *(int*)(frameBase + ip->DstOffset + 4) = 0;
+                }
+                return;
+            }
+            if (ip->Code == OpCodeREnum.Unbox_Any && !t.IsValueType)
+            {
+                if (obj == null)
+                {
+                    dstIdx = frameRefBase + dstRefOffset;
+                    mStack[dstIdx] = null;
+                    *(int*)(frameBase + ip->DstOffset) = -1;
+                    return;
+                }
+                bool referenceMatch = obj is ILTypeInstance referenceInstance
+                    ? referenceInstance.CanAssignTo(t)
+                    : t.TypeForCLR.IsAssignableFrom(obj.GetType());
+                if (!referenceMatch)
+                    throw new InvalidCastException();
+                dstIdx = frameRefBase + dstRefOffset;
+                mStack[dstIdx] = obj;
+                *(int*)(frameBase + ip->DstOffset) = dstIdx;
+                return;
+            }
+            if (obj == null)
+                throw new NullReferenceException();
+            ilType = t as ILType;
+            if (ilType != null)
+            {
+                ins = obj as ILTypeInstance;
+                if (ins == null)
+                    throw new InvalidCastException();
+                if (ilType.IsEnum)
+                {
+                    sz = AppDomain.GetPrimitiveSize(ilType.FieldTypes[0]);
+                    if (sz > 0)
                     {
-                        var nullable = (CLRType)AppDomain.GetType(ip->Operand);
-                        int sourceIndex = *(int*)(frameBase + ip->SrcOffset);
-                        byte* value = frameBase + ip->Operand2;
-                        WriteNullable(value, nullable, sourceIndex >= 0 ? mStack[sourceIndex] : null,
-                            mStack, frameRefBase + ip->Operand3);
-                        *(int*)(frameBase + ip->DstOffset) = -1;
-                        *(int*)(frameBase + ip->DstOffset + 4) = (int)(value - stackBase);
+                        ref byte srcP = ref MemoryMarshal.GetReference(ins.Primitives.AsSpan());
+                        Unsafe.CopyBlock(ref *(frameBase + ip->DstOffset), ref srcP, (uint)sz);
                     }
-                    break;
-                case OpCodeREnum.Unbox:
-                case OpCodeREnum.Unbox_Any:
-                    dstRefOffset = ip->Operand3;
-                    t = AppDomain.GetType(ip->Operand);
-                    if (t == null)
-                        throw new NullReferenceException();
-                    srcIdx = *(int*)(frameBase + ip->SrcOffset);
-                    obj = srcIdx >= 0 ? mStack[srcIdx] : null;
-                    if (t is CLRType { IsNeoNullable: true } unboxedNullable)
+                }
+                else if (ilType.IsPrimitive)
+                {
+                    sz = AppDomain.GetPrimitiveSize(ilType);
+                    if (sz > 0 && ins.Primitives != null)
                     {
-                        if (code == OpCodeREnum.Unbox_Any)
-                            WriteNullable(frameBase + ip->DstOffset, unboxedNullable, obj, mStack, frameRefBase + dstRefOffset);
-                        else
-                        {
-                            owner = new NeoValueOwner(unboxedNullable, unboxedNullable.NeoValueLayout);
-                            fixed (byte* bytes = owner.Bytes)
-                                WriteNullable(bytes, unboxedNullable, obj, owner.References, 0);
-                            int anchor = frameRefBase + dstRefOffset;
-                            mStack[anchor] = owner;
-                            *(int*)(frameBase + ip->DstOffset) = anchor;
-                            *(int*)(frameBase + ip->DstOffset + 4) = 0;
-                        }
-                        break;
+                        ref byte srcP = ref MemoryMarshal.GetReference(ins.Primitives.AsSpan());
+                        Unsafe.CopyBlock(ref *(frameBase + ip->DstOffset), ref srcP, (uint)sz);
                     }
-                    if (code == OpCodeREnum.Unbox_Any && !t.IsValueType)
-                    {
-                        if (obj == null)
-                        {
-                            dstIdx = frameRefBase + dstRefOffset;
-                            mStack[dstIdx] = null;
-                            *(int*)(frameBase + ip->DstOffset) = -1;
-                            break;
-                        }
-                        bool referenceMatch = obj is ILTypeInstance referenceInstance
-                            ? referenceInstance.CanAssignTo(t)
-                            : t.TypeForCLR.IsAssignableFrom(obj.GetType());
-                        if (!referenceMatch)
-                            throw new InvalidCastException();
-                        dstIdx = frameRefBase + dstRefOffset;
-                        mStack[dstIdx] = obj;
-                        *(int*)(frameBase + ip->DstOffset) = dstIdx;
-                        break;
-                    }
-                    if (obj == null)
-                        throw new NullReferenceException();
-                    ilType = t as ILType;
-                    if (ilType != null)
-                    {
-                        ins = obj as ILTypeInstance;
-                        if (ins == null)
-                            throw new InvalidCastException();
-                        if (ilType.IsEnum)
-                        {
-                            sz = AppDomain.GetPrimitiveSize(ilType.FieldTypes[0]);
-                            if (sz > 0)
-                            {
-                                ref byte srcP = ref MemoryMarshal.GetReference(ins.Primitives.AsSpan());
-                                Unsafe.CopyBlock(ref *(frameBase + ip->DstOffset), ref srcP, (uint)sz);
-                            }
-                        }
-                        else if (ilType.IsPrimitive)
-                        {
-                            sz = AppDomain.GetPrimitiveSize(ilType);
-                            if (sz > 0 && ins.Primitives != null)
-                            {
-                                ref byte srcP = ref MemoryMarshal.GetReference(ins.Primitives.AsSpan());
-                                Unsafe.CopyBlock(ref *(frameBase + ip->DstOffset), ref srcP, (uint)sz);
-                            }
-                        }
-                        else if (ilType.IsValueType)
-                        {
-                            CopyILToFrame(ins,
-                                          frameBase, ip->DstOffset, dstRefOffset,
-                                          ilType.TotalPrimitiveSize, ilType.TotalReferenceCount,
-                                          mStack, frameRefBase);
-                        }
-                        else
-                        {
-                            throw new InvalidCastException();
-                        }
-                    }
-                    else
-                    {
-                        // CLR value type Unbox / Unbox_Any. Dispatch by StructStorage classification.
-                        clrType = t as CLRType;
-                        if (clrType == null)
-                            throw new NotImplementedException("Neo Unbox on non-IL, non-CLRType target.");
-                        // Type check: the boxed CLR object must be assignable to the requested type.
-                        var enumValue = obj as ILEnumTypeInstance;
-                        if (enumValue != null && enumValue.Type.FieldTypes[0] == clrType)
-                        {
-                            fixed (byte* data = enumValue.Primitives)
-                                Unsafe.CopyBlockUnaligned(frameBase + ip->DstOffset, data, (uint)enumValue.Primitives.Length);
-                            break;
-                        }
-                        if (!clrType.TypeForCLR.IsInstanceOfType(obj))
-                            throw new InvalidCastException();
-                        if (clrType.IsPrimitive)
-                        {
-                            WriteNeoPrimitive(frameBase + ip->DstOffset, clrType, obj);
-                        }
-                        else if (clrType.StructStorage == ILRuntime.CLR.TypeSystem.StructStorage.Inline)
-                        {
-                            // Framework-uniform boxed → Inline: iterate declared fields, read each
-                            // from the boxed CLR object via reflection, write into the frame view.
-                            CopyBoxedClrObjectToFrame(obj, clrType,
-                                                      frameBase + ip->DstOffset,
-                                                      mStack, frameRefBase + dstRefOffset);
-                        }
-                        else
-                        {
-                            // Boxed storage: propagate the mStack index to the destination slot.
-                            // The destination frame slot is (4-byte mStack index, 1 ref slot).
-                            dstIdx = frameRefBase + dstRefOffset;
-                            mStack[dstIdx] = obj;
-                            *(int*)(frameBase + ip->DstOffset) = dstIdx;
-                        }
-                    }
-                    break;
-                default:
-                    throw new InvalidProgramException($"Unexpected Neo opcode {code}.");
+                }
+                else if (ilType.IsValueType)
+                {
+                    CopyILToFrame(ins,
+                                  frameBase, ip->DstOffset, dstRefOffset,
+                                  ilType.TotalPrimitiveSize, ilType.TotalReferenceCount,
+                                  mStack, frameRefBase);
+                }
+                else
+                {
+                    throw new InvalidCastException();
+                }
+            }
+            else
+            {
+                // CLR value type Unbox / Unbox_Any. Dispatch by StructStorage classification.
+                clrType = t as CLRType;
+                if (clrType == null)
+                    throw new NotImplementedException("Neo Unbox on non-IL, non-CLRType target.");
+                // Type check: the boxed CLR object must be assignable to the requested type.
+                var enumValue = obj as ILEnumTypeInstance;
+                if (enumValue != null && enumValue.Type.FieldTypes[0] == clrType)
+                {
+                    fixed (byte* data = enumValue.Primitives)
+                        Unsafe.CopyBlockUnaligned(frameBase + ip->DstOffset, data, (uint)enumValue.Primitives.Length);
+                    return;
+                }
+                if (!clrType.TypeForCLR.IsInstanceOfType(obj))
+                    throw new InvalidCastException();
+                if (clrType.IsPrimitive)
+                {
+                    WriteNeoPrimitive(frameBase + ip->DstOffset, clrType, obj);
+                }
+                else if (clrType.StructStorage == ILRuntime.CLR.TypeSystem.StructStorage.Inline)
+                {
+                    // Framework-uniform boxed → Inline: iterate declared fields, read each
+                    // from the boxed CLR object via reflection, write into the frame view.
+                    CopyBoxedClrObjectToFrame(obj, clrType,
+                                              frameBase + ip->DstOffset,
+                                              mStack, frameRefBase + dstRefOffset);
+                }
+                else
+                {
+                    // Boxed storage: propagate the mStack index to the destination slot.
+                    // The destination frame slot is (4-byte mStack index, 1 ref slot).
+                    dstIdx = frameRefBase + dstRefOffset;
+                    mStack[dstIdx] = obj;
+                    *(int*)(frameBase + ip->DstOffset) = dstIdx;
+                }
             }
         }
 
