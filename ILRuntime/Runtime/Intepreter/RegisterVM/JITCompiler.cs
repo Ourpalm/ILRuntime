@@ -50,16 +50,19 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         internal readonly NeoNativeInvoker Native;
         internal readonly bool RequiresMarshalling;
 
-        internal NeoDelegateLayout(IMethod signature, StackSlotInfo[] slots, Enviorment.AppDomain domain)
+        internal readonly bool HasErasedValues;
+
+        internal NeoDelegateLayout(IMethod signature, StackSlotInfo[] slots, Enviorment.AppDomain domain, IType[] delegateParameters)
         {
             Slots = slots;
+            HasErasedValues = delegateParameters != null;
             if (signature is CLRMethod clr) Native = domain.DelegateManager.GetNativeInvoker(clr);
             References = new bool[slots.Length];
             int bytes = 0;
             bool packed = true;
             for (int i = 1; i < slots.Length; i++)
             {
-                var type = signature.Parameters[i - 1];
+                var type = delegateParameters?[i] ?? signature.Parameters[i - 1];
                 packed &= slots[i].RefCount == 0 && slots[i].Offset == slots[1].Offset + bytes;
                 bytes += slots[i].Size;
                 References[i] = !type.IsValueType && !type.IsByRef;

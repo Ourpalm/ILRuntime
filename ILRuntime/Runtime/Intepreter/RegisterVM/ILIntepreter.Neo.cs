@@ -382,6 +382,8 @@ namespace ILRuntime.Runtime.Intepreter
                 if (target is DelegateAdapter adapter && !(method is CLRMethod { IsDelegateDynamicInvoke: true }))
                     return InvokeNeoDelegate(adapter, ref map, targetBase, refs, callerRefBase,
                         destination, destinationRefBase, out unhandledException);
+                if (map.DelegateLayout.HasErasedValues)
+                    throw new NotSupportedException($"Native delegate requires boxed interpreted struct arguments: {method}.");
                 var native = map.DelegateLayout?.Native;
                 if (native != null && target is Delegate callback && ((CLRMethod)method).RedirectionNeo == null)
                 {

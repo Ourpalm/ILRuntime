@@ -865,7 +865,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 break;
                             }
 
-                             StackSlotInfo[] paramInfos = null;
+                            StackSlotInfo[] paramInfos = null;
+                            IType[] delegateParameters = null;
                             if (targetMethod is ILRuntime.CLR.Method.ILMethod ilm)
                             {
                                 // 接口方法无 body，CompiledFrame.ParamInfos 为 null。
@@ -918,6 +919,14 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                         clrMethod.MethodInfo?.DeclaringType == typeof(System.Runtime.CompilerServices.RuntimeHelpers) &&
                                         clrMethod.Name == "InitializeArray" && p == 1)
                                         paramType = domain.ObjectType;
+                                    // CLR generic delegates erase interpreted structs to ILTypeInstance.
+                                    // The interpreted target still takes the complete value by copy.
+                                    if (p > 0 && clrMethod.IsDelegateInvoke && paramType.TypeForCLR == typeof(ILTypeInstance) &&
+                                        frame.LocalTypes[srcRegs[p]] is ILType { IsValueType: true, IsByRef: false, IsEnum: false } valueType)
+                                    {
+                                        delegateParameters ??= new IType[totalParams];
+                                        delegateParameters[dstIndex] = paramType = valueType;
+                                    }
                                     paramInfos[dstIndex] = AllocateNeoCallParamSlot(paramType, ref curPrim, ref curRef, domain);
                                 }
                                 if (isValueNewobj)
@@ -984,7 +993,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                     for (int p = 0; p < pCnt; p++) map.InterfaceSources[p] = localInfos[srcRegs[p]];
                                 }
                                 if (targetMethod.IsDelegateInvoke && targetMethod.HasThis && !isNewobj)
-                                    map.DelegateLayout = new NeoDelegateLayout(targetMethod, paramInfos, domain);
+                                    map.DelegateLayout = new NeoDelegateLayout(targetMethod, paramInfos, domain, delegateParameters);
                                 map.ValueArguments = valueArguments?.ToArray();
                                 if (targetMethod.IsDelegateInvoke || needsArgumentRoots ||
                                     targetMethod is CLRMethod bound && bound.NullableBinding != null)

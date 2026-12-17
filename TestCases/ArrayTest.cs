@@ -9,6 +9,36 @@ namespace TestCases
     public class ArrayTest
     {
         public int val = 123;
+        struct Attack
+        {
+            public int Id;
+            public int[] Segments;
+            public Action Callback;
+        }
+
+        sealed class Signal<T>
+        {
+            public Action<T> Handler;
+            Action<T> GetHandler() => Handler;
+            public void Invoke(T arg) => GetHandler()?.Invoke(arg);
+        }
+
+        void Receive(Attack attack)
+        {
+            if (attack.Id != 17 || attack.Segments.Length != 2 || attack.Callback == null)
+                throw new Exception("Delegate lost struct fields");
+            attack.Callback();
+        }
+
+        public static void GenericStructDelegate()
+        {
+            var receiver = new ArrayTest();
+            var signal = new Signal<Attack> { Handler = receiver.Receive };
+            bool called = false;
+            signal.Invoke(new Attack { Id = 17, Segments = new int[2], Callback = () => called = true });
+            if (!called) throw new Exception("Delegate callback missing");
+        }
+
 
         static void StoreElement<T>(T[] array, int index, T value) => array[index] = value;
         static T LoadElement<T>(T[] array, int index) => array[index];
