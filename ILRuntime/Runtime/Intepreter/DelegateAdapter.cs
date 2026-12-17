@@ -1368,7 +1368,8 @@ namespace ILRuntime.Runtime.Intepreter
 
         public virtual bool Equals(IDelegateAdapter adapter)
         {
-            return adapter is DelegateAdapter other && SameChain(this, other);
+            // Subscription handles identify a single entry even after more callbacks are appended.
+            return adapter is DelegateAdapter other && SameEntry(other);
         }
 
         static bool SameChain(DelegateAdapter left, DelegateAdapter right)
@@ -1385,7 +1386,7 @@ namespace ILRuntime.Runtime.Intepreter
 
         public override bool Equals(object obj)
         {
-            return Equals(obj as IDelegateAdapter);
+            return obj is DelegateAdapter other && SameChain(this, other);
         }
 
         public virtual bool Equals(Delegate dele)

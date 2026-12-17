@@ -208,6 +208,7 @@ namespace TestCases
             return value;
         }
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         public static void ThrowHelper(Exception ex)
         {
             throw ex;

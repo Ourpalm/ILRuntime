@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Reflection;
+using ILRuntime.Runtime.Intepreter;
 using AppDomain = ILRuntime.Runtime.Enviorment.AppDomain;
 using Cecil = ILRuntime.Mono.Cecil;
 using Cil = ILRuntime.Mono.Cecil.Cil;
@@ -15,6 +16,27 @@ namespace ILRuntimeTest.TestFramework
         public static void Record(int value) => trace = trace * 10 + value;
         public static void Mark() => Record(3);
         public static int Trace() => trace;
+
+        [ILRuntime.Runtime.CLRBinding.SkipCLRBindingGeneration]
+        public static object UnsubscribeFirst(object first, object second)
+        {
+#if !ENABLE_NEO_MODE
+            // Legacy reflection passes the native Action backed by the adapter.
+            first = ((Action)first).Target;
+            second = ((Action)second).Target;
+#endif
+            // SafeDelegate retains the original handle when cloning the first subscriber.
+            var handle = (IDelegateAdapter)first;
+            var head = handle.Clone();
+            head.Combine(((IDelegateAdapter)second).Clone());
+            if (head.Equals((object)handle))
+                throw new Exception("Different invocation lists compared equal");
+            if (head.Equals(handle))
+                head = head.Next;
+            else
+                head.Remove(handle);
+            return head;
+        }
         // CheckDelegateReuse inspects CLRMethod's reflection argument cache.
         [ILRuntime.Runtime.CLRBinding.SkipCLRBindingGeneration]
         public static int Call(Func<int, int> callback, int argument) => callback(argument);
@@ -46,9 +68,13 @@ namespace ILRuntimeTest.TestFramework
                         if (i % 2 == 0 || (int)result != i * 10 + 2)
                             throw new Exception("Incorrect result after delegate reentry");
                     }
-                    catch (InvalidOperationException e) when (i % 2 == 0 && e.Message == "callback failure")
+                    catch (ILRuntime.Runtime.Intepreter.ILRuntimeException e)
+                        when (i % 2 == 0 && e.Message == "callback failure")
                     {
-                        // This exception must have crossed both the IL and reflection boundaries.
+                        // The delegate and its caller each cross an interpreter boundary.
+                        if (!(e.GetInnerException() is ILRuntime.Runtime.Intepreter.ILRuntimeException callback) ||
+                            !(callback.GetInnerException() is InvalidOperationException))
+                            throw;
                     }
                     foreach (string property in new[] { "Frames", "ManagedStack" })
                     {

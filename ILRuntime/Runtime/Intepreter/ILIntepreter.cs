@@ -4765,25 +4765,7 @@ namespace ILRuntime.Runtime.Intepreter
                 }
                 if (eh != null)
                 {
-                    if (ex is ILRuntimeException)
-                    {
-                        ILRuntimeException ire = (ILRuntimeException)ex;
-                        var inner = ire.GetInnerException();
-                        inner.Data["ThisInfo"] = ire.ThisInfo;
-                        inner.Data["StackTrace"] = inner.Data.Contains("StackTrace") ? string.Format("{0}\n--- End of stack trace from previous location ---\n{1}", ire.StackTrace, inner.Data["StackTrace"]) : ire.StackTrace;
-                        inner.Data["LocalInfo"] = ire.LocalInfo;
-                        ex = inner;
-                    }
-                    else
-                    {
-                        var debugger = AppDomain.DebugService;
-                        if (method.HasThis)
-                            ex.Data["ThisInfo"] = debugger.GetThisInfo(this);
-                        else
-                            ex.Data["ThisInfo"] = "";
-                        ex.Data["StackTrace"] = ex.Data.Contains("StackTrace") ? string.Format("{0}\n--- End of stack trace from previous location ---\n{1}", debugger.GetStackTrace(this), ex.Data["StackTrace"]) : debugger.GetStackTrace(this);
-                        ex.Data["LocalInfo"] = debugger.GetLocalVariableInfo(this);
-                    }
+                    ex = PrepareCaughtException(ex, method);
                     UnwindChildFrames(ref esp, ref frame);
                     lastCaughtEx = ex;
                     isCatch = true;
@@ -5602,6 +5584,30 @@ namespace ILRuntime.Runtime.Intepreter
                 }
             }
             throw new NotImplementedException();
+        }
+
+        Exception PrepareCaughtException(Exception ex, ILMethod method)
+        {
+            if (ex is ILRuntimeException)
+            {
+                ILRuntimeException ire = (ILRuntimeException)ex;
+                var inner = ire.GetInnerException();
+                inner.Data["ThisInfo"] = ire.ThisInfo;
+                inner.Data["StackTrace"] = inner.Data.Contains("StackTrace") ? string.Format("{0}\n--- End of stack trace from previous location ---\n{1}", ire.StackTrace, inner.Data["StackTrace"]) : ire.StackTrace;
+                inner.Data["LocalInfo"] = ire.LocalInfo;
+                ex = inner;
+            }
+            else
+            {
+                var debugger = AppDomain.DebugService;
+                if (method.HasThis)
+                    ex.Data["ThisInfo"] = debugger.GetThisInfo(this);
+                else
+                    ex.Data["ThisInfo"] = "";
+                ex.Data["StackTrace"] = ex.Data.Contains("StackTrace") ? string.Format("{0}\n--- End of stack trace from previous location ---\n{1}", debugger.GetStackTrace(this), ex.Data["StackTrace"]) : debugger.GetStackTrace(this);
+                ex.Data["LocalInfo"] = debugger.GetLocalVariableInfo(this);
+            }
+            return ex;
         }
 
         ExceptionHandler GetCorrespondingExceptionHandler(ExceptionHandler[] eh, object obj, int addr, ExceptionHandlerType type, bool explicitMatch)

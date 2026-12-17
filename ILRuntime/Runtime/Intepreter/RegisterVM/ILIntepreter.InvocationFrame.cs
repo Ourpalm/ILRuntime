@@ -304,7 +304,8 @@ namespace ILRuntime.Runtime.Intepreter
 
             public void Execute(out bool unhandledException)
             {
-                ExecuteTo(retDst, retRefBase, out unhandledException);
+                intp.ExecuteNeo(method, frameBase, retDst, retRefBase, out unhandledException, calleeRefBase);
+                executed = true;
             }
 
             internal bool ExecuteTo(byte* destination, int destinationRefBase, out bool unhandledException)
@@ -387,11 +388,6 @@ namespace ILRuntime.Runtime.Intepreter
                 return *(double*)retDst;
             }
 
-            public T ReadInt32<T>() { return ReadGenericPrimitive<T>(retDst); }
-            public T ReadInt64<T>() { return ReadGenericPrimitive<T>(retDst); }
-            public T ReadSingle<T>() { return ReadGenericPrimitive<T>(retDst); }
-            public T ReadDouble<T>() { return ReadGenericPrimitive<T>(retDst); }
-
             // ---------------------------------------------------------------
             // Parameter-index readers (for observing ref/out writeback)
             // ---------------------------------------------------------------
@@ -427,17 +423,6 @@ namespace ILRuntime.Runtime.Intepreter
                 var slot = method.CompiledFrame.ParamInfos[paramIndex];
                 return *(double*)(frameBase + slot.Offset);
             }
-
-            public T ReadInt32<T>(int paramIndex)
-            {
-                if (!executed)
-                    throw new InvalidOperationException("Execute must be called before reading parameter values.");
-                var slot = method.CompiledFrame.ParamInfos[paramIndex];
-                return ReadGenericPrimitive<T>(frameBase + slot.Offset);
-            }
-            public T ReadInt64<T>(int paramIndex) { return ReadInt32<T>(paramIndex); }
-            public T ReadSingle<T>(int paramIndex) { return ReadInt32<T>(paramIndex); }
-            public T ReadDouble<T>(int paramIndex) { return ReadInt32<T>(paramIndex); }
 
             public object ReadObject(int paramIndex)
             {
@@ -491,42 +476,6 @@ namespace ILRuntime.Runtime.Intepreter
                 int refIdx = *(int*)pSrc;
                 object refObj = refIdx >= 0 ? mStack[refIdx] : null;
                 return paramType.TypeForCLR.CheckCLRTypes(refObj);
-            }
-
-            // Zero-boxing generic primitive reader:
-            //   * primitive/enum T with a registered PrimitiveConverter<T> → direct delegate invoke
-            //   * IntPtr/UIntPtr, or primitive/enum T without a converter (fallback) → box via
-            //     ReadNeoPrimitive then cast
-            //   * reference-type T → not supported (use ReadObject<T> instead)
-            T ReadGenericPrimitive<T>(byte* src)
-            {
-                if (!executed)
-                    throw new InvalidOperationException("Execute must be called before reading the return value.");
-                var tt = typeof(T);
-                if (tt == typeof(IntPtr) || tt == typeof(UIntPtr))
-                    return (T)ILIntepreter.ReadNeoPrimitive(src, intp.AppDomain.GetType(tt));
-                if (!(tt.IsPrimitive || tt.IsEnum))
-                    throw new NotSupportedException(
-                        "Neo InvocationFrame: reference-type T is not supported by ReadGenericPrimitive<T>; use ReadObject<T> instead.");
-                // Zero-boxing path: PrimitiveConverter<T> is populated by
-                // InvocationContext.InitializeDefaultConverters for all built-in primitives
-                // and by user code (or generated bindings) for enum types.
-                var invType = ILRuntime.Runtime.Enviorment.InvocationContext.GetInvocationType<T>();
-                switch (invType)
-                {
-                    case ILRuntime.Runtime.Enviorment.InvocationTypes.Integer:
-                        return ILRuntime.Runtime.Enviorment.PrimitiveConverter<T>.CheckAndInvokeFromInteger(*(int*)src);
-                    case ILRuntime.Runtime.Enviorment.InvocationTypes.Long:
-                        return ILRuntime.Runtime.Enviorment.PrimitiveConverter<T>.CheckAndInvokeFromLong(*(long*)src);
-                    case ILRuntime.Runtime.Enviorment.InvocationTypes.Float:
-                        return ILRuntime.Runtime.Enviorment.PrimitiveConverter<T>.CheckAndInvokeFromFloat(*(float*)src);
-                    case ILRuntime.Runtime.Enviorment.InvocationTypes.Double:
-                        return ILRuntime.Runtime.Enviorment.PrimitiveConverter<T>.CheckAndInvokeFromDouble(*(double*)src);
-                    default:
-                        // Enum without registered converter (or any other primitive path): fallback via boxing.
-                        var it = intp.AppDomain.GetType(tt);
-                        return (T)ILIntepreter.ReadNeoPrimitive(src, it);
-                }
             }
 
             public void Dispose()

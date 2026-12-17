@@ -68,15 +68,20 @@ namespace ILRuntime.Runtime.Intepreter
                 return start != 0 ? start : a.TryEnd.CompareTo(b.TryEnd);
             }
 
-            public int Raise(ExceptionDispatchInfo exception, int address)
+            public int Raise(Exception exception, ILMethod method, int address, byte* esp)
             {
+                var original = exception is ILRuntimeException wrapped ? wrapped.GetInnerException() : exception;
                 ExceptionHandler selected = null;
                 foreach (var h in handlers)
                     if (h.HandlerType == ExceptionHandlerType.Catch && InTry(h, address) &&
-                        owner.CheckExceptionType(h.CatchType, exception.SourceException, false) &&
+                        owner.CheckExceptionType(h.CatchType, original, false) &&
                         (selected == null || CompareRegion(h, selected) < 0))
                         selected = h;
-                return Transfer(address, selected == null ? -1 : selected.HandlerStart, selected, exception);
+                if (selected != null)
+                    exception = owner.PrepareCaughtException(exception, method);
+                else if (CrossesFinally(handlers, address, -1) && !(exception is ILRuntimeException))
+                    exception = new ILRuntimeException(exception.Message, owner, method, (Stack.StackObject*)esp, exception);
+                return Transfer(address, selected == null ? -1 : selected.HandlerStart, selected, ExceptionDispatchInfo.Capture(exception));
             }
 
             public int Leave(int address, int target) => Transfer(address, target, null, null);
@@ -148,22 +153,6 @@ namespace ILRuntime.Runtime.Intepreter
                 mStack[index] = state.Exception.SourceException;
                 *(int*)(frameBase + handler.ExceptionOffset) = index;
             }
-        }
-
-        void RecordNeoException(Exception exception, ILMethod method, int address)
-        {
-#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
-            // Capture the throwing frame once, before unwinding its reference segment.
-            if (!exception.Data.Contains("LocalInfo"))
-            {
-                var debugger = AppDomain.DebugService;
-                exception.Data["ThisInfo"] = method.HasThis ? debugger.GetThisInfo(this) : "";
-                exception.Data["LocalInfo"] = debugger.GetLocalVariableInfo(this);
-            }
-#endif
-            string location = method + " (instruction " + address + ")";
-            object previous = exception.Data["StackTrace"];
-            exception.Data["StackTrace"] = previous == null ? location : previous + "\n" + location;
         }
     }
 }

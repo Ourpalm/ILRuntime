@@ -32,7 +32,8 @@ namespace ILRuntimeTest.TestFramework
                 var app = new ILRuntime.Runtime.Enviorment.AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
                 app.LoadAssembly(bytes);
                 try { app.Invoke("Tests.Pointers", "Escape", null, new object[0]); }
-                catch (System.InvalidProgramException) { return; }
+                catch (ILRuntime.Runtime.Intepreter.ILRuntimeException ex)
+                    when (ex.GetInnerException() is System.InvalidProgramException) { return; }
                 throw new System.Exception("A reference to a retiring frame escaped.");
             }
 #endif

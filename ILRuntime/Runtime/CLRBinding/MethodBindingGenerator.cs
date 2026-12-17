@@ -147,13 +147,8 @@ namespace ILRuntime.Runtime.CLRBinding
                     {
                         method = m.MakeGenericMethod(args);
 ");
-            sb.AppendLine("#if ENABLE_NEO_MODE");
-            sb.Append("                        app.RegisterCLRMethodRedirectionNeo(method, ");
-            sb.AppendLine(string.Format("{0}_{1}_Neo);", i.Name, idx));
-            sb.AppendLine("#else");
             sb.Append("                        app.RegisterCLRMethodRedirection(method, ");
             sb.AppendLine(string.Format("{0}_{1});", i.Name, idx));
-            sb.AppendLine("#endif");
             sb.AppendLine(@"
                         break;
                     }
@@ -268,11 +263,7 @@ namespace ILRuntime.Runtime.CLRBinding
                             sb.AppendLine(string.Format("            method = type.GetMethod(\"{0}\", flag, null, args, null);", i.Name));
                     }
 
-                    sb.AppendLine("#if ENABLE_NEO_MODE");
-                    sb.AppendLine(string.Format("            app.RegisterCLRMethodRedirectionNeo(method, {0}_{1}_Neo);", i.Name, idx));
-                    sb.AppendLine("#else");
                     sb.AppendLine(string.Format("            app.RegisterCLRMethodRedirection(method, {0}_{1});", i.Name, idx));
-                    sb.AppendLine("#endif");
                 }
 
                 idx++;
@@ -355,7 +346,7 @@ namespace ILRuntime.Runtime.CLRBinding
 
         static void GenerateMethodWraperCode_Neo(StringBuilder sb, Type type, MethodInfo i, int idx, string typeClsName, List<Type> valueTypeBinders, bool isMultiArr, bool isProperty, ParameterInfo[] param, string forceInstanceTypeName, string genericArguments, bool asyncBuilder)
         {
-            sb.AppendLine(string.Format("        static void {0}_{1}_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)", i.Name, idx));
+            sb.AppendLine(string.Format("        static void {0}_{1}(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)", i.Name, idx));
             sb.AppendLine("        {");
             sb.AppendLine("            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;");
             sb.AppendLine("            int __curPrim = 0;");

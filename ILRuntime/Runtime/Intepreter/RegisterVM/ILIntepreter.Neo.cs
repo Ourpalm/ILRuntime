@@ -2,7 +2,6 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -3097,13 +3096,16 @@ namespace ILRuntime.Runtime.Intepreter
                 {
                     // An Endfinally propagation has already exhausted this method's clauses.
                     if (propagatingException) throw;
-                    RecordNeoException(ex, method, (int)(ip - ptr));
                     if (exceptionState == null) exceptionState = new NeoExceptionState(this, ehs);
-                    int target = exceptionState.Raise(ExceptionDispatchInfo.Capture(ex), (int)(ip - ptr));
+                    int target = exceptionState.Raise(ex, method, (int)(ip - ptr), newEsp);
                     if (target < 0)
                     {
+                        if (unhandledException) throw;
                         unhandledException = true;
-                        throw;
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+                        if (AppDomain.DebugService.Break(this, ex)) return null;
+#endif
+                        throw new ILRuntimeException(ex.Message, this, method, (StackObject*)newEsp, ex);
                     }
                     unhandledException = false;
                     EnterNeoExceptionTarget(exceptionState, frameDepth, frameBase, frameRefBase, totalRefSize, mStack);

@@ -22,7 +22,7 @@ namespace ILRuntime.Runtime.Debugger
                 throw new ArgumentOutOfRangeException(nameof(register));
 
             if (local >= 0)
-                type = interpreter.AppDomain.GetType(method.Definition.Body.Variables[local].VariableType,
+                type = interpreter.AppDomain.GetType(method.Variables[local].VariableType,
                     method.DeclearingType, method);
             else if (register == 0 && method.HasThis)
                 type = method.DeclearingType;
@@ -76,7 +76,7 @@ namespace ILRuntime.Runtime.Debugger
             int local = register - method.CompiledFrame.ParamInfos.Length;
             if (local >= 0)
             {
-                var variable = method.Definition.Body.Variables[local];
+                var variable = method.Variables[local];
                 method.Definition.DebugInformation.TryGetName(variable, out var name);
                 return string.IsNullOrEmpty(name) ? "v" + local : name;
             }

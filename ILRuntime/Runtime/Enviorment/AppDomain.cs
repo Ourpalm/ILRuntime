@@ -63,13 +63,15 @@ namespace ILRuntime.Runtime.Enviorment
         readonly HashSet<Type> neoInterfaces = new HashSet<Type> { typeof(System.Runtime.CompilerServices.IAsyncStateMachine) };
 
         /// <summary>Enable IL-side dispatch before loading implementations. Does not create a CLR proxy.</summary>
-        public void RegisterNeoInterface(Type contract)
+        public void RegisterCLRInterface(Type contract)
         {
             if (!contract.IsInterface || contract.ContainsGenericParameters)
                 throw new ArgumentException("Expected a closed CLR interface.", nameof(contract));
             neoInterfaces.Add(contract);
             foreach (var parent in contract.GetInterfaces()) neoInterfaces.Add(parent);
         }
+
+        public void RegisterNeoInterface(Type contract) => RegisterCLRInterface(contract);
 
         internal bool IsNeoInterface(Type type) => neoInterfaces.Contains(type);
 #endif
@@ -881,7 +883,11 @@ namespace ILRuntime.Runtime.Enviorment
             
         }
 
+        // Keep bindings generated before the registration overloads source-compatible.
         public void RegisterCLRMethodRedirectionNeo(MethodBase mi, CLRRedirectionDelegateNeo func)
+            => RegisterCLRMethodRedirection(mi, func);
+
+        public void RegisterCLRMethodRedirection(MethodBase mi, CLRRedirectionDelegateNeo func)
         {
             if (mi == null)
                 return;
@@ -954,6 +960,9 @@ namespace ILRuntime.Runtime.Enviorment
         }
 
         public void RegisterCLRFieldNeoBinding(FieldInfo f, CLRFieldNeoGetterDelegate copyToFrame, CLRFieldNeoSetterDelegate assignFromFrame)
+            => RegisterCLRFieldBinding(f, copyToFrame, assignFromFrame);
+
+        public void RegisterCLRFieldBinding(FieldInfo f, CLRFieldNeoGetterDelegate copyToFrame, CLRFieldNeoSetterDelegate assignFromFrame)
         {
             if (!IsThreadBinding)
             {

@@ -60,9 +60,12 @@ namespace ILRuntimeTest.TestFramework
             {
                 action();
             }
-            catch (Exception ex)
+            catch (ILRuntimeException ex)
             {
-                return ex;
+                Equal(ex.GetInnerException().Message, ex.Message);
+                if (!ex.StackTrace.Contains("Rethrown as Exception:"))
+                    throw new Exception("Missing interpreted exception stack");
+                return ex.GetInnerException();
             }
 
             throw new Exception("Step14 expected an exception");
@@ -70,11 +73,13 @@ namespace ILRuntimeTest.TestFramework
 
         public static void Test(AppDomain app, string name)
         {
-#if ENABLE_NEO_MODE
             var original = CreateException(false);
+#if ENABLE_NEO_MODE
             var nested = CreateException(true);
+#endif
             switch (name)
             {
+#if ENABLE_NEO_MODE
                 case "Rethrow":
                 case "NestedCatchRethrow":
                     var caught = Capture(() => Invoke(app, name, name == "Rethrow"
@@ -87,10 +92,32 @@ namespace ILRuntimeTest.TestFramework
                         throw new Exception("Step14 missing ILRuntime diagnostic");
                     break;
 
+#endif
                 case "NoMatchingCatch":
-                    Same(original, Capture(() => Invoke(app, name, original)));
+                    using (var context = app.BeginInvoke(Method(app, name, 1)))
+                    {
+                        context.PushObject(original);
+                        try
+                        {
+                            context.Invoke();
+                            throw new Exception("Expected an unhandled exception");
+                        }
+                        catch (ILRuntimeException error)
+                        {
+                            Same(original, error.GetInnerException());
+                            int leaf = error.StackTrace.IndexOf("ThrowHelper", StringComparison.Ordinal);
+                            int caller = error.StackTrace.IndexOf("NoMatchingCatch", StringComparison.Ordinal);
+                            if (leaf < 0 || caller <= leaf || !error.StackTrace.Contains(original.ToString()))
+                                throw new Exception("Incomplete exception stack: " + error);
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+                            if (!error.StackTrace.Contains("NeoStep14Test.cs:"))
+                                throw new Exception("Missing source location: " + error);
+#endif
+                        }
+                    }
                     break;
 
+#if ENABLE_NEO_MODE
                 case "FinallyNestedRethrow":
                     Same(nested, Capture(() => Invoke(app, name, original, nested)));
                     break;
@@ -113,8 +140,8 @@ namespace ILRuntimeTest.TestFramework
 
                 default:
                     throw new Exception("Unknown Step14 CLR boundary test: " + name);
-            }
 #endif
+            }
         }
 
 #if ENABLE_NEO_MODE
@@ -306,11 +333,16 @@ namespace ILRuntimeTest.TestFramework
                     {
                         for (int i = 0; i < 2; i++)
                         {
-                            var failure = Capture(() => intp.Run(target, null, null));
-                            if (!(failure is NotSupportedException)
-                                || !failure.Message.Contains(kind.ToString())
-                                || !failure.Message.Contains(method.Name))
-                                throw new Exception("Step14 missing unsupported clause diagnostic", failure);
+                            try
+                            {
+                                intp.Run(target, null, null);
+                                throw new Exception("Expected a compilation error");
+                            }
+                            catch (NotSupportedException failure)
+                            {
+                                if (!failure.Message.Contains(kind.ToString()) || !failure.Message.Contains(method.Name))
+                                    throw new Exception("Step14 missing unsupported clause diagnostic", failure);
+                            }
                             Equal(0, Count(stack, "Frames"));
                             Equal(0, Count(stack, "ManagedStack"));
                         }

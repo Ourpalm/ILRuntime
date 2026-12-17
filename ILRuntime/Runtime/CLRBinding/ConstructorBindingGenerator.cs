@@ -41,11 +41,7 @@ namespace ILRuntime.Runtime.CLRBinding
                 sb2.Append("}");
                 sb.AppendLine(string.Format("            args = new Type[]{0};", sb2));
                 sb.AppendLine("            method = type.GetConstructor(flag & ~BindingFlags.Static, null, args, null);");
-                sb.AppendLine("#if ENABLE_NEO_MODE");
-                sb.AppendLine(string.Format("            app.RegisterCLRMethodRedirectionNeo(method, Ctor_{0}_Neo);",idx));
-                sb.AppendLine("#else");
                 sb.AppendLine(string.Format("            app.RegisterCLRMethodRedirection(method, Ctor_{0});",idx));
-                sb.AppendLine("#endif");
 
                 idx++;
             }
@@ -54,7 +50,7 @@ namespace ILRuntime.Runtime.CLRBinding
 
         static void GenerateConstructorWraperCode_Neo(StringBuilder sb, Type type, ConstructorInfo i, int idx, string typeClsName, List<Type> valueTypeBinders, bool isMultiArr, ParameterInfo[] param)
         {
-            sb.AppendLine(string.Format("        static void Ctor_{0}_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)", idx));
+            sb.AppendLine(string.Format("        static void Ctor_{0}(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)", idx));
             sb.AppendLine("        {");
             sb.AppendLine("            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;");
             if (type.IsValueType)

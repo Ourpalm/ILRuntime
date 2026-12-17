@@ -539,7 +539,7 @@ namespace ILRuntime.Runtime.Enviorment
         public T ReadResult<T>()
         {
             CheckReturnValue();
-            return ReadResultInternal<T>(GetInvocationType<T>());
+            return ReadResult<T>(GetInvocationType<T>());
         }
 
         public T ReadResult<T>(int index)
@@ -548,48 +548,45 @@ namespace ILRuntime.Runtime.Enviorment
             var type = GetInvocationType<T>();
             switch (type)
             {
-                case InvocationTypes.Integer: return frame.ReadInt32<T>(index);
-                case InvocationTypes.Long: return frame.ReadInt64<T>(index);
-                case InvocationTypes.Float: return frame.ReadSingle<T>(index);
-                case InvocationTypes.Double: return frame.ReadDouble<T>(index);
+                case InvocationTypes.Integer: return PrimitiveConverter<T>.CheckAndInvokeFromInteger(frame.ReadInt32(index));
+                case InvocationTypes.Long: return PrimitiveConverter<T>.CheckAndInvokeFromLong(frame.ReadInt64(index));
+                case InvocationTypes.Float: return PrimitiveConverter<T>.CheckAndInvokeFromFloat(frame.ReadSingle(index));
+                case InvocationTypes.Double: return PrimitiveConverter<T>.CheckAndInvokeFromDouble(frame.ReadDouble(index));
                 case InvocationTypes.Enum:
                 case InvocationTypes.ValueType: return frame.ReadValueType<T>(index);
                 default: return (T)frame.ReadObject(index);
             }
         }
 
-        internal T ReadResultInternal<T>(InvocationTypes type)
+        internal T ReadResult<T>(InvocationTypes type)
         {
             switch (type)
             {
-                case InvocationTypes.Integer: return frame.ReadInt32<T>();
-                case InvocationTypes.Long: return frame.ReadInt64<T>();
-                case InvocationTypes.Float: return frame.ReadSingle<T>();
-                case InvocationTypes.Double: return frame.ReadDouble<T>();
+                case InvocationTypes.Integer: return PrimitiveConverter<T>.CheckAndInvokeFromInteger(frame.ReadInt32());
+                case InvocationTypes.Long: return PrimitiveConverter<T>.CheckAndInvokeFromLong(frame.ReadInt64());
+                case InvocationTypes.Float: return PrimitiveConverter<T>.CheckAndInvokeFromFloat(frame.ReadSingle());
+                case InvocationTypes.Double: return PrimitiveConverter<T>.CheckAndInvokeFromDouble(frame.ReadDouble());
                 case InvocationTypes.Enum:
                 case InvocationTypes.ValueType: return frame.ReadValueType<T>();
                 default: return (T)frame.ReadObject();
             }
         }
 
-        // Convenience overload kept for cross-config symmetry with legacy caller code.
-        internal T ReadResult<T>(InvocationTypes type) => ReadResultInternal<T>(type);
-
         public int ReadInteger() { CheckReturnValue(); return frame.ReadInt32(); }
         public int ReadInteger(int index) { CheckInvoked(); return frame.ReadInt32(index); }
-        public T ReadInteger<T>() { CheckReturnValue(); return frame.ReadInt32<T>(); }
+        public T ReadInteger<T>() { CheckReturnValue(); return PrimitiveConverter<T>.CheckAndInvokeFromInteger(frame.ReadInt32()); }
 
         public long ReadLong() { CheckReturnValue(); return frame.ReadInt64(); }
         public long ReadLong(int index) { CheckInvoked(); return frame.ReadInt64(index); }
-        public T ReadLong<T>() { CheckReturnValue(); return frame.ReadInt64<T>(); }
+        public T ReadLong<T>() { CheckReturnValue(); return PrimitiveConverter<T>.CheckAndInvokeFromLong(frame.ReadInt64()); }
 
         public float ReadFloat() { CheckReturnValue(); return frame.ReadSingle(); }
         public float ReadFloat(int index) { CheckInvoked(); return frame.ReadSingle(index); }
-        public T ReadFloat<T>() { CheckReturnValue(); return frame.ReadSingle<T>(); }
+        public T ReadFloat<T>() { CheckReturnValue(); return PrimitiveConverter<T>.CheckAndInvokeFromFloat(frame.ReadSingle()); }
 
         public double ReadDouble() { CheckReturnValue(); return frame.ReadDouble(); }
         public double ReadDouble(int index) { CheckInvoked(); return frame.ReadDouble(index); }
-        public T ReadDouble<T>() { CheckReturnValue(); return frame.ReadDouble<T>(); }
+        public T ReadDouble<T>() { CheckReturnValue(); return PrimitiveConverter<T>.CheckAndInvokeFromDouble(frame.ReadDouble()); }
 
         public bool ReadBool() { CheckReturnValue(); return frame.ReadInt32() != 0; }
         public bool ReadBool(int index) { CheckInvoked(); return frame.ReadInt32(index) != 0; }

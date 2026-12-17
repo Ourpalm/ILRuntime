@@ -56,6 +56,21 @@ namespace TestCases
         private static void First() => trace = trace * 10 + 1;
         private static void Second() => trace = trace * 10 + 2;
         private static void Third() => trace = trace * 10 + 3;
+        private sealed class Subscriber
+        {
+            public int Calls;
+            public void Refresh() => Calls++;
+        }
+
+        public static void NeoStep19UnsubscribeFirst()
+        {
+            var closed = new Subscriber();
+            var open = new Subscriber();
+            var notify = (Action)NeoStep19CLRHost.UnsubscribeFirst(
+                new Action(closed.Refresh), new Action(open.Refresh));
+            notify();
+            Check(closed.Calls == 0 && open.Calls == 1);
+        }
         private static void RecordFirst() => NeoStep19CLRHost.Record(1);
         private static void RecordSecond() => NeoStep19CLRHost.Record(2);
         private static void Increment(ref int value) => value++;
