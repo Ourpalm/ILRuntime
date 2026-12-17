@@ -29,8 +29,10 @@ namespace ILRuntime.Runtime.Async
                 if (target == null || target.IsDelegateInvoke || target.ParameterCount != 0 && target is CLRMethod ||
                     !(target.ReturnType is CLRType { IsValueType: true, StructStorage: StructStorage.Boxed } result)) continue;
                 ref var map = ref frame.NeoCallParams[op.Operand];
+                // Class state machines retain their builder directly, without frame promotion.
                 if (kickoff && target.Name == "Create" && target.DeclearingType == result &&
-                    i + 1 < code.Length && code[i + 1].Code == OpCodeREnum.Stfld_Ref && code[i + 1].Operand4 > 0)
+                    i + 1 < code.Length && code[i + 1].Code == OpCodeREnum.Stfld_Ref &&
+                    code[i + 1].Operand4 > 0 && code[i + 1].Operand4 != OpCodeR.ILHeapReceiver)
                 {
                     map.TemporaryResult = true;
                     continue;
