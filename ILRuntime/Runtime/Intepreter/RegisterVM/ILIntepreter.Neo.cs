@@ -133,17 +133,19 @@ namespace ILRuntime.Runtime.Intepreter
                 case OpCodeREnum.Ldind_R4: *(float*)dst = Convert.ToSingle(value); return;
                 case OpCodeREnum.Ldind_R8: *(double*)dst = Convert.ToDouble(value); return;
                 case OpCodeREnum.Ldind_Ref:
-                    mStack[refIndex] = value;
-                    *(int*)dst = value == null ? -1 : refIndex;
+                    WriteNeoCLRReference(dst, mStack, refIndex, value);
                     return;
             }
             throw new InvalidProgramException("Unsupported Neo array indirect load.");
         }
 
-        // Type[] crosses CLR call boundaries as-is. Preserve native type identity
-        // when filling the array, just as ReadNeoCLRReference<Type> does for scalar arguments.
+        // Arrays cross CLR calls by identity. Store the adaptor when the array
+        // requires a CLR class or interface, including the adaptor's base type.
         static object NeoArrayReference(Array array, object value)
         {
+            if (value is ILTypeInstance instance && instance.CLRInstance is CrossBindingAdaptorType adaptor &&
+                !(array is ILTypeInstance[]) && array.GetType() != typeof(object[]))
+                return adaptor;
             return value is ILRuntime.Reflection.ILRuntimeWrapperType wrapper && array is Type[]
                 ? wrapper.RealType : value;
         }
@@ -3562,7 +3564,8 @@ namespace ILRuntime.Runtime.Intepreter
                 obj = owner.References[ReferenceOffset(owner.Type, dstIdx)];
             else if ((array = obj as Array) != null)
             {
-                obj = array.GetValue(dstIdx);
+                WriteNeoCLRReference(frameBase + ip->DstOffset, mStack, frameRefBase + ip->Operand, array.GetValue(dstIdx));
+                return;
             }
             else
             {
@@ -3815,9 +3818,10 @@ namespace ILRuntime.Runtime.Intepreter
             if (sz < 0)
                 throw new OverflowException();
             ilType = t as ILType;
-            // CLR generic arguments map interpreted enums to their underlying primitive.
-            // Allocate the matching array even when it is empty.
-            if (ilType != null && !ilType.IsArray && !ilType.IsEnum)
+            // Use the same array type as CLR generic arguments, including adaptor arrays.
+            // Interpreted structs still need stable storage for each element.
+            if (ilType != null && !ilType.IsArray && !ilType.IsEnum &&
+                (ilType.IsValueType || ilType.TypeForCLR == typeof(ILTypeInstance)))
             {
                 var elements = new ILTypeInstance[sz];
                 if (ilType.IsValueType)
@@ -3902,8 +3906,7 @@ namespace ILRuntime.Runtime.Intepreter
             else if (!t.IsValueType)
             {
                 dstIdx = frameRefBase + ip->Operand3;
-                mStack[dstIdx] = otherObject;
-                *(int*)(frameBase + ip->DstOffset) = otherObject == null ? -1 : dstIdx;
+                WriteNeoCLRReference(frameBase + ip->DstOffset, mStack, dstIdx, otherObject);
             }
             else if (t.IsEnum)
                 WriteNeoPrimitive(frameBase + ip->DstOffset, t, otherObject);

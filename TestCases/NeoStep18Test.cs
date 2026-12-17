@@ -9,6 +9,39 @@ namespace TestCases
     {
         sealed class TupleItem : TestClass3 { }
 
+        public static void NeoStep18ClrBaseArrayAdaptor()
+        {
+            var item = new TupleItem();
+            var items = new TestClass3[1];
+            items[0] = item;
+            Check(ReferenceEquals(items[0], item));
+            object[] objects = items;
+            try
+            {
+                objects[0] = new object();
+                throw new Exception("CLR base array accepted an incompatible object");
+            }
+            catch (ArrayTypeMismatchException) { }
+            Check(ReferenceEquals(items[0], item));
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static (TupleItem[] items, int count) MakeArrayTuple(TupleItem[] items) => (items, items.Length);
+
+        public static void NeoStep18ArrayTupleAdaptor()
+        {
+            NeoStep18CLRHost.RegisterArrayTupleConstructor();
+            var first = new TupleItem();
+            var items = new[] { first, null };
+            var (result, count) = MakeArrayTuple(items);
+            Check(count == 2 && ReferenceEquals(result, items));
+            Check(ReferenceEquals(result[0], first) && result[1] == null);
+            var second = new TupleItem();
+            result[1] = second;
+            Check(ReferenceEquals(items[1], second));
+            Check(MakeArrayTuple(new TupleItem[0]).count == 0);
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         static ValueTuple<TestClass3, int> MakeTuple(TestClass3 item) => new ValueTuple<TestClass3, int>(item, 37);
 
