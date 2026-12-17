@@ -1050,6 +1050,16 @@ namespace ILRuntime.CLR.TypeSystem
             }
         }
 
+        internal IEnumerable<ILMethod> InspectionMethods(bool initialize)
+        {
+            if (methods == null && initialize) InitializeMethods();
+            if (methods == null) yield break;
+            foreach (var group in methods.Values)
+                foreach (var method in group) yield return method;
+            foreach (var method in constructors) yield return method;
+            if (staticConstructor != null) yield return staticConstructor;
+        }
+
         public List<IMethod> GetMethods ()
         {
             if ( methods == null )

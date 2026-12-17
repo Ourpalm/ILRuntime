@@ -145,6 +145,9 @@ namespace ILRuntime.Runtime.Enviorment
         internal bool SuppressStaticConstructor { get; set; }
 
         internal List<ModuleDefinition> LoadedModules { get { return loadedModules; } }
+        // Cecil already requires the backing stream to remain readable for deferred bodies.
+        internal readonly Dictionary<Guid, Stream> DebugModuleStreams = new Dictionary<Guid, Stream>();
+        internal readonly Dictionary<string, ILMethod> DebugSnippets = new Dictionary<string, ILMethod>();
 
         public int DefaultJITFlags { get { return defaultJITFlags; } }
 
@@ -776,6 +779,9 @@ namespace ILRuntime.Runtime.Enviorment
             {
                 module.ReadSymbols(symbolReader.GetSymbolReader(module, symbol)); //加载符号表
             }
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+            DebugModuleStreams[module.Mvid] = stream;
+#endif
             InitializeFromModule(module);
         }
 

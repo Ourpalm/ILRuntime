@@ -31,14 +31,17 @@ sealed class Arguments
         int expected = Command switch
         {
             "attach" when !Has("pid") && !Has("project") => 1,
-            "use" or "eval" or "release" or "children" or "step" => 1,
+            "release" when Has("all") => 0,
+            "eval" when Has("file") => 0,
+            "use" or "eval" or "release" or "children" or "step" or "disasm" or "call-map" or "frame-layout" => 1,
             "skill" => 2,
             "break" => Items.FirstOrDefault() switch { "list" or "clear" => 1, "condition" => 3, _ => 2 },
             _ => 0
         };
         if (Items.Count != expected ||
             (Has("pid") && Has("project")) ||
-            (Has("all") && Has("session")))
+            (Command != "release" && Has("all") && Has("session")) ||
+            (Command == "call-map" && !Has("instruction")) || (Has("cil") && Has("compile")))
             throw new ArgumentException($"Invalid arguments. Run ilruntime-cli {Command} --help.");
         string topic = Command is "break" or "skill" ? Command + " " + Items[0] : Command;
         if (!Help.Commands.TryGetValue(topic, out spec))

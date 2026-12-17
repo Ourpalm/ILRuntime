@@ -4,7 +4,7 @@ using ILRuntime.Runtime.Debugger.Protocol;
 
 static class LegacyClient
 {
-    // Exercise the unextended v4 wire format before the Host ever calls Pump.
+    // Exercise the unextended v4 wire format before the Host ever calls ProcessCommands.
     public static void Verify(ILRuntime.Runtime.Enviorment.AppDomain domain, int port, int line)
     {
         using var client = new TcpClient("127.0.0.1", port);
@@ -68,6 +68,6 @@ static class LegacyClient
         if (!run.Wait(3000)) throw new Exception("Plugin resume failed");
         if (!Task.Run(() => domain.Invoke("Game.Player", "Tick", null)).Wait(3000))
             throw new Exception("False condition unexpectedly stopped");
-        Console.WriteLine("Legacy plugin conditions passed without Pump.");
+        Console.WriteLine("Legacy plugin conditions passed without ProcessCommands.");
     }
 }

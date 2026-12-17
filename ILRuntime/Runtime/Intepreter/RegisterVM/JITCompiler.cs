@@ -76,6 +76,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
     struct NeoCallParamMap
     {
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+        public short[] SourceRegisters;
+        public StackSlotInfo[] Destinations;
+#endif
         public NeoDelegateLayout DelegateLayout;
         public StackSlotInfo[] InterfaceSources;
         public bool TemporaryResult, ForwardResult;
@@ -850,6 +854,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         }
 
         StackSlotInfo AllocateSlotForType(IType t, ref int offset, ref int refOffset)
+            => AllocateNeoFrameSlot(t, ref offset, ref refOffset, appdomain);
+
+        internal static StackSlotInfo AllocateNeoFrameSlot(IType t, ref int offset, ref int refOffset, Enviorment.AppDomain appdomain)
         {
             StackSlotInfo slot = default;
             if (t.IsByRef)

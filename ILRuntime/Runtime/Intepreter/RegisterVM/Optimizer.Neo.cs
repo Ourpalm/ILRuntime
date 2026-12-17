@@ -986,6 +986,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 }
 
                                 NeoCallParamMap map = new NeoCallParamMap();
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+                                map.SourceRegisters = srcRegs;
+                                map.Destinations = paramInfos;
+#endif
                                 if (op.Code == OpCodeREnum.Callvirt && targetMethod.DeclearingType.IsInterface &&
                                     (targetMethod is ILMethod || domain.IsNeoInterface(targetMethod.DeclearingType.TypeForCLR)))
                                 {
@@ -1292,7 +1296,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
                 if (isNewobj && ilm.DeclearingType.IsDelegate && p == 1)
                     paramType = domain.ObjectType;
-                infos[dstIndex] = AllocateNeoCallParamSlot(paramType, ref curPrim, ref curRef, domain);
+                // Dispatch resolves to an IL implementation. Use its frame layout,
+                // including widened narrow integers and managed pointer offsets.
+                infos[dstIndex] = JITCompiler.AllocateNeoFrameSlot(paramType, ref curPrim, ref curRef, domain);
             }
             return infos;
         }

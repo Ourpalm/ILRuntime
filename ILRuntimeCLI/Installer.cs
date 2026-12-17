@@ -24,6 +24,8 @@ static class Installer
         bool remove = a.Command == "uninstall";
         if (a.Command == "doctor")
             return new { path, installed = File.Exists(path),
+                installedVersion = File.Exists(path) ? System.Diagnostics.FileVersionInfo.GetVersionInfo(path).ProductVersion : null,
+                clientProtocol = ILRuntime.Runtime.Debugger.CliProtocol.Version,
                 onPath = Environment.GetEnvironmentVariable("PATH").Split(Path.PathSeparator).Contains(dir),
                 runtime = Environment.Version.ToString() };
         string manifest = Path.Combine(dir, ".ilruntime-cli-files");
@@ -63,8 +65,8 @@ static class Installer
     }
 
     public const string Prompt =
-        "请确认当前 AI 工具实际使用的用户级 Skills 根目录，执行 ilruntime-cli skill install \"<Skills 根目录的绝对路径>\"，" +
-        "将占位符替换为实际路径。命令会自动创建 ilruntime-cli 子目录。请检查返回的 SKILL.md，确认工具能发现该 Skill。";
+        "Find the user-level skills directory for this AI tool and run ilruntime-cli skill install \"<absolute path to skills directory>\" " +
+        "with the actual path. The command creates the ilruntime-cli subdirectory. Check the returned SKILL.md path and verify that the tool can find the skill.";
 
     static object ManageSkill(string operation, string root)
     {

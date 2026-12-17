@@ -170,7 +170,9 @@ namespace ILRuntime.Reflection
             return definition.Constant;
         }
 
-        public override object GetValue(object obj)
+        public override object GetValue(object obj) => ReadValue(obj, false);
+
+        internal object ReadValue(object obj, bool inspect)
         {
             unsafe
             {
@@ -188,7 +190,9 @@ namespace ILRuntime.Reflection
                     else
                         ins = ((CrossBindingAdaptorType)obj).ILInstance;
                 }
-                return fieldType.TypeForCLR.CheckCLRTypes(ins[fieldIdx]);
+                var value = ins[fieldIdx];
+                if (inspect && value is IDelegateAdapter) return value;
+                return fieldType.TypeForCLR.CheckCLRTypes(value);
             }
         }
 

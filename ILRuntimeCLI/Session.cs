@@ -3,7 +3,7 @@ using ILRuntime.Runtime.Debugger.Protocol;
 
 namespace ILRuntimeDebugEngine;
 
-sealed class Session : DebuggedProcess
+sealed partial class Session : DebuggedProcess
 {
     sealed class DebugThread(int id) : IThread
     {
@@ -183,6 +183,17 @@ sealed class Session : DebuggedProcess
             switch (a.Command)
             {
                 case "status": return Info;
+                case "disasm": case "frame-layout": case "call-map":
+                    using (var response = Request(CliProtocol.Op.Inspect, w =>
+                    {
+                        w.Write(a.Command);
+                        w.Write(args[0]);
+                        w.Write(a.Has("cil"));
+                        w.Write(a.Has("compile"));
+                        w.Write(a.Number("offset", 0));
+                        w.Write(a.Number("limit", 100, 1));
+                        w.Write(a.Number("instruction", 0));
+                    }, a.Timeout)) return CliProtocol.ReadDiagnostic(response);
                 case "break": return Break(a);
                 case "wait": return Wait();
                 case "threads": return Threads.Keys.ToArray();
@@ -195,14 +206,14 @@ sealed class Session : DebuggedProcess
                 case "eval":
                     if (stopped.HasValue || a.Has("thread") || a.Has("frame")) _ = Frames()[frame];
                     int depth = a.Number("depth", 0);
-                    using (var r = Request(CliProtocol.Op.Eval, w =>
-                    {
-                        w.Write(stopped.HasValue);
-                        if (stopped.HasValue) { w.Write(thread); w.Write(frame); }
-                        w.Write(args[0]);
-                    }, a.Timeout)) return Expand(Read(r), depth, a);
+                    return Expand(EvaluateCode(a, thread, frame), depth, a);
                 case "children": return Children(int.Parse(args[0]), 0, a);
                 case "release":
+                    if (a.Has("all"))
+                    {
+                        using var released = Request(CliProtocol.Op.ReleaseAll, _ => { }, a.Timeout);
+                        return new { released = released.ReadInt32() };
+                    }
                     using (Request(CliProtocol.Op.Release, w => w.Write(int.Parse(args[0])), a.Timeout))
                         return new { released = args[0] };
                 case "continue": case "step":

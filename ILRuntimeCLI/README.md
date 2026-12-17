@@ -1,10 +1,10 @@
 # ilruntime-cli
 
-连接已运行的 ILRuntime 调试服务。CLI 不加载热更程序集，也不启动游戏。
+连接已运行的 ILRuntime 调试服务。在当前热更域查看对象、检查执行指令和执行 C# 代码。
 
 ## 接入 Host
 
-在可信的开发环境中使用启用了调试服务的 ILRuntime 构建。调试服务允许读取非公开成员、执行 getter 和调用方法，请限制调试端口的网络访问。
+仅在可信的开发环境中使用。启用 CLI 后，连接者可以获取编译元数据、读取非公开成员并执行任意热更代码。请限制调试端口的网络访问。升级到 CLI 2.0 时同步更新 Host，并将原来的 `Pump()` 调用改为 `ProcessCommands()`。
 
 ```csharp
 // 初始化时调用一次。第二个参数为 true 时启用 UDP 广播。
@@ -12,12 +12,12 @@ var error = appdomain.DebugService.StartDebugService(56000, true);
 if (error != null) throw new InvalidOperationException(error);
 
 // 在 Unity Update 或 Host 主循环的主线程上每帧调用。
-appdomain.DebugService.Pump();
+appdomain.DebugService.ProcessCommands();
 ```
 
-第一次 Pump 登记执行线程。请在首次 Pump 后连接 CLI。运行中的求值请求由主循环处理，命中断点后由同一线程的调试等待循环处理。结束时调用 `StopDebugService()`。
+第一次 ProcessCommands 登记执行线程。请在首次 ProcessCommands 后连接 CLI。运行中的求值请求由主循环处理，命中断点后由同一线程的调试等待循环处理。结束时调用 `StopDebugService()`。
 
-旧 VS 和 VS Code 插件继续使用 v4 空载荷 Attach，不需要接入 Pump。CLI 用扩展握手检查新版 Host。条件断点通过原有文本协议发送，在绑定和修改时解析，不需要 `ILRUNTIME_ENABLE_ROSYLN`、Roslyn 或 DynamicExpresso。CLI 本地使用 Roslyn 从 C# 文件和行号定位断点。
+旧 VS 和 VS Code 插件继续使用 v4 空载荷 Attach，不需要接入 ProcessCommands。CLI 用扩展握手检查新版 Host。条件断点通过原有文本协议发送，在绑定和修改时解析，不需要 `ILRUNTIME_ENABLE_ROSYLN`、Roslyn 或 DynamicExpresso。CLI 本地使用 Roslyn 从 C# 文件和行号定位断点。
 
 ## 安装
 
@@ -44,6 +44,8 @@ ilruntime-cli skill uninstall "C:\path to\skills"
 
 ## 连接与调试
 
+`discover` 默认只显示本机广播的 Host。使用 `ilruntime-cli discover --all` 可同时查看局域网内其他机器的 Host。`attach --pid` 和 `attach --project` 仍在整个局域网查找。
+
 ```sh
 ilruntime-cli discover --port 56000
 ilruntime-cli attach --project MyGame
@@ -62,9 +64,38 @@ ilruntime-cli detach
 - 广播端口和实际 TCP 端口可能不同。直连用 `attach HOST:PORT`，也可用 `attach --pid PID`。已连接的 Host 不再广播。
 - 默认使用上一次 attach 或 use 选中的会话。`sessions` 列出会话，`use ID` 切换，`--session ID` 只影响本次调用。重复连接同一地址复用会话。断线后显式重新 attach。
 - 源码与符号需要匹配。行号从 1 开始，栈帧从 0 开始。TypeNotFound 表示等待模块加载。条件错误会在命中时报告。
-- 运行中从完整类型名访问静态成员，可继续访问实例、调用非泛型方法、使用单个索引。暂停时可用局部变量、参数和 this。支持基础字面量、括号、算术、比较、逻辑短路、位运算、空值访问与三元表达式。方法参数按类型匹配。赋值、递增、递减、泛型调用和任意 C# 语句不在表达式语法内。
+- 条件断点使用轻量表达式语法，支持字段、属性、非泛型调用、索引、基础字面量、括号、算术、比较、逻辑短路、位运算、空值访问与三元表达式。
 - 方法和属性可能修改游戏状态。超时不保证取消执行，请勿自动重试。展开已有对象使用 `children REF --limit 20`，用完执行 `release REF`。每个会话上限 1024 个对象引用，停止、恢复或断开连接时清空。
 - `--help` 列出命令。除安装提示外，调试命令默认向 stdout 返回 JSON 的 ok 和 data，错误写 stderr。退出码 1 表示调试错误，2 参数错误，3 连接错误，4 超时，5 功能不支持。
+
+## C# 求值
+
+```sh
+ilruntime-cli eval "new int[]{2}"
+ilruntime-cli eval "var a = new int[]{2}; return a[0];"
+ilruntime-cli eval "return UnityEngine.Time.timeScale;"
+ilruntime-cli eval "return this.HP + amount;" --frame 0
+ilruntime-cli eval --file inspect.cs
+ilruntime-cli release --all --session 4
+```
+
+`eval` 优先使用轻量求值器。数组、泛型、Lambda 和语句块由 CLI 上的 Roslyn 编译。使用显式 `return 表达式;` 可直接走编译路径。文件内容为表达式或方法体语句。编译错误包含源码位置。已执行的代码抛错后不会切换路径重试。
+
+CLI 按 MVID 缓存 Host 提供的编译元数据。只引用能够提供元数据的程序集，编译失败时列出不可用程序集。临时方法在当前 ILRuntime 域中执行，遵循现有 CLR 绑定和委托注册规则。相同代码和上下文可复用临时方法，新增片段保留至域销毁。暂停帧中的参数和局部变量按值传入，重新赋值不写回原帧，修改引用对象会影响现场。`release --all` 只清空指定会话的对象引用，返回释放数量。
+
+## 检查执行指令
+
+```sh
+ilruntime-cli disasm "Game.Player.Update"
+ilruntime-cli disasm "Game.Player.Add(System.Int32,System.Int32)" --cil
+ilruntime-cli disasm "Game.Repository<System.Int32>.Find" --offset 100 --limit 20
+ilruntime-cli frame-layout "Game.Player.Update" --compile
+ilruntime-cli call-map "Game.Player.Update" --instruction 15
+```
+
+`disasm` 默认查看 StackVM、RegisterVM 或 NEO 的实际执行体，每页默认 100 条。原始 CIL 偏移通过 `--cil` 查看。未编译方法需要显式使用 `--compile`，该操作会改变编译状态。遇到重载时按候选签名指定参数类型。
+
+NEO 下，`frame-layout` 展示参数、局部变量、临时寄存器、返回值和引用槽。`call-map` 使用默认反汇编中的零基指令序号，展示参数源槽、目标槽、实际复制字节数及引用复制信息。字节偏移与引用槽编号分开计数。
 
 ## 集成测试
 

@@ -605,6 +605,8 @@ namespace ILRuntime.Runtime.Debugger
                 }
             }
             var stop = StopCli(frames);
+            if (stop != null && !isStep)
+                stop.FrameImports = breakpointMapping[bpHash].UsingInfos;
             if (stop != null) intp.ClearDebugState();
             if (!isStep)
                 server.SendSCBreakpointHit(intp.GetHashCode(), bpHash, frames, error);

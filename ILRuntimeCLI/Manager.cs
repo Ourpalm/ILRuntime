@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
 
@@ -16,6 +17,11 @@ sealed record Host(string Ip, int Port, string Project = null, string Machine = 
 
     public static Host[] Discover(Arguments a)
     {
+        var localAddresses = a.Command == "discover" && !a.Has("all")
+            ? NetworkInterface.GetAllNetworkInterfaces()
+                .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+                .Select(u => u.Address).ToHashSet()
+            : null;
         using var udp = new UdpClient(AddressFamily.InterNetwork);
         udp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
         udp.Client.Bind(new IPEndPoint(IPAddress.Any, a.Number("port", 56000, 1)));
@@ -24,7 +30,10 @@ sealed record Host(string Ip, int Port, string Project = null, string Machine = 
         while (Environment.TickCount64 < end && udp.Client.Poll(TimeSpan.FromMilliseconds(end - Environment.TickCount64), SelectMode.SelectRead))
         {
             IPEndPoint source = null;
-            using var r = new BinaryReader(new MemoryStream(udp.Receive(ref source)));
+            var packet = udp.Receive(ref source);
+            if (localAddresses != null && !IPAddress.IsLoopback(source.Address) && !localAddresses.Contains(source.Address))
+                continue;
+            using var r = new BinaryReader(new MemoryStream(packet));
             string ReadText() => Encoding.UTF8.GetString(r.ReadBytes(r.ReadInt16()));
             string project = ReadText(), machine = ReadText();
             int pid = r.ReadInt32(), port = r.ReadInt32();

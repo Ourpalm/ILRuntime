@@ -56,6 +56,19 @@ namespace ILRuntime.CLR.Method
 
         public bool Compiling { get; set; }
 
+        // Diagnostic access must never run the lazy getters or advance the JIT threshold.
+        internal Runtime.Intepreter.RegisterVM.CompiledFrame DiagnosticFrame => compiledFrame;
+        internal OpCode[] DiagnosticStackBody => body;
+        internal void CompileForInspection()
+        {
+            if (Compiling) throw new InvalidOperationException("Compilation already in progress.");
+#if ENABLE_NEO_MODE
+            InitCodeBody(true);
+#else
+            InitCodeBody(jitImmediately);
+#endif
+        }
+
         public bool IsRegisterBodyReady
         {
             get

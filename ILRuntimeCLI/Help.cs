@@ -15,7 +15,7 @@ static class Help
 
     internal static readonly Dictionary<string, Command> Commands = new()
     {
-        ["discover"] = new(Sessions, "Find Hosts broadcasting on the local network.", "", "port timeout",
+        ["discover"] = new(Sessions, "Find Hosts broadcasting on this machine by default.", "", "all port timeout",
             "Use the returned TCP port for attach. Connected Hosts stop broadcasting.\nCheck sessions for existing connections.", "discover --timeout 3000"),
         ["attach"] = new(Sessions, "Connect to a Host or reuse its session.", "HOST:PORT | --pid PID | --project NAME", "pid project port timeout",
             "Selects the session for later commands. Use one target selector.\nPID and project lookups check active sessions before UDP discovery.\nAfter a disconnect, attach again explicitly.",
@@ -50,12 +50,16 @@ static class Help
             "into enters a call, over advances past it, out returns to the caller.", "step over"),
         ["events"] = new(Control, "Read and clear queued events for this session.", "", "session"),
 
-        ["eval"] = new(Inspect, "Evaluate an expression on the Host.", "EXPR", "thread frame depth limit timeout session",
+        ["disasm"] = new(Inspect, "Inspect the active VM body or original CIL.", "METHOD", "cil compile offset limit session timeout",
+            "Use Type.Method(System.Int32) to select an overload.", "disasm Game.Player.Update --cil"),
+        ["frame-layout"] = new(Inspect, "Inspect NEO parameter and local storage.", "METHOD", "compile session timeout"),
+        ["call-map"] = new(Inspect, "Inspect NEO argument copies at a call site.", "METHOD --instruction N", "instruction compile session timeout"),
+        ["eval"] = new(Inspect, "Evaluate an expression or C# statements on the Host.", "EXPR | --file PATH", "file thread frame depth limit timeout session",
             "Running: start with a fully qualified static member.\nPaused: locals, arguments and this are also available.\nUse children REF to expand data.ref without repeating the call.\nGetters and calls can change state. Never retry a timed-out call automatically.",
             "eval \"Game.Manager.Instance.HP\"\neval \"this.GetHP()\" --frame 0"),
         ["children"] = new(Inspect, "Expand a returned object reference by page.", "REF", "offset limit timeout session",
             "Use data.ref from eval. Stops, resumes and disconnects invalidate refs.", "children 1 --offset 20 --limit 10"),
-        ["release"] = new(Inspect, "Free a retained object reference.", "REF", "session timeout", "", "release 1"),
+        ["release"] = new(Inspect, "Free one or all references in the selected session.", "REF | --all", "all session timeout", "", "release --all"),
         ["threads"] = new(Inspect, "List thread IDs for stack inspection and stepping.", "", "session"),
         ["stack"] = new(Inspect, "Show stack frames and source lines while paused.", "", "thread session"),
         ["locals"] = new(Inspect, "Show arguments and locals in a paused frame.", "", "thread frame session", "", "locals --frame 1"),
@@ -84,10 +88,14 @@ static class Help
         ["condition"] = ("EXPR", "Stop only when this expression returns true."),
         ["timeout"] = ("MS", "Timeout in milliseconds"),
         ["wait"] = ("", "Wait for the next stop after resuming."),
-        ["all"] = ("", "Detach every session. Cannot combine with --session."),
+        ["all"] = ("", "All references for release, all sessions for detach, or all interfaces for discover."),
+        ["file"] = ("PATH", "Read C# code from a local file."),
+        ["cil"] = ("", "Show original CIL offsets without compiling."),
+        ["compile"] = ("", "Permit compilation of an uncompiled method."),
+        ["instruction"] = ("N", "Zero-based execution instruction index."),
         ["depth"] = ("N", "Levels to expand (default 0)."),
-        ["limit"] = ("N", "Maximum children per page (default 20)."),
-        ["offset"] = ("N", "Skip this many children (default 0)."),
+        ["limit"] = ("N", "Maximum items per page (100 instructions or 20 children by default)."),
+        ["offset"] = ("N", "Skip this many items (default 0)."),
         ["dir"] = ("PATH", "Use a custom CLI installation directory."),
         ["no-path"] = ("", "Leave PATH unchanged."),
         ["json"] = ("", "Return JSON including data.prompt."),
@@ -141,6 +149,7 @@ static class Help
         foreach (string key in cmd.Flags.Append("pretty"))
         {
             var (value, description) = Options[key];
+            if (name == "discover" && key == "all") description = "Include remote Hosts on the local network.";
             if (key == "timeout") description += $" (default {Timeout(words[0])}).";
             Row(("--" + key + " " + value).TrimEnd(), description, 20);
         }

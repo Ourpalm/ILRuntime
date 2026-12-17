@@ -19,7 +19,7 @@ namespace ILRuntime.Runtime.Debugger
         //private Package _currPackage = null;
         private System.IO.MemoryStream _sendStream = null;
         BinaryWriter bw;
-        const int RECV_BUFFER_SIZE = 1024;
+        const int RECV_BUFFER_SIZE = 16 * 1024;
         private MemoryStream recvBuffer = new MemoryStream();
         private int lastMsgLength = -1;
 
@@ -66,6 +66,11 @@ namespace ILRuntime.Runtime.Debugger
 
         private void AsyncRecv_Completed(object sender, SocketAsyncEventArgs e)
         {
+            if (ProcessReceive(e)) ReceiveNext();
+        }
+
+        private bool ProcessReceive(SocketAsyncEventArgs e)
+        {
             if (e.SocketError == SocketError.Success && e.BytesTransferred > 0)
             {
                 try
@@ -75,17 +80,15 @@ namespace ILRuntime.Runtime.Debugger
                 catch (Exception)
                 {
                     Close();
-                    return;
+                    return false;
                 }
             }
             else
             {
                 Close();
-                return;
+                return false;
             }
-
-            // An attach failure may close the socket while the callback runs.
-            ReceiveNext();
+            return true;
         }
 
         private void ReceivePayload(byte[] data, int length)
@@ -193,13 +196,18 @@ namespace ILRuntime.Runtime.Debugger
         private void ReceiveNext()
         {
             SocketAsyncEventArgs args;
-            lock (socketLockObj)
+            // Large metadata transfers can complete thousands of receives synchronously.
+            // Drain them iteratively rather than recursing through the callback.
+            do
             {
-                if (!_ready) return;
-                args = saeArgs;
-                if (_socket.ReceiveAsync(args)) return;
+                lock (socketLockObj)
+                {
+                    if (!_ready) return;
+                    args = saeArgs;
+                    if (_socket.ReceiveAsync(args)) return;
+                }
             }
-            AsyncRecv_Completed(null, args);
+            while (ProcessReceive(args));
         }
 
         //len type msg

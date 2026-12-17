@@ -61,13 +61,31 @@ Reject("help", "unknown");
 Console.WriteLine("CLI help checks passed.");
 
 var domain = new ILRuntime.Runtime.Enviorment.AppDomain();
+var generated = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(
+    new System.Reflection.AssemblyName("CliNoImage"), System.Reflection.Emit.AssemblyBuilderAccess.Run);
+generated.DefineDynamicModule("CliNoImage");
+domain.DelegateManager.RegisterFunctionDelegate<int, int>();
 using var assembly = File.OpenRead(typeof(Game.Player).Assembly.Location);
 using var symbols = File.OpenRead(Path.ChangeExtension(assembly.Name, ".pdb"));
 domain.LoadAssembly(assembly, symbols, new ILRuntime.Mono.Cecil.Pdb.PdbReaderProvider());
+#if ENABLE_NEO_MODE
+// Mirror the Unity repro. The inherited boxed field owns slot one, but its
+// primitive tag still reads zero, which belongs to a different object.
+var fixture = (ILRuntime.CLR.TypeSystem.ILType)domain.LoadedTypes["Game.FieldFixture"];
+var instance = fixture.Instantiate(false);
+fixture.GetField("Stamp", out int stamp);
+instance[0] = "slot zero";
+if ((DateTime)instance[stamp] != default) throw new Exception("Boxed default");
+instance[stamp] = new DateTime(1234);
+Array.Clear(instance.Primitives);
+if ((DateTime)instance[stamp] != new DateTime(1234) ||
+    (DateTime)fixture.ReflectionType.GetField("Stamp").GetValue(instance) != new DateTime(1234) ||
+    (string)instance[0] != "slot zero") throw new Exception("Boxed field alias");
+#endif
 var error = domain.DebugService.StartDebugService(port, false);
 if (error != null) throw new Exception(error);
 LegacyClient.Verify(domain, port, line);
-domain.DebugService.Pump();
+domain.DebugService.ProcessCommands();
 using var tick = new ManualResetEventSlim();
 var task = Task.Run(() =>
 {
@@ -80,6 +98,92 @@ var task = Task.Run(() =>
         if (Run("attach", endpoint).GetProperty("session").GetInt32() != first.GetProperty("session").GetInt32())
             throw new Exception("Duplicate session");
         Eval("Game.Player.MainThread()", main.ToString());
+        Run("disasm", "Game.ColdType.Value", "--cil");
+        Reject("disasm", "Game.ColdType.Value");
+        Eval("Game.Player.Calls", "0");
+        Reject("disasm", "Game.Player.Cold");
+        Run("disasm", "Game.Player.Cold", "--cil");
+        Reject("disasm", "Game.Player.Cold");
+        Reject("disasm", "Game.Player.Overloaded", "--cil");
+        Run("disasm", "Game.Player.Overloaded(System.Boolean)", "--cil");
+        var cold = Run("disasm", "Game.Player.Cold", "--compile", "--limit", "1");
+        if (cold.GetProperty("instructions").GetArrayLength() != 1) throw new Exception("Paging");
+        var register = Run("disasm", "Game.Player.Register", "--compile");
+        var neo = cold.GetProperty("mode").GetString() == "NEO";
+        if (!neo && (register.GetProperty("mode").GetString() != "RegisterVM" ||
+            cold.GetProperty("mode").GetString() != "StackVM")) throw new Exception("Wrong VM");
+        if (neo)
+        {
+            Run("frame-layout", "Game.Player.Cold");
+            Reject("call-map", "Game.Player.Cold", "--instruction", "0");
+            var call = register.GetProperty("instructions").EnumerateArray()
+                .First(x => x.GetProperty("opcode").GetString().StartsWith("Call"));
+            var map = Run("call-map", "Game.Player.Register", "--instruction", call.GetProperty("index").ToString());
+            if (map.GetProperty("arguments")[0].GetProperty("copiedBytes").GetInt32() != 4)
+                throw new Exception("Call copy size");
+            foreach (string name in new[] { "BoolCall", "EnumCall", "InterfaceCall" })
+            {
+                string method = "Game.Player." + name;
+                var body = Run("disasm", method, "--compile");
+                var site = body.GetProperty("instructions").EnumerateArray()
+                    .First(x => x.GetProperty("opcode").GetString().StartsWith("Call"));
+                var mapping = Run("call-map", method, "--instruction", site.GetProperty("index").ToString());
+                if (mapping.GetProperty("arguments").GetArrayLength() == 0) throw new Exception(method);
+                if (name == "BoolCall")
+                {
+                    var arg = mapping.GetProperty("arguments")[0];
+                    if (arg.GetProperty("source").GetProperty("size").GetInt32() != 4 ||
+                        arg.GetProperty("destination").GetProperty("size").GetInt32() != 1 ||
+                        arg.GetProperty("copiedBytes").GetInt32() != 1)
+                        throw new Exception("CLR Boolean argument layout");
+                }
+            }
+        }
+        else Reject("frame-layout", "Game.Player.Cold");
+        Eval("new int[]{2}[0]", "2");
+        string diagnostics = Reject("eval", "return DoesNotExist.NoSuchType;").GetString();
+        if (!diagnostics.Contains("CliNoImage") || !diagnostics.Contains("eval(1,8)") || !diagnostics.Contains("CS0103"))
+            throw new Exception(diagnostics);
+        Reject("eval", "Game.Player.Find(1); } invalid");
+        Eval("Game.Player.Calls", "0");
+        Eval("Game.Player.Items.Sum()", "30");
+        Eval("nameof(Game.Player.HP)", "HP");
+        var file = Path.Combine(Path.GetDirectoryName(source), "Inspect.csx");
+        if (Run("eval", "--file", file).GetProperty("value").GetString() != "42") throw new Exception("File eval");
+        Eval("return Game.Generic<int>.Echo(8);", "8");
+        Run("disasm", "Game.Generic<System.Int32>.Echo");
+        Eval("return new int[]{1,2}.Select(x => x+1).Sum();", "5");
+        Eval("Game.FieldFixture.Initialize()", null);
+        Eval("Game.FieldFixture.Current.Stamp.Ticks", "1234");
+        Eval("Game.FieldFixture.StaticStamp.Ticks", "5678");
+        var adapter = Run("eval", "Game.FieldFixture.Adapter", "--depth", "1");
+        if (!adapter.GetProperty("type").GetString().EndsWith("DummyDelegateAdapter") ||
+            adapter.GetProperty("children").GetProperty("total").GetInt32() != 5)
+            throw new Exception("Adapter metadata missing");
+        Reject("eval", "Game.FieldFixture.Adapter.Delegate");
+        Run("release", "--all");
+        Eval("var a = new int[]{2}; return a[0];", "2");
+        Eval("var n=0; for(int i=0;i<10;i++) n+=i; return n;", "45");
+        Eval("return Game.Player.Cold(System.Math.Abs(-2));", "3");
+        Eval("return Game.Player.Instance.secret;", "7");
+        Eval("int Twice(int x) => x*2; return Twice(3);", "6");
+        Eval("var nums = new List<int> { 2, 4 }; return nums[1];", "4");
+        Eval("return System.Environment.CurrentManagedThreadId;", main.ToString());
+        Reject("eval", "return Game.Player.CountAndFail();");
+        Eval("Game.Player.Calls", "1");
+        Eval("Game.Player.Reset();", null);
+        var lots = Run("eval", "Game.Player.Lots()").GetProperty("ref").ToString();
+        Run("children", lots, "--limit", "100");
+        if (Run("release", "--all").GetProperty("released").GetInt32() != 101) throw new Exception("Reference count");
+        if (Run("release", "--all").GetProperty("released").GetInt32() != 0) throw new Exception("Empty release");
+        Reject("release", lots, "--all");
+        var firstRef = Run("eval", "new int[]{2}").GetProperty("ref").GetInt32();
+        Run("eval", "new int[]{2}");
+        if (Run("release", "--all", "--session", first.GetProperty("session").ToString()).GetProperty("released").GetInt32() != 2)
+            throw new Exception("Bulk release");
+        Reject("children", firstRef.ToString());
+        if (Run("eval", "new int[]{2}").GetProperty("ref").GetInt32() <= firstRef) throw new Exception("Reused ID");
+        Run("release", "--all");
         Eval("Game.Player.Instance.HP", "41");
         Eval("Game.Player.Current.Health", "41");
         Eval("Game.Player.Echo(\"ok\", true)", "ok");
@@ -112,6 +216,9 @@ var task = Task.Run(() =>
         Run("wait", "--timeout", "3000");
         Run("stack");
         Run("locals");
+        Eval("hp", "41");
+        Eval("return hp + this.secret;", "48");
+        Eval("hp = 0; return hp;", "0");
         Eval("hp", "41");
         Eval("this.GetHP()", "41");
         Run("step", "over");
@@ -172,7 +279,7 @@ try
 {
     while (!task.IsCompleted)
     {
-        domain.DebugService.Pump();
+        domain.DebugService.ProcessCommands();
         if (tick.IsSet) domain.Invoke("Game.Player", "Tick", null);
         Thread.Sleep(10);
     }

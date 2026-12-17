@@ -838,12 +838,23 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
         }
 
+        // A CLR delegate can expose a hotfix enum as its underlying primitive.
+        // Match the storage used by JITCompiler when allocating Neo stack slots.
+        static IType NeoEnumStorage(IType type)
+        {
+            if (!type.IsEnum) return type;
+            return type is ILType il ? il.FieldTypes[0]
+                : type.AppDomain.GetType(Enum.GetUnderlyingType(type.TypeForCLR));
+        }
+
         static bool SlotLayoutCompatible(IType a, IType b)
         {
             if (a == null || b == null) return true;
             if (ReferenceEquals(a, b)) return true;
             if (a.IsByRef || b.IsByRef)
                 return a.IsByRef && b.IsByRef;
+            a = NeoEnumStorage(a);
+            b = NeoEnumStorage(b);
             int aSize, aRef, bSize, bRef;
             ClassifySlot(a, out aSize, out aRef);
             ClassifySlot(b, out bSize, out bRef);

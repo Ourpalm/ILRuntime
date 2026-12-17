@@ -399,6 +399,9 @@ namespace ILRuntime.Runtime.Intepreter
             var interpreter = type.AppDomain.RequestILIntepreter();
             try
             {
+                if (!write && !field.IsPrimitive && !field.IsEnum &&
+                    field is CLRType { IsNeoNullable: false, StructStorage: StructStorage.Boxed } boxed)
+                    return interpreter.ReadBoxedField(this, offset.PrimitiveOffset, offset.ReferenceOffset, boxed);
                 fixed (byte* bytes = Primitives)
                 {
                     byte* address = bytes + offset.PrimitiveOffset;

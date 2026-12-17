@@ -353,7 +353,7 @@ namespace ILRuntime.Runtime.Intepreter
             formal.TypeForCLR == typeof(ILTypeInstance) && local is ILType &&
             local.IsValueType && !local.IsEnum && !local.IsByRef;
 
-        object ReadBoxedField(ILTypeInstance il, int offset, int root, CLRType boxed)
+        internal object ReadBoxedField(ILTypeInstance il, int offset, int root, CLRType boxed)
         {
             // A default struct has zeroed storage until its first address-based access.
             if (il.ManagedObjects[root] == null)

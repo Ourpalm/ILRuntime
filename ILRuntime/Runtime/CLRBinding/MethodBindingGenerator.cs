@@ -39,7 +39,9 @@ namespace ILRuntime.Runtime.CLRBinding
             }
         }
 
-        static string GenerateParameterTypes(MethodInfo i, bool needBracket)
+        const string NeoStateMachine = "ILRuntime.Runtime.Async.ILAsyncStateMachine";
+
+        static string GenerateParameterTypes(MethodInfo i, bool needBracket, bool neoAsync = false)
         {
             string clsName, realClsName;
             bool isByRef;
@@ -56,7 +58,7 @@ namespace ILRuntime.Runtime.CLRBinding
                     sb2.Append(", ");
                 sb2.Append("typeof(");
                 j.ParameterType.GetClassName(out clsName, out realClsName, out isByRef);
-                sb2.Append(realClsName);
+                sb2.Append(neoAsync && j.Position == param.Length - 1 ? NeoStateMachine : realClsName);
                 sb2.Append(")");
                 if (isByRef)
                     sb2.Append(".MakeByRefType()");
@@ -65,7 +67,127 @@ namespace ILRuntime.Runtime.CLRBinding
                 sb2.Append("}");
             return sb2.ToString();
         }
-        internal static string GenerateMethodRegisterCode(this Type type, MethodInfo[] methods, HashSet<MethodBase> excludes, out bool needMethods)
+        // Legacy builds have no ILAsyncStateMachine type. Emit its name only in the Neo branch.
+        static bool TryGetAsyncBuilder(MethodInfo method, Enviorment.AppDomain domain, out MethodInfo legacy)
+        {
+            legacy = method;
+            int count = method.Name == "Start" ? 1 :
+                method.Name == "AwaitOnCompleted" || method.Name == "AwaitUnsafeOnCompleted" ? 2 : 0;
+            if (count == 0 || !method.IsGenericMethod || method.IsStatic || method.ReturnType != typeof(void))
+                return false;
+
+            var args = method.GetGenericArguments();
+            var definition = method.GetGenericMethodDefinition();
+            var parameters = definition.GetParameters();
+            var generic = definition.GetGenericArguments();
+            if (args.Length != count || parameters.Length != count ||
+                !generic.Last().GetGenericParameterConstraints().Contains(typeof(IAsyncStateMachine)))
+                return false;
+            for (int k = 0; k < count; k++)
+                if (parameters[k].ParameterType != generic[k].MakeByRefType())
+                    return false;
+
+            CrossBindingAdaptor adapter = null;
+            domain?.CrossBindingAdaptors.TryGetValue(typeof(IAsyncStateMachine), out adapter);
+#if ENABLE_NEO_MODE
+            if (args.Last() == typeof(Async.ILAsyncStateMachine))
+            {
+                legacy = null;
+                if (adapter != null)
+                {
+                    args[count - 1] = adapter.AdaptorType;
+                    legacy = definition.MakeGenericMethod(args);
+                }
+                return true;
+            }
+#endif
+            return adapter != null && args.Last() == adapter.AdaptorType;
+        }
+
+        static void AppendGenericRegistration(StringBuilder sb, MethodInfo i, int idx, bool neoAsync = false)
+        {
+            var param = i.GetGenericArguments();
+            StringBuilder sb2 = new StringBuilder();
+            sb2.Append("{");
+            string clsName, realClsName;
+            bool isByRef;
+            for (int k = 0; k < param.Length; k++)
+            {
+                if (k > 0)
+                    sb2.Append(", ");
+                sb2.Append("typeof(");
+                param[k].GetClassName(out clsName, out realClsName, out isByRef);
+                sb2.Append(neoAsync && k == param.Length - 1 ? NeoStateMachine : realClsName);
+                sb2.Append(")");
+                if (isByRef)
+                    sb2.Append(".MakeByRefType()");
+            }
+            sb2.Append("}");
+            sb.AppendLine(string.Format("            args = new Type[]{0};", sb2));
+            sb.AppendLine(string.Format("            if (genericMethods.TryGetValue(\"{0}\", out lst))", i.Name));
+            sb.Append(@"            {
+                foreach(var m in lst)
+                {
+                    if(m.MatchGenericParameters(args, ");
+            if (i.ReturnType != typeof(void))
+            {
+                sb.Append("typeof(");
+                i.ReturnType.GetClassName(out clsName, out realClsName, out isByRef);
+                sb.Append(realClsName);
+                sb.Append(")");
+            }
+            else
+                sb.Append("typeof(void)");
+            if (i.GetParameters().Length > 0)
+            {
+                sb.Append(", ");
+                sb.Append(GenerateParameterTypes(i, false, neoAsync));
+            }
+            sb.Append(@"))
+                    {
+                        method = m.MakeGenericMethod(args);
+");
+            sb.AppendLine("#if ENABLE_NEO_MODE");
+            sb.Append("                        app.RegisterCLRMethodRedirectionNeo(method, ");
+            sb.AppendLine(string.Format("{0}_{1}_Neo);", i.Name, idx));
+            sb.AppendLine("#else");
+            sb.Append("                        app.RegisterCLRMethodRedirection(method, ");
+            sb.AppendLine(string.Format("{0}_{1});", i.Name, idx));
+            sb.AppendLine("#endif");
+            sb.AppendLine(@"
+                        break;
+                    }
+                }
+            }");
+        }
+
+        static string GenericArguments(MethodInfo i)
+        {
+            string genericArguments = "";
+            if (i.IsGenericMethod)
+            {
+                var p = i.GetGenericArguments();
+                StringBuilder sb2 = new StringBuilder();
+                bool first = true;
+                sb2.Append('<');
+                foreach (var j in p)
+                {
+                    if (first)
+                        first = false;
+                    else
+                        sb2.Append(", ");
+                    string clsName, realClsName;
+                    bool isByRef;
+                    j.GetClassName(out clsName, out realClsName, out isByRef);
+                    sb2.Append(realClsName);
+                }
+                sb2.Append('>');
+                genericArguments = sb2.ToString();
+            }
+            return genericArguments;
+        }
+
+        internal static string GenerateMethodRegisterCode(this Type type, MethodInfo[] methods, HashSet<MethodBase> excludes, out bool needMethods, Enviorment.AppDomain domain = null)
         {
             needMethods = false;
             MethodInfo[] allMethods = type.GetMethods();
@@ -101,69 +223,19 @@ namespace ILRuntime.Runtime.CLRBinding
                         isMethodsGot = true;
                     }
 
-                    var param = i.GetGenericArguments();
-#if ENABLE_NEO_MODE
-                    bool nativeState = param.Last() == typeof(Async.ILAsyncStateMachine);
-                    if (nativeState) sb.AppendLine("#if ENABLE_NEO_MODE");
-#endif
-                    StringBuilder sb2 = new StringBuilder();
-                    sb2.Append("{");
-                    bool first = true;
-                    string clsName, realClsName;
-                    bool isByRef;
-                    foreach (var j in param)
+                    bool asyncBuilder = TryGetAsyncBuilder(i, domain, out var legacy);
+                    if (asyncBuilder)
+                        sb.AppendLine("#if ENABLE_NEO_MODE");
+                    AppendGenericRegistration(sb, i, idx, asyncBuilder);
+                    if (asyncBuilder)
                     {
-                        if (first)
-                            first = false;
-                        else
-                            sb2.Append(", ");
-                        sb2.Append("typeof(");
-                        j.GetClassName(out clsName, out realClsName, out isByRef);
-                        sb2.Append(realClsName);
-                        sb2.Append(")");
-                        if (isByRef)
-                            sb2.Append(".MakeByRefType()");
+                        if (legacy != null)
+                        {
+                            sb.AppendLine("#else");
+                            AppendGenericRegistration(sb, legacy, idx);
+                        }
+                        sb.AppendLine("#endif");
                     }
-                    sb2.Append("}");
-                    sb.AppendLine(string.Format("            args = new Type[]{0};", sb2));
-                    sb.AppendLine(string.Format("            if (genericMethods.TryGetValue(\"{0}\", out lst))", i.Name));
-                    sb.Append(@"            {
-                foreach(var m in lst)
-                {
-                    if(m.MatchGenericParameters(args, ");
-                    if (i.ReturnType != typeof(void))
-                    {
-                        sb.Append("typeof(");
-                        i.ReturnType.GetClassName(out clsName, out realClsName, out isByRef);
-                        sb.Append(realClsName);
-                        sb.Append(")");
-                    }
-                    else
-                        sb.Append("typeof(void)");
-                    if (i.GetParameters().Length > 0)
-                    {
-                        sb.Append(", ");
-                        sb.Append(GenerateParameterTypes(i, false));
-                    }
-                    sb.Append(@"))
-                    {
-                        method = m.MakeGenericMethod(args);
-");
-                    sb.AppendLine("#if ENABLE_NEO_MODE");
-                    sb.Append("                        app.RegisterCLRMethodRedirectionNeo(method, ");
-                    sb.AppendLine(string.Format("{0}_{1}_Neo);", i.Name, idx));
-                    sb.AppendLine("#else");
-                    sb.Append("                        app.RegisterCLRMethodRedirection(method, ");
-                    sb.AppendLine(string.Format("{0}_{1});", i.Name, idx));
-                    sb.AppendLine("#endif");
-                    sb.AppendLine(@"
-                        break;
-                    }
-                }
-            }");
-#if ENABLE_NEO_MODE
-                    if (nativeState) sb.AppendLine("#endif");
-#endif
                 }
                 else
                 {
@@ -281,15 +353,13 @@ namespace ILRuntime.Runtime.CLRBinding
             }
         }
 
-        static void GenerateMethodWraperCode_Neo(StringBuilder sb, Type type, MethodInfo i, int idx, string typeClsName, List<Type> valueTypeBinders, bool isMultiArr, bool isProperty, ParameterInfo[] param, string forceInstanceTypeName, string genericArguments)
+        static void GenerateMethodWraperCode_Neo(StringBuilder sb, Type type, MethodInfo i, int idx, string typeClsName, List<Type> valueTypeBinders, bool isMultiArr, bool isProperty, ParameterInfo[] param, string forceInstanceTypeName, string genericArguments, bool asyncBuilder)
         {
             sb.AppendLine(string.Format("        static void {0}_{1}_Neo(ILIntepreter __intp, byte* __frameBase, AutoList __mStack, CLRMethod __method, bool isNewObj, byte* __retDst, int __retRefBase)", i.Name, idx));
             sb.AppendLine("        {");
             sb.AppendLine("            ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;");
             sb.AppendLine("            int __curPrim = 0;");
-#if ENABLE_NEO_MODE
-            if (i.IsGenericMethod && i.GetGenericArguments().Last() == typeof(Async.ILAsyncStateMachine) &&
-                (i.Name == "Start" || i.Name == "AwaitOnCompleted" || i.Name == "AwaitUnsafeOnCompleted"))
+            if (asyncBuilder)
             {
                 sb.AppendLine($"            ref var builder = ref __intp.NeoReceiver<{typeClsName}>(__frameBase, __mStack);");
                 sb.AppendLine($"            var state = ILRuntime.Runtime.Async.AsyncBuilderBinding.GetStateMachine(__intp, __method, __frameBase + {param.Length * 8}, __mStack);");
@@ -314,7 +384,6 @@ namespace ILRuntime.Runtime.CLRBinding
                 sb.AppendLine("        }");
                 return;
             }
-#endif
             bool hasStructArgument = Array.Exists(param, p => p.ParameterType.IsValueType &&
                 !p.ParameterType.IsEnum && !p.ParameterType.IsPrimitive);
             if (hasStructArgument)
@@ -900,36 +969,17 @@ namespace ILRuntime.Runtime.CLRBinding
                 if (!i.IsStatic)
                     paramCnt++;
 
-                string genericArguments = "";
-                if (i.IsGenericMethod)
-                {
-                    var p = i.GetGenericArguments();
-                    StringBuilder sb2 = new StringBuilder();
-                    bool first = true;
-                    sb2.Append('<');
-                    foreach (var j in p)
-                    {
-                        if (first)
-                            first = false;
-                        else
-                            sb2.Append(", ");
-                        string clsName, realClsName;
-                        bool isByRef;
-                        j.GetClassName(out clsName, out realClsName, out isByRef);
-                        sb2.Append(realClsName);
-                    }
-                    sb2.Append('>');
-                    genericArguments = sb2.ToString();
-                }
+                bool asyncBuilder = TryGetAsyncBuilder(i, domain, out var legacy);
+                string genericArguments = GenericArguments(i);
 
                 sb.AppendLine("#if ENABLE_NEO_MODE");
-                GenerateMethodWraperCode_Neo(sb, type, i, idx, typeClsName, valueTypeBinders, isMultiArr, isProperty, param, forceInstanceTypeName, genericArguments);
-#if ENABLE_NEO_MODE
-                if (!i.IsGenericMethod || i.GetGenericArguments().Last() != typeof(Async.ILAsyncStateMachine))
-#endif
+                GenerateMethodWraperCode_Neo(sb, type, i, idx, typeClsName, valueTypeBinders, isMultiArr, isProperty, param, forceInstanceTypeName, genericArguments, asyncBuilder);
+                if (legacy != null)
                 {
                     sb.AppendLine("#else");
-                    GenerateMethodWraperCode_Legacy(sb, type, i, idx, typeClsName, valueTypeBinders, isMultiArr, isProperty, param, paramCnt, domain, forceInstanceTypeName, genericArguments);
+                    GenerateMethodWraperCode_Legacy(sb, type, legacy, idx, typeClsName, valueTypeBinders, isMultiArr, isProperty,
+                        legacy == i ? param : legacy.GetParameters(), paramCnt, domain, forceInstanceTypeName,
+                        legacy == i ? genericArguments : GenericArguments(legacy));
                 }
                 sb.AppendLine("#endif");
                 

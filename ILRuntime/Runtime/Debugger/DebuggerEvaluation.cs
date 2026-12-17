@@ -15,6 +15,7 @@ namespace ILRuntime.Runtime.Debugger
     sealed partial class DebuggerEvaluation
     {
         readonly DebugService service;
+        internal readonly CliProtocol.Receiver Receiver = new CliProtocol.Receiver();
         Dictionary<int, object> references;
         int next;
         int thread, frame;
@@ -26,6 +27,8 @@ namespace ILRuntime.Runtime.Debugger
         public void SetFrames(KeyValuePair<int, StackFrameInfo[]>[] frames)
         {
             references?.Clear();
+            compilationId = null;
+            FrameImports = null;
             Frames = frames;
             context = null;
         }
@@ -44,7 +47,10 @@ namespace ILRuntime.Runtime.Debugger
                 Static = false;
                 ConditionalNull = false;
                 Value = value;
-                if (value is ILTypeInstance il)
+                // Delegate adapters inherit ILTypeInstance but have no ILType.
+                if (value is DelegateAdapter)
+                    Type = value.GetType();
+                else if (value is ILTypeInstance il)
                 {
                     Type = il.Type.ReflectionType;
                     Value = il.CLRInstance;
@@ -58,6 +64,8 @@ namespace ILRuntime.Runtime.Debugger
             {
                 if (!Static && Value == null) throw new NullReferenceException(name);
                 var field = Type.GetField(name, Flags);
+                if (field is Reflection.ILRuntimeFieldInfo hotfix)
+                    return new Target(hotfix.ReadValue(Value, true), field.FieldType);
                 if (field != null) return new Target(field.GetValue(Value), field.FieldType);
                 var property = Type.GetProperty(name, Flags);
                 if (property == null) throw new MissingMemberException(Type.FullName, name);
@@ -136,6 +144,44 @@ namespace ILRuntime.Runtime.Debugger
 
         UsingInfo[] imports;
 
+        // Decide before invoking a getter or evaluating any argument. In particular,
+        // extension methods, inferred generics and optional parameters need Roslyn.
+        bool NeedsCompiler(DebugExpression node)
+        {
+            // Resolving methods on cold IL types may initialize them in Legacy.
+            // Preserve lazy evaluation of conditional arms.
+            if (node.Op == "&&" || node.Op == "||" || node.Op == "?:" || node.Op == "??")
+                return NeedsCompiler(node.Args[0]);
+            if (node.Args.Any(NeedsCompiler)) return true;
+            if (node.Op != "call" && node.Op != "?call") return false;
+            if (node.Args[0].Op != "path") return false;
+            string name = (string)node.Value;
+            if (name == "nameof") return true;
+            var parts = ((string)node.Args[0].Value).Split('.');
+            Type type = context?.LocalVariables.SingleOrDefault(v => v.Name == parts[0])?.ValueObjType;
+            int i = 1;
+            bool isStatic = type == null;
+            if (isStatic)
+            {
+                for (i = parts.Length; i > 0; i--)
+                {
+                    type = service.AppDomain.GetType(string.Join(".", parts, 0, i))?.ReflectionType;
+                    if (type != null) break;
+                }
+                if (type == null) return context == null;
+            }
+            for (; i < parts.Length; i++)
+            {
+                var flags = new Target { Static = isStatic }.Flags;
+                type = type.GetField(parts[i], flags)?.FieldType ?? type.GetProperty(parts[i], flags)?.PropertyType;
+                // An erased receiver needs runtime member dispatch.
+                if (type == null || type == typeof(object)) return false;
+                isStatic = false;
+            }
+            return !type.GetMethods(new Target { Static = isStatic }.Flags)
+                .Any(m => m.Name == name && !m.IsGenericMethod && m.GetParameters().Length == node.Args.Length - 1);
+        }
+
         internal bool Check(int threadId, StackFrameInfo topFrame, DebugExpression expression, UsingInfo[] usingInfos)
         {
             thread = threadId;
@@ -170,7 +216,20 @@ namespace ILRuntime.Runtime.Debugger
         public void Execute(BinaryReader r, BinaryWriter w)
         {
             var op = (CliProtocol.Op)r.ReadByte();
-            if (op == CliProtocol.Op.Eval)
+            if (op == CliProtocol.Op.Inspect)
+            {
+                CliProtocol.WriteDiagnostic(w, Inspect(r));
+                return;
+            }
+            if (op == CliProtocol.Op.ReleaseAll)
+            {
+                w.Write(references?.Count ?? 0);
+                references?.Clear();
+                return;
+            }
+            if (op == CliProtocol.Op.Metadata) { SendMetadata(r, w); return; }
+            if (op == CliProtocol.Op.Execute) { RunSnippet(r, w); return; }
+            if (op == CliProtocol.Op.Eval || op == CliProtocol.Op.Context)
             {
                 bool paused = r.ReadBoolean();
                 if (paused != (Frames != null)) throw new InvalidOperationException("Debug state changed.");
@@ -180,7 +239,16 @@ namespace ILRuntime.Runtime.Debugger
                     frame = r.ReadInt32();
                     context = Frames.Single(x => x.Key == thread).Value[frame];
                 }
-                Write(w, Evaluate(DebugExpression.Parse(r.ReadString())));
+                if (op == CliProtocol.Op.Eval)
+                {
+                    DebugExpression expression;
+                    try { expression = DebugExpression.Parse(r.ReadString()); }
+                    catch (FormatException) { w.Write(false); return; }
+                    if (NeedsCompiler(expression)) { w.Write(false); return; }
+                    w.Write(true);
+                    Write(w, Evaluate(expression));
+                }
+                else SendContext(w);
                 return;
             }
             int id = r.ReadInt32();
@@ -195,6 +263,26 @@ namespace ILRuntime.Runtime.Debugger
             if (op != CliProtocol.Op.Children) throw new InvalidDataException("Unknown CLI operation.");
             int offset = r.ReadInt32(), limit = r.ReadInt32();
             if (offset < 0 || limit < 1) throw new ArgumentOutOfRangeException();
+            if (target.Value is DelegateAdapter adapter)
+            {
+                var members = new Dictionary<string, object>
+                {
+                    { "AdapterType", adapter.GetType().FullName },
+                    { "Registered", !(adapter is DummyDelegateAdapter) },
+                    { "Method", adapter.Method.ToString() },
+                    { "Instance", adapter.Instance },
+                    { "Next", adapter.Next }
+                };
+                var entries = members.Skip(offset).Take(limit).ToArray();
+                w.Write(members.Count);
+                w.Write(entries.Length);
+                foreach (var pair in entries)
+                {
+                    w.Write(pair.Key);
+                    Write(w, new Target(pair.Value));
+                }
+                return;
+            }
             if (target.Value is IList list)
             {
                 int count = Math.Min(limit, list.Count - offset);

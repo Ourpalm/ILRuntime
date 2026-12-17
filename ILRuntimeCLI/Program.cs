@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Net.Sockets;
+using System.Text.Encodings.Web;
 using System.IO.Pipes;
 using System.Security.Cryptography;
 using System.Text;
@@ -27,14 +30,35 @@ static class Program
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         }
     }
-    static readonly string Name = "ilruntime-cli-" + Convert.ToHexString(SHA256.HashData(
+    static readonly string Name = "ilruntime-cli-" + CliProtocol.Version + "-" + Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) +
             Environment.GetEnvironmentVariable("ILRUNTIME_CLI_PROFILE"))))[..16];
     record Reply(int Exit, string Json);
+    static readonly JsonSerializerOptions Output = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    static string ErrorMessage(Exception error)
+    {
+        // Native socket messages follow the OS language even with an English UI culture.
+        if (error.GetBaseException() is SocketException socket)
+        {
+            string reason = socket.SocketErrorCode switch
+            {
+                SocketError.AccessDenied => "Permission denied for the socket operation",
+                SocketError.AddressAlreadyInUse => "Address already in use",
+                SocketError.ConnectionRefused => "Connection refused",
+                SocketError.TimedOut => "Socket operation timed out",
+                _ => "Socket operation failed"
+            };
+            return $"{reason} ({socket.SocketErrorCode}, native error {socket.NativeErrorCode}).";
+        }
+        if (error is System.ComponentModel.Win32Exception native)
+            return $"System operation failed (native error {native.NativeErrorCode}).";
+        return error.Message;
+    }
 
     static Reply Execute(Func<object> fn)
     {
-        try { return new(0, JsonSerializer.Serialize(new { ok = true, data = fn() })); }
+        try { return new(0, JsonSerializer.Serialize(new { ok = true, data = fn() }, Output)); }
         catch (Exception e)
         {
             var (exit, code) = e switch
@@ -45,7 +69,7 @@ static class Program
                 NotSupportedException => (5, "UNSUPPORTED"),
                 _ => (1, "DEBUG_ERROR")
             };
-            return new(exit, JsonSerializer.Serialize(new { ok = false, code, message = e.Message }));
+            return new(exit, JsonSerializer.Serialize(new { ok = false, code, message = ErrorMessage(e) }, Output));
         }
     }
 
@@ -75,7 +99,7 @@ static class Program
                             Environment.Exit(0);
                         }
                     }
-                    catch (IOException e) { Console.Error.WriteLine(e.Message); }
+                    catch (IOException e) { Console.Error.WriteLine(ErrorMessage(e)); }
                 }
             });
         }
@@ -121,6 +145,7 @@ static class Program
 
     static int Main(string[] args)
     {
+        CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.GetCultureInfo("en-US");
         if (args is ["--serve"]) { Serve(); return 0; }
         if (args.Length == 0 || args[0] == "help" || args.Contains("--help") || args.Contains("-h"))
         {
@@ -131,8 +156,10 @@ static class Program
         Reply response = null;
         var local = Execute(() =>
         {
-            if (args[0] == "--version") return new { version = "1.0", protocol = CliProtocol.Version };
+            if (args[0] == "--version") return new { version = "2.0", protocol = CliProtocol.Version };
             var a = new Arguments(args);
+            if (a.Command == "eval" && a.Has("file"))
+                args[Array.IndexOf(args, "--file") + 1] = Path.GetFullPath(a["file"]);
             if (a.Command == "discover") return Host.Discover(a);
             if (a.Command is "install" or "uninstall" or "doctor" or "skill") return Installer.Run(a);
             response = Remote(args);
@@ -143,15 +170,15 @@ static class Program
         {
             using var doc = JsonDocument.Parse(result.Json);
             var data = doc.RootElement.GetProperty("data");
-            Console.WriteLine($"已安装 {data.GetProperty("path").GetString()}");
+            Console.WriteLine($"Installed {data.GetProperty("path").GetString()}");
             if (data.GetProperty("restartShell").GetBoolean())
-                Console.WriteLine("请重新打开终端或 AI 客户端以加载新的 PATH。");
-            Console.WriteLine("\n复制以下提示给 AI 工具安装 Skill\n");
+                Console.WriteLine("Restart your terminal or AI client to reload PATH.");
+            Console.WriteLine("\nCopy the following prompt into your AI tool to install the skill.\n");
             Console.WriteLine(Installer.Prompt);
             return 0;
         }
         (result.Exit == 0 ? Console.Out : Console.Error).WriteLine(args.Contains("--pretty")
-            ? JsonSerializer.Serialize(JsonDocument.Parse(result.Json).RootElement, new JsonSerializerOptions { WriteIndented = true })
+            ? JsonSerializer.Serialize(JsonDocument.Parse(result.Json).RootElement, new JsonSerializerOptions(Output) { WriteIndented = true })
             : result.Json);
         return result.Exit;
     }

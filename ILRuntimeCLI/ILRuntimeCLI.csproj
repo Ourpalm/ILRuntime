@@ -3,6 +3,7 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
     <AssemblyName>ilruntime-cli</AssemblyName>
+    <Version>2.0.0</Version>
     <RootNamespace>ILRuntimeDebugEngine</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <DefineConstants>$(DefineConstants);ILRUNTIME_CLI</DefineConstants>
