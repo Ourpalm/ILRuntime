@@ -46,6 +46,11 @@ void Eval(string expr, string value)
     if (Run("eval", expr).GetProperty("value").GetString() != value) throw new Exception(expr);
 }
 
+void Exec(string code, string value)
+{
+    if (Run("exec", code).GetProperty("value").GetString() != value) throw new Exception(code);
+}
+
 var overview = Capture(false, "--help");
 if (overview != Capture(false) || overview != Capture(false, "-h") ||
     overview.Contains("ilruntime-cli discover") || !overview.Contains("Inspection"))
@@ -149,7 +154,8 @@ var task = Task.Run(() =>
         Eval("Game.Player.Items.Sum()", "30");
         Eval("nameof(Game.Player.HP)", "HP");
         var file = Path.Combine(Path.GetDirectoryName(source), "Inspect.csx");
-        if (Run("eval", "--file", file).GetProperty("value").GetString() != "42") throw new Exception("File eval");
+        Reject("eval", "--file", file);
+        if (Run("exec", "--file", Path.GetRelativePath(Environment.CurrentDirectory, file)).GetProperty("value").GetString() != "42") throw new Exception("File exec");
         Eval("return Game.Generic<int>.Echo(8);", "8");
         Run("disasm", "Game.Generic<System.Int32>.Echo");
         Eval("return new int[]{1,2}.Select(x => x+1).Sum();", "5");
@@ -162,12 +168,22 @@ var task = Task.Run(() =>
             throw new Exception("Adapter metadata missing");
         Reject("eval", "Game.FieldFixture.Adapter.Delegate");
         Run("release", "--all");
-        Eval("var a = new int[]{2}; return a[0];", "2");
-        Eval("var n=0; for(int i=0;i<10;i++) n+=i; return n;", "45");
+        foreach (var code in new[] { "Game.Player.Find(1); return 2;", "for(int i=0;i<1;i++) Game.Player.Find(i);",
+            "while(false) {}", "{ return 1; }", "int Twice(int x) => x*2;", "class C {}",
+            "return Game.Player.Items.Select(x => { return x; }).Sum();" })
+            if (!Reject("eval", code).GetString().Contains("exec")) throw new Exception(code);
+        Eval("Game.Player.Calls", "0");
+        Exec("var a = new int[]{2}; return a[0];", "2");
+        Exec("var n=0; for(int i=0;i<10;i++) n+=i; return n;", "45");
+        Exec("using System.Text;\nreturn new Helper().Read();\nclass Helper { int n = 6; public int Read() => this.n + new StringBuilder().Length; }", "6");
+        Exec("return new Helper().Read(); class Helper { public int Read() => 9; }", "9");
+        Exec("int Twice(int x) { return x*2; } Twice(1);", null);
+        if (!Reject("exec", "using System.Text;\nreturn Unknown;").GetString().Contains("exec(2,8)"))
+            throw new Exception("Incorrect exec diagnostic location");
         Eval("return Game.Player.Cold(System.Math.Abs(-2));", "3");
         Eval("return Game.Player.Instance.secret;", "7");
-        Eval("int Twice(int x) => x*2; return Twice(3);", "6");
-        Eval("var nums = new List<int> { 2, 4 }; return nums[1];", "4");
+        Exec("int Twice(int x) => x*2; return Twice(3);", "6");
+        Exec("var nums = new List<int> { 2, 4 }; return nums[1];", "4");
         Eval("return System.Environment.CurrentManagedThreadId;", main.ToString());
         Reject("eval", "return Game.Player.CountAndFail();");
         Eval("Game.Player.Calls", "1");
@@ -218,7 +234,8 @@ var task = Task.Run(() =>
         Run("locals");
         Eval("hp", "41");
         Eval("return hp + this.secret;", "48");
-        Eval("hp = 0; return hp;", "0");
+        Exec("hp = 0; return hp;", "0");
+        Exec("int Read() => this.secret; return hp + Read();", "48");
         Eval("hp", "41");
         Eval("this.GetHP()", "41");
         Run("step", "over");

@@ -70,16 +70,33 @@ ilruntime-cli detach
 
 ## C# 求值
 
+面向 AI 和自动化脚本的后续设计见 [eval / exec 结果协议改进提案](eval-exec-proposal.md)。提案中的新增参数和字段尚未实现。
+
 ```sh
 ilruntime-cli eval "new int[]{2}"
-ilruntime-cli eval "var a = new int[]{2}; return a[0];"
 ilruntime-cli eval "return UnityEngine.Time.timeScale;"
 ilruntime-cli eval "return this.HP + amount;" --frame 0
-ilruntime-cli eval --file inspect.cs
+ilruntime-cli exec "var a = new int[]{2}; return a[0];"
+ilruntime-cli exec "int Twice(int x) => x * 2; return Twice(3);"
+ilruntime-cli exec --file inspect.cs
 ilruntime-cli release --all --session 4
 ```
 
-`eval` 优先使用轻量求值器。数组、泛型、Lambda 和语句块由 CLI 上的 Roslyn 编译。使用显式 `return 表达式;` 可直接走编译路径。文件内容为表达式或方法体语句。编译错误包含源码位置。已执行的代码抛错后不会切换路径重试。
+`eval` 接受一个表达式或一条简单语句。表达式优先使用轻量求值器，数组、泛型、表达式 Lambda 等由 CLI 上的 Roslyn 编译。使用显式 `return 表达式;` 可直接走编译路径。多条语句、循环、语句块和局部函数请使用 `exec`。
+
+`exec` 始终通过 Roslyn 编译，按 C# 顶层语句文件组织代码。可在开头写 `using`，在顶层写局部函数、循环和其他语句，在末尾定义类等类型。用 `return 表达式;` 返回结果，省略时返回 void。例如将以下内容保存为 `inspect.cs` 后执行 `ilruntime-cli exec --file inspect.cs`，结果为 12。
+
+```csharp
+using System.Collections.Generic;
+
+int Twice(int n) => n * 2;
+var total = 0;
+foreach (var n in new List<int> { 1, 2, 3 })
+    total += Twice(n);
+return total;
+```
+
+两个命令都支持 `--file`，文件与命令行代码遵循相同的语法限制。已执行的代码抛错后不会切换路径重试。
 
 CLI 按 MVID 缓存 Host 提供的编译元数据。只引用能够提供元数据的程序集，编译失败时列出不可用程序集。临时方法在当前 ILRuntime 域中执行，遵循现有 CLR 绑定和委托注册规则。相同代码和上下文可复用临时方法，新增片段保留至域销毁。暂停帧中的参数和局部变量按值传入，重新赋值不写回原帧，修改引用对象会影响现场。`release --all` 只清空指定会话的对象引用，返回释放数量。
 

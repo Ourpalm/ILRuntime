@@ -17,6 +17,11 @@ While running, start from a fully qualified static member, e.g.
 `ilruntime-cli eval "Game.Manager.Instance.HP"`. When paused, you can also use
 `ilruntime-cli locals` and `ilruntime-cli eval "this.HP" --frame 0`.
 
+Use `eval` for one expression or simple statement. For multiple statements, loops,
+blocks, local functions or types, use `ilruntime-cli exec --file inspect.cs`.
+Write top-level C# with imports first and types last. Return a value explicitly,
+e.g. `ilruntime-cli exec "int Twice(int x) => x * 2; return Twice(3);"`.
+
 - If JSON contains `data.ref`, pass that ID to `ilruntime-cli children REF --limit 10`.
   Use `ilruntime-cli release REF` when done. Use `ilruntime-cli release --all` only when all references in the session can be discarded. References expire on stop, resume or disconnect.
 - Prefer fields. Getters and method calls can change state. Never automatically retry a timed-out call.

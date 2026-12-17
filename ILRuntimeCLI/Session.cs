@@ -204,6 +204,7 @@ sealed partial class Session : DebuggedProcess
                 case "stack": return Frames().Select((f,i) => new { frame = i, method = f.MethodName, file = f.DocumentName, line = f.StartLine + 1 }).ToArray();
                 case "locals": return Frames()[frame].LocalVariables.Select(v => new { name = v.Name, type = v.TypeName, value = v.Value }).ToArray();
                 case "eval":
+                case "exec":
                     if (stopped.HasValue || a.Has("thread") || a.Has("frame")) _ = Frames()[frame];
                     int depth = a.Number("depth", 0);
                     return Expand(EvaluateCode(a, thread, frame), depth, a);

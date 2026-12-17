@@ -32,8 +32,8 @@ sealed class Arguments
         {
             "attach" when !Has("pid") && !Has("project") => 1,
             "release" when Has("all") => 0,
-            "eval" when Has("file") => 0,
-            "use" or "eval" or "release" or "children" or "step" or "disasm" or "call-map" or "frame-layout" => 1,
+            "eval" or "exec" => Has("file") ? 0 : 1,
+            "use" or "release" or "children" or "step" or "disasm" or "call-map" or "frame-layout" => 1,
             "skill" => 2,
             "break" => Items.FirstOrDefault() switch { "list" or "clear" => 1, "condition" => 3, _ => 2 },
             _ => 0

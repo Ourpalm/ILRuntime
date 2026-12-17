@@ -158,7 +158,7 @@ static class Program
         {
             if (args[0] == "--version") return new { version = "2.0", protocol = CliProtocol.Version };
             var a = new Arguments(args);
-            if (a.Command == "eval" && a.Has("file"))
+            if (a.Has("file"))
                 args[Array.IndexOf(args, "--file") + 1] = Path.GetFullPath(a["file"]);
             if (a.Command == "discover") return Host.Discover(a);
             if (a.Command is "install" or "uninstall" or "doctor" or "skill") return Installer.Run(a);
