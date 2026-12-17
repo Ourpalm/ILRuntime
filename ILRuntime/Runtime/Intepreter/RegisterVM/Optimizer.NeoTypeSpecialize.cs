@@ -91,15 +91,35 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             var branchEntries = totalRegCnt > localRegEnd ? FindNeoBranchEntries(body, frame.SwitchTargets) : null;
             Dictionary<int, short[]> incoming = null;
             short[] destinations = null;
+            List<(int Target, short[] Slots)> joins = null;
 
             for (int i = 0; i < body.Count; i++)
             {
                 OpCodeR op = body[i];
+                if (joins != null)
+                {
+                    for (int j = joins.Count - 1; j >= 0; j--)
+                        if (joins[j].Target == i) joins.RemoveAt(j);
+                }
                 if (incoming != null && incoming.TryGetValue(i, out var entry))
                 {
                     destinations ??= (short[])renameMap.Clone();
                     entry.CopyTo(renameMap, localRegEnd);
                     incoming.Remove(i);
+                }
+
+                // Both an explicit jump over the second arm (?:) and a conditional
+                // jump over the right operand (??) can carry a value into a join.
+                // Single-predecessor entries are restored separately below.
+                int target = IsBranching(op.Code) ? op.Operand :
+                    IsIntermediateBranching(op.Code) ? op.Operand4 : 0;
+                if (totalRegCnt > localRegEnd && target > i + 1 && target < body.Count
+                    && (branchEntries == null || branchEntries[i] == 0))
+                {
+                    joins ??= new List<(int, short[])>();
+                    var slots = new short[totalRegCnt - localRegEnd];
+                    Array.Copy(renameMap, localRegEnd, slots, 0, slots.Length);
+                    joins.Add((target, slots));
                 }
 
                 if (branchEntries != null && branchEntries[i] != 0)
@@ -617,6 +637,20 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     else
                     {
                         short curReg = (destinations ?? renameMap)[dstOrig];
+                        // Reuse the first arm's result register across nested joins.
+                        // Incompatible intermediate writes still get their own layout.
+                        if (dstOrig >= localRegEnd && joins != null && resultType != null)
+                        {
+                            foreach (var join in joins)
+                            {
+                                short candidate = join.Slots[dstOrig - localRegEnd];
+                                var type = currentTypes[candidate];
+                                if (type == null || !SlotLayoutCompatible(type, resultType)) continue;
+                                curReg = candidate;
+                                if (destinations != null) destinations[dstOrig] = curReg;
+                                break;
+                            }
+                        }
                         IType existing = curReg < currentTypes.Count ? currentTypes[curReg] : null;
                         if (existing == null || SlotLayoutCompatible(existing, resultType))
                         {
