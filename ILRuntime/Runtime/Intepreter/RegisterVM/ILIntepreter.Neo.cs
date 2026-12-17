@@ -291,7 +291,11 @@ namespace ILRuntime.Runtime.Intepreter
 
         public static T ReadNeoCLRReference<T>(byte* frameBase, ref int curPrim, AutoList mStack) where T : class
         {
-            object value = ReadNeoReference(frameBase, ref curPrim, mStack);
+            return ConvertNeoCLRReference<T>(ReadNeoReference(frameBase, ref curPrim, mStack));
+        }
+
+        static T ConvertNeoCLRReference<T>(object value)
+        {
             if (typeof(T) == typeof(Type) && value is ILRuntime.Reflection.ILRuntimeWrapperType)
                 value = ((ILRuntime.Reflection.ILRuntimeWrapperType)value).RealType;
             // Like legacy bindings, expose the CLR adaptor even when the formal
@@ -701,6 +705,11 @@ namespace ILRuntime.Runtime.Intepreter
             var type = constructor.Parameters[parameterIndex];
             var slot = Optimizer.AllocateNeoCallParamSlot(type, ref primitiveOffset, ref referenceOffset, AppDomain);
             byte* source = frameBase + slot.Offset;
+            if (!type.IsValueType)
+            {
+                int index = *(int*)source;
+                return ConvertNeoCLRReference<T>(index < 0 ? null : refs[index]);
+            }
             if (type.IsPrimitive || type.IsEnum)
                 return Unsafe.ReadUnaligned<T>(source);
             int argumentRefBase = resultRefBase + NeoConstructorRefCount((CLRType)constructor.DeclearingType);

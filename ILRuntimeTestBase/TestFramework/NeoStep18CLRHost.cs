@@ -8,6 +8,20 @@ namespace ILRuntimeTest.TestFramework
 {
     public static partial class NeoStep18CLRHost
     {
+        public static unsafe void RegisterTupleConstructor()
+        {
+#if ENABLE_NEO_MODE
+            var ctor = typeof(ValueTuple<TestClass3, int>).GetConstructor(new[] { typeof(TestClass3), typeof(int) });
+            TestBase.TestSession.LastSession.Appdomain.RegisterCLRMethodRedirectionNeo(ctor, (intp, frame, refs, method, isNewObj, destination, refBase) =>
+            {
+                int primitive = 4, reference = 0;
+                var item = intp.ReadNeoConstructorArgument<TestClass3>(method, 0, frame, refs, refBase, ref primitive, ref reference);
+                int number = intp.ReadNeoConstructorArgument<int>(method, 1, frame, refs, refBase, ref primitive, ref reference);
+                intp.WriteNeoConstructorResult(method, destination, refs, refBase, new ValueTuple<TestClass3, int>(item, number));
+            });
+#endif
+        }
+
         public static int? EchoNullableInt(int? value) => value;
 
         public static NeoStep18Payload? EchoNullableStruct(NeoStep18Payload? value) => value;

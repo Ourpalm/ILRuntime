@@ -7,6 +7,20 @@ namespace TestCases
 {
     public static class NeoStep18Test
     {
+        sealed class TupleItem : TestClass3 { }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static ValueTuple<TestClass3, int> MakeTuple(TestClass3 item) => new ValueTuple<TestClass3, int>(item, 37);
+
+        public static void NeoStep18TupleAdaptor()
+        {
+            NeoStep18CLRHost.RegisterTupleConstructor();
+            var item = new TupleItem();
+            var tuple = MakeTuple(item);
+            Check(ReferenceEquals(tuple.Item1, item) && tuple.Item2 == 37);
+            Check(MakeTuple(null).Item1 == null);
+        }
+
         struct Nested
         {
             public int Number;
