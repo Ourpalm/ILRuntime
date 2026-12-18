@@ -598,15 +598,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             {
                 frame.CodeBody = null;
             }
-#if OUTPUT_JIT_RESULT
-            Console.WriteLine($"Neo Lowered Results for {method}:");
-            for (int i = 0; i < frame.NeoExecuteBody.Length; i++)
-            {
-                Console.WriteLine($"    {i}:{frame.NeoExecuteBody[i].ToString(method, isNeoMode: true)}");
-            }
-#endif
-            // Only the executable copy uses indices. Inlining, async analysis and
-            // opcode formatting still consume method tokens.
+            // Only the executable copy uses indices. Inlining and async analysis use tokens.
             foreach (ref var op in frame.NeoExecuteBody.AsSpan())
             {
                 switch (op.Code)
@@ -636,6 +628,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         break;
                 }
             }
+#if OUTPUT_JIT_RESULT
+            Console.WriteLine($"Neo Lowered Results for {method}:");
+            for (int i = 0; i < frame.NeoExecuteBody.Length; i++)
+                Console.WriteLine($"    {i}: {frame.NeoExecuteBody[i].ToString(method, frame)}");
+#endif
 #endif
 
         }

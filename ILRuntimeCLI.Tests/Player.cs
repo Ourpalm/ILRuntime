@@ -77,6 +77,8 @@ namespace Game
         public static int Cold(int value) => value + 1;
         [ILRuntime.Runtime.ILRuntimeJIT(ILRuntime.Runtime.ILRuntimeJITFlags.JITImmediately)]
         public static int Register(int value) => System.Math.Abs(value);
+        public static System.Type BoundCall(string name) => System.Type.GetType(name);
+        public static string FourArgs(string a, string b, string c, string d) => string.Concat(d, c, b, a);
         public static int BoolCall(bool flag) => System.Convert.ToInt32(flag);
         public static int EnumCall(System.DayOfWeek day) => ReadDay(day);
         static int ReadDay(System.DayOfWeek day)

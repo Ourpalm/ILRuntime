@@ -50,8 +50,8 @@ static class Help
             "into enters a call, over advances past it, out returns to the caller.", "step over"),
         ["events"] = new(Control, "Read and clear queued events for this session.", "", "session"),
 
-        ["disasm"] = new(Inspect, "Inspect the active VM body or original CIL.", "METHOD", "cil compile offset limit session timeout",
-            "Use Type.Method(System.Int32) to select an overload.", "disasm Game.Player.Update --cil"),
+        ["disasm"] = new(Inspect, "List instructions by index and mnemonic.", "METHOD", "cil compile offset limit session timeout json",
+            "Use Type.Method(System.Int32) to select an overload. --json or --pretty includes raw operands and source locations.", "disasm Game.Player.Update --cil"),
         ["frame-layout"] = new(Inspect, "Inspect NEO parameter and local storage.", "METHOD", "compile session timeout"),
         ["call-map"] = new(Inspect, "Inspect NEO argument copies at a call site.", "METHOD --instruction N", "instruction compile session timeout"),
         ["eval"] = new(Inspect, "Evaluate one expression or simple statement. Use exec for blocks and loops.", "CODE | --file PATH | --stdin", "file stdin expect-stop thread frame depth limit timeout session",
@@ -104,7 +104,7 @@ static class Help
         ["offset"] = ("N", "Skip this many items (default 0)."),
         ["dir"] = ("PATH", "Use a custom CLI installation directory."),
         ["no-path"] = ("", "Leave PATH unchanged."),
-        ["json"] = ("", "Return JSON including data.prompt."),
+        ["json"] = ("", "Return structured JSON."),
         ["pretty"] = ("", "Indent JSON output.")
     };
 

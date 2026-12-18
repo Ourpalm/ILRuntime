@@ -91,6 +91,56 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
             return ToString(method?.AppDomain, method, isNeoMode);
         }
 
+        string Mnemonic => Code.ToString().ToLowerInvariant().Replace('_', '.');
+        static string FrameSlot(int offset) => $"[fp, #{offset}]";
+
+#if ENABLE_NEO_MODE
+        // The executable body uses dense method indices and frame byte offsets.
+        // Operand aliases Register3/4 and holds a call map index after lowering.
+        internal string ToString(ILMethod method, in RegisterVM.CompiledFrame frame)
+        {
+            string operands;
+            switch (Code)
+            {
+                case OpCodeREnum.Call:
+                case OpCodeREnum.Callvirt:
+                case OpCodeREnum.Callvirt_IL:
+                case OpCodeREnum.Callvirt_CLR:
+                case OpCodeREnum.Call_CLR_Bound:
+                case OpCodeREnum.Callvirt_CLR_Bound:
+                case OpCodeREnum.Newobj:
+                    if (Operand2 == 0) return Mnemonic + " <ignored>";
+                    operands = Register1 < 0 ? "-" : FrameSlot(DstOffset);
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+                    foreach (short reg in frame.NeoCallParams[Operand].SourceRegisters)
+                        operands += ", " + FrameSlot(frame.LocalInfos[reg].Offset);
+#else
+                    operands += ", map=" + Operand;
+#endif
+                    break;
+                case OpCodeREnum.EventAdd:
+                case OpCodeREnum.EventRemove:
+                    operands = method.AppDomain.NeoMethods[Operand2].HasThis
+                        ? $"{FrameSlot(DstOffset)}, {FrameSlot(SrcOffset)}" : FrameSlot(SrcOffset);
+                    break;
+                case OpCodeREnum.Ldvirtftn:
+                    operands = $"{FrameSlot(DstOffset)}, {FrameSlot(SrcOffset)}";
+                    break;
+                case OpCodeREnum.Ldftn:
+                case OpCodeREnum.Ldtoken when Operand == 2:
+                    operands = FrameSlot(DstOffset);
+                    break;
+                case OpCodeREnum.Ret when method.ReturnType == method.AppDomain.VoidType:
+                    return Mnemonic;
+                default:
+                    return ToString(method, true);
+            }
+            var target = method.AppDomain.NeoMethods[Operand2];
+            var name = target is CLRMethod ? target.DeclearingType.FullName + "::" + target : target.ToString();
+            return $"{Mnemonic} {operands}, {name}";
+        }
+#endif
+
         static bool IsStoreFieldOpcode(OpCodeREnum code)
         {
             switch (code)
@@ -161,6 +211,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
 
         string ToString(Enviorment.AppDomain domain, ILMethod method, bool isNeoMode)
         {
+            string Slot(short value) => isNeoMode ? FrameSlot(unchecked((ushort)value)) : "r" + value;
             string param = null;
             string nameSuffix = "";
             switch (Code)
@@ -168,15 +219,15 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                 case OpCodeREnum.Move:
                     if (Operand == 0)
                     {
-                        param = string.Format("r{0}, r{1}, size={2}", Register1, Register2, Operand2);
+                        param = string.Format("{0}, {1}, size={2}", Slot(Register1), Slot(Register2), Operand2);
                     }
                     else if (Operand == 1)
                     {
-                        param = string.Format("r{0}, r{1}", Register1, Register2);
+                        param = string.Format("{0}, {1}", Slot(Register1), Slot(Register2));
                     }
                     else
                     {
-                        param = string.Format("r{0}, r{1}, vt(sz={2}, refs={3})", Register1, Register2, Operand2, Operand);
+                        param = string.Format("{0}, {1}, vt(sz={2}, refs={3})", Slot(Register1), Slot(Register2), Operand2, Operand);
                     }
                     break;
                 case OpCodeREnum.Ldind_I:
@@ -245,7 +296,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                 case OpCodeREnum.Neg_R4:
                 case OpCodeREnum.Neg_R8:
 #endif
-                    param = string.Format("r{0}, r{1}", Register1, Register2);
+                    param = string.Format("{0}, {1}", Slot(Register1), Slot(Register2));
                     break;
                 case OpCodeREnum.Box:
                 case OpCodeREnum.Unbox:
@@ -253,18 +304,18 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                 case OpCodeREnum.Isinst:
                 case OpCodeREnum.Castclass:
                     if (domain == null)
-                        param = string.Format("r{0}, r{1}, {2}", Register1, Register2, Operand);
+                        param = string.Format("{0}, {1}, {2}", Slot(Register1), Slot(Register2), Operand);
                     else
                     {
                         var type = domain.GetType(Operand);
-                        param = string.Format("r{0}, r{1}, {2}", Register1, Register2, type);
+                        param = string.Format("{0}, {1}, {2}", Slot(Register1), Slot(Register2), type);
                     }
                     break;
 
                 case OpCodeREnum.Stfld:
                 case OpCodeREnum.Ldfld:
                 case OpCodeREnum.Ldflda:
-                    param = string.Format("r{0}, r{1}, 0x{2:X8}", Register1, Register2, OperandLong);
+                    param = string.Format("{0}, {1}, 0x{2:X8}", Slot(Register1), Slot(Register2), OperandLong);
                     break;
                 case OpCodeREnum.Ldfld_I1:
                 case OpCodeREnum.Ldfld_I2:
@@ -289,19 +340,19 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                     if (isNeoMode && Operand4 < 0)
                     {
                         nameSuffix = ".ref";
-                        param = string.Format("r{0}, r{1}, primOff={2}", Register1, Register2, Operand2);
+                        param = string.Format("{0}, {1}, primOff={2}", Slot(Register1), Slot(Register2), Operand2);
                     }
                     else if (isNeoMode && Operand4 > 0)
                     {
                         nameSuffix = ".inline";
-                        param = string.Format("r{0}, r{1}, primOff={2}", Register1, Register2, Operand2);
+                        param = string.Format("{0}, {1}, primOff={2}", Slot(Register1), Slot(Register2), Operand2);
                     }
                     else
                     {
                         if (domain != null)
-                            param = string.Format("r{0}, r{1}, 0x{2:X8}, {3}({4},{5})", Register1, Register2, OperandLong, domain.GetType(Operand), Operand2, Operand3);
+                            param = string.Format("{0}, {1}, 0x{2:X8}, {3}({4}, {5})", Slot(Register1), Slot(Register2), OperandLong, domain.GetType(Operand), Operand2, Operand3);
                         else
-                            param = string.Format("r{0}, r{1}, 0x{2:X8}, {3}({4},{5})", Register1, Register2, OperandLong, Operand, Operand2, Operand3);
+                            param = string.Format("{0}, {1}, 0x{2:X8}, {3}({4}, {5})", Slot(Register1), Slot(Register2), OperandLong, Operand, Operand2, Operand3);
                     }
                     if (isNeoMode && method != null && Operand4 != 0)
                     {
@@ -316,19 +367,19 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                     if (isNeoMode && Operand4 < 0)
                     {
                         nameSuffix = ".ref";
-                        param = string.Format("r{0}, r{1}, primOff={2},refOff={3}", Register1, Register2, Operand2, Operand3);
+                        param = string.Format("{0}, {1}, primOff={2},refOff={3}", Slot(Register1), Slot(Register2), Operand2, Operand3);
                     }
                     else if (isNeoMode && Operand4 > 0)
                     {
                         nameSuffix = ".inline";
-                        param = string.Format("r{0}, r{1}, primOff={2},refOff={3},slotRO={4}", Register1, Register2, Operand2, Operand3, Operand4 - 1);
+                        param = string.Format("{0}, {1}, primOff={2},refOff={3},slotRO={4}", Slot(Register1), Slot(Register2), Operand2, Operand3, Operand4 - 1);
                     }
                     else
                     {
                         if (domain != null)
-                            param = string.Format("r{0}, r{1}, 0x{2:X8}, {3}({4},{5})", Register1, Register2, OperandLong, domain.GetType(Operand), Operand2, Operand3);
+                            param = string.Format("{0}, {1}, 0x{2:X8}, {3}({4}, {5})", Slot(Register1), Slot(Register2), OperandLong, domain.GetType(Operand), Operand2, Operand3);
                         else
-                            param = string.Format("r{0}, r{1}, 0x{2:X8}, {3}({4},{5})", Register1, Register2, OperandLong, Operand, Operand2, Operand3);
+                            param = string.Format("{0}, {1}, 0x{2:X8}, {3}({4}, {5})", Slot(Register1), Slot(Register2), OperandLong, Operand, Operand2, Operand3);
                     }
                     if (isNeoMode && method != null && Operand4 != 0)
                     {
@@ -344,8 +395,8 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                         nameSuffix = ".ref";
                     else if (isNeoMode && Operand4 > 0)
                         nameSuffix = ".inline";
-                    param = string.Format("r{0}, r{1}, sz={2}(fpo=0x{3:x},fro={4},o2h={5},refCnt={6})",
-                        Register1, Register2, Operand,
+                    param = string.Format("{0}, {1}, sz={2}(fpo=0x{3:x}, fro={4},o2h={5},refCnt={6})",
+                        Slot(Register1), Slot(Register2), Operand,
                         Operand2 & 0xFFFF, Operand3 & 0xFFFF,
                         (Operand2 >> 16) & 0xFFFF, (Operand3 >> 16) & 0xFFFF);
                     if (isNeoMode && method != null && Operand4 != 0)
@@ -359,7 +410,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                 case OpCodeREnum.Stsfld:
                 case OpCodeREnum.Ldsfld:
                 case OpCodeREnum.Ldsflda:
-                    param = string.Format("r{0}, 0x{1:X8}", Register1, OperandLong);
+                    param = string.Format("{0}, 0x{1:X8}", Slot(Register1), OperandLong);
                     break;
 
                 case OpCodeREnum.Beqi:
@@ -406,23 +457,23 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
 #endif
                     if (Operand != 0)
                     {
-                        param = string.Format("r{0},{1},{2}", Register1, Operand, Operand4);
+                        param = string.Format("{0}, {1}, {2}", Slot(Register1), Operand, Operand4);
                     }
                     else if (OperandLong != 0)
                     {
-                        param = string.Format("r{0},{1},{2}", Register1, OperandLong, Operand4);
+                        param = string.Format("{0}, {1}, {2}", Slot(Register1), OperandLong, Operand4);
                     }
                     else if (OperandFloat != 0)
                     {
-                        param = string.Format("r{0},{1},{2}", Register1, OperandFloat, Operand4);
+                        param = string.Format("{0}, {1}, {2}", Slot(Register1), OperandFloat, Operand4);
                     }
                     else if (OperandDouble != 0)
                     {
-                        param = string.Format("r{0},{1},{2}", Register1, OperandDouble, Operand4);
+                        param = string.Format("{0}, {1}, {2}", Slot(Register1), OperandDouble, Operand4);
                     }
                     else
                     {
-                        param = string.Format("r{0},0,{1}", Register1, Operand4);
+                        param = string.Format("{0}, 0,{1}", Slot(Register1), Operand4);
                     }
                     break;
                 case OpCodeREnum.Ceqi:
@@ -484,23 +535,23 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
 #endif
                     if (Operand != 0)
                     {
-                        param = string.Format("r{0},r{1},{2}", Register1, Register2, Operand);
+                        param = string.Format("{0}, {1}, {2}", Slot(Register1), Slot(Register2), Operand);
                     }
                     else if (OperandLong != 0)
                     {
-                        param = string.Format("r{0},r{1},{2}", Register1, Register2, OperandLong);
+                        param = string.Format("{0}, {1}, {2}", Slot(Register1), Slot(Register2), OperandLong);
                     }
                     else if (OperandFloat != 0)
                     {
-                        param = string.Format("r{0},r{1},{2}", Register1, Register2, OperandFloat);
+                        param = string.Format("{0}, {1}, {2}", Slot(Register1), Slot(Register2), OperandFloat);
                     }
                     else if (OperandDouble != 0)
                     {
-                        param = string.Format("r{0},r{1},{2}", Register1, Register2, OperandDouble);
+                        param = string.Format("{0}, {1}, {2}", Slot(Register1), Slot(Register2), OperandDouble);
                     }
                     else
                     {
-                        param = string.Format("r{0},r{1},0", Register1, Register2);
+                        param = string.Format("{0}, {1}, 0", Slot(Register1), Slot(Register2));
                     }
                     break;
                 case OpCodeREnum.Add:
@@ -586,7 +637,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                 case OpCodeREnum.Ldelem_Ref:
                 case OpCodeREnum.Ldelem_Any:
                 case OpCodeREnum.Ldelema:
-                    param = string.Format("r{0},r{1},r{2}", Register1, Register2, Register3);
+                    param = string.Format("{0}, {1}, {2}", Slot(Register1), Slot(Register2), Slot(Register3));
                     break;
                 case OpCodeREnum.Ldc_I4_0:
                 case OpCodeREnum.Ldc_I4_1:
@@ -601,42 +652,42 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                 case OpCodeREnum.Ldnull:
                 case OpCodeREnum.Ret:
                 case OpCodeREnum.Push:
-                    param = string.Format("r{0}", Register1);
+                    param = string.Format("{0}", Slot(Register1));
                     break;
                 case OpCodeREnum.Brtrue:
                 case OpCodeREnum.Brtrue_S:
                 case OpCodeREnum.Brfalse:
                 case OpCodeREnum.Brfalse_S:
                 case OpCodeREnum.Switch:
-                    param = string.Format("r{0}, {1}", Register1, Operand);
+                    param = string.Format("{0}, {1}", Slot(Register1), Operand);
                     break;
                 case OpCodeREnum.Ldftn:
                     if (domain == null)
                     {
-                        param = string.Format("r{0}, {1}", Register1, Operand2);
+                        param = string.Format("{0}, {1}", Slot(Register1), Operand2);
                     }
                     else
                     {
                         IMethod m = domain.GetMethod(Operand2);
                         if (m is CLR.Method.CLRMethod)
-                            param = m != null ? string.Format("r{0}, {1}::{2}", Register1, m.DeclearingType.FullName, m) : string.Format("r{0}, {1}", Register1, Operand2);
+                            param = m != null ? string.Format("{0}, {1}::{2}", Slot(Register1), m.DeclearingType.FullName, m) : string.Format("{0}, {1}", Slot(Register1), Operand2);
                         else
-                            param = m != null ? string.Format("r{0}, {1}", Register1, m) : string.Format("r{0}, {1}", Register1, Operand2);
+                            param = m != null ? string.Format("{0}, {1}", Slot(Register1), m) : string.Format("{0}, {1}", Slot(Register1), Operand2);
                     }
                     break;
 
                 case OpCodeREnum.Ldvirtftn:
                     if (domain == null)
                     {
-                        param = string.Format("r{0}, r{1} {2}", Register1, Register2, Operand2);
+                        param = string.Format("{0}, {1} {2}", Slot(Register1), Slot(Register2), Operand2);
                     }
                     else
                     {
                         IMethod m = domain.GetMethod(Operand2);
                         if (m is CLR.Method.CLRMethod)
-                            param = m != null ? string.Format("r{0}, r{1}, {2}::{3}", Register1, Register2, m.DeclearingType.FullName, m) : string.Format("r{0}, r{1}, {2}", Register1, Register2, Operand2);
+                            param = m != null ? string.Format("{0}, {1}, {2}::{3}", Slot(Register1), Slot(Register2), m.DeclearingType.FullName, m) : string.Format("{0}, {1}, {2}", Slot(Register1), Slot(Register2), Operand2);
                         else
-                            param = m != null ? string.Format("r{0}, r{1}, {2}", Register1, Register2, m) : string.Format("r{0}, r{1}, {2}", Register1, Register2, Operand2);
+                            param = m != null ? string.Format("{0}, {1}, {2}", Slot(Register1), Slot(Register2), m) : string.Format("{0}, {1}, {2}", Slot(Register1), Slot(Register2), Operand2);
                     }
                     break;
                 case OpCodeREnum.Constrained:
@@ -773,7 +824,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                 case OpCodeREnum.Beq_R8:
                 case OpCodeREnum.Bne_Un_R8:
 #endif
-                    param = string.Format("r{0}, r{1}, {2}", Register1, Register2, Operand);
+                    param = string.Format("{0}, {1}, {2}", Slot(Register1), Slot(Register2), Operand);
                     break;
                 case OpCodeREnum.Br:
                 case OpCodeREnum.Br_S:
@@ -782,34 +833,34 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                     param = string.Format("{0}", Operand);
                     break;
                 case OpCodeREnum.EnterCatch:
-                    param = string.Format("r{0}, clause={1}, ref={2}", Register1, Operand, Operand3);
+                    param = string.Format("{0}, clause={1}, ref={2}", Slot(Register1), Operand, Operand3);
                     break;
                 case OpCodeREnum.CheckCallReceiver:
                 case OpCodeREnum.Throw:
-                    param = string.Format("r{0}", Register1);
+                    param = string.Format("{0}", Slot(Register1));
                     break;
                 case OpCodeREnum.Ldc_I4:
                 case OpCodeREnum.Ldc_I4_S:
-                    param = string.Format("r{0},{1}", Register1, Operand);
+                    param = string.Format("{0}, {1}", Slot(Register1), Operand);
                     break;
                 case OpCodeREnum.Ldc_I8:
-                    param = string.Format("r{0},{1}", Register1, OperandLong);
+                    param = string.Format("{0}, {1}", Slot(Register1), OperandLong);
                     break;
                 case OpCodeREnum.Ldc_R4:
-                    param = string.Format("r{0},{1}", Register1, OperandFloat);
+                    param = string.Format("{0}, {1}", Slot(Register1), OperandFloat);
                     break;
                 case OpCodeREnum.Ldc_R8:
-                    param = string.Format("r{0},{1}", Register1, OperandDouble);
+                    param = string.Format("{0}, {1}", Slot(Register1), OperandDouble);
                     break;
                 case OpCodeREnum.Ldstr:
                     if (domain == null)
-                        param = string.Format("r{0},0x{1:X}", Register1, OperandLong);
+                        param = string.Format("{0}, 0x{1:X}", Slot(Register1), OperandLong);
                     else
-                        param = string.Format("r{0},\"{1}\"", Register1, domain.GetString(OperandLong));
+                        param = string.Format("{0}, \"{1}\"", Slot(Register1), domain.GetString(OperandLong));
                     break;
                 case OpCodeREnum.Ldtoken:
                     if (domain == null)
-                        param = string.Format("r{0},0x{1:X}", Register1, OperandLong);
+                        param = string.Format("{0}, 0x{1:X}", Slot(Register1), OperandLong);
                     else
                     {
                         switch (Operand)
@@ -818,22 +869,22 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                                 {
                                     if (isNeoMode)
                                     {
-                                        param = string.Format("r{0},field token", Register1);
+                                        param = string.Format("{0}, field token", Slot(Register1));
                                         break;
                                     }
                                     var type = domain.GetType((int)(OperandLong >> 32));
                                     int fieldIdx = (int)OperandLong;
-                                    param = string.Format("r{0},{1}.{2}", Register1, type.FullName, (type is CLR.TypeSystem.ILType) ? ((CLR.TypeSystem.ILType)type).TypeDefinition.Fields[fieldIdx].Name : ((CLR.TypeSystem.CLRType)type).Fields[fieldIdx].Name);                                    
+                                    param = string.Format("{0}, {1}.{2}", Slot(Register1), type.FullName, (type is CLR.TypeSystem.ILType) ? ((CLR.TypeSystem.ILType)type).TypeDefinition.Fields[fieldIdx].Name : ((CLR.TypeSystem.CLRType)type).Fields[fieldIdx].Name);
                                 }
                                 break;
                             case 1:
                                 {
                                     var type = domain.GetType((int)OperandLong);
-                                    param = string.Format("r{0},\"{1}\"", Register1, type);
+                                    param = string.Format("{0}, \"{1}\"", Slot(Register1), type);
                                 }
                                 break;
                             case 2:
-                                param = string.Format("r{0},{1}", Register1, domain.GetMethod(Operand2));
+                                param = string.Format("{0}, {1}", Slot(Register1), domain.GetMethod(Operand2));
                                 break;
                             default:
                                 throw new NotImplementedException();
@@ -842,24 +893,24 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                     break;
                 case OpCodeREnum.Initobj:
                     if (domain == null)
-                        param = string.Format("r{0}, {1}", Register1, Operand);
+                        param = string.Format("{0}, {1}", Slot(Register1), Operand);
                     else
                     {
                         var type = domain.GetType(Operand);
-                        param = string.Format("r{0}, {1}", Register1, type);
+                        param = string.Format("{0}, {1}", Slot(Register1), type);
                     }
                     break;
                 case OpCodeREnum.Newarr:
                     if (domain == null)
-                        param = string.Format("r{0}, r{1}", Register1, Register2);
+                        param = string.Format("{0}, {1}", Slot(Register1), Slot(Register2));
                     else
                     {
                         var type = domain.GetType(Operand);
-                        param = string.Format("r{0}, {2}, r{1}", Register1, Register2, type);
+                        param = string.Format("{0}, {2}, {1}", Slot(Register1), Slot(Register2), type);
                     }
                     break;
             }
-            return string.Format("{0}{1} {2}", Code.ToString().ToLower().Replace('_', '.'), nameSuffix, param);
+            return string.Format("{0}{1} {2}", Mnemonic, nameSuffix, param);
         }
     }
 }

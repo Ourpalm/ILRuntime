@@ -278,6 +278,9 @@ If the source alone does not explain a result, inspect the method's instructions
 
 ```sh
 ilruntime-cli disasm "Game.Player.Update"
+ilruntime-cli disasm "Game.Player.Update" --offset 10 --limit 5 --json
 ilruntime-cli call-map --help
 ilruntime-cli frame-layout --help
 ```
+
+Use the default one-instruction-per-line listing for reading. Pass the decimal index on the left to `call-map --instruction`. NEO displays frame byte offsets as `[fp, #N]`. Logical registers use `rN`. Use `--json` for raw operands and source locations, or `--pretty` for indented JSON.

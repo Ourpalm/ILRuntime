@@ -116,21 +116,7 @@ namespace ILRuntime.Runtime.Debugger
         string Describe(ILMethod method, OpCodeR op)
         {
 #if ENABLE_NEO_MODE
-            // Executable opcodes use dense method indices after lowering. The JIT
-            // formatter runs earlier and expects tokens instead.
-            switch (op.Code)
-            {
-                case OpCodeREnum.Call: case OpCodeREnum.Newobj: case OpCodeREnum.Callvirt:
-                case OpCodeREnum.Callvirt_IL: case OpCodeREnum.Callvirt_CLR:
-                case OpCodeREnum.Call_CLR_Bound: case OpCodeREnum.Callvirt_CLR_Bound:
-                case OpCodeREnum.EventAdd: case OpCodeREnum.EventRemove:
-                case OpCodeREnum.Ldftn: case OpCodeREnum.Ldvirtftn:
-                case OpCodeREnum.Ldtoken when op.Operand == 2:
-                    var target = service.AppDomain.NeoMethods[op.Operand2];
-                    return op.Code + " " + (op.Operand2 == 0 ? "<ignored>" : target is ILMethod il
-                        ? Signature(il) : target.DeclearingType.FullName + "::" + target);
-            }
-            return op.ToString(method, true);
+            return op.ToString(method, method.DiagnosticFrame);
 #else
             return op.ToString(method);
 #endif

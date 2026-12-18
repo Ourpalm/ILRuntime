@@ -264,22 +264,36 @@ var task = Task.Run(() =>
         if (full.GetProperty("data").GetProperty("children").GetProperty("items").GetArrayLength() == 0)
             throw new Exception("Missing partial page.");
         Run("release", "--all");
-        Run("disasm", "Game.ColdType.Value", "--cil");
+        var cilText = Capture(false, new[] { "disasm", "Game.ColdType.Value", "--cil", "--limit", "1" });
+        if (!cilText.StartsWith("[CIL]") || !cilText.Contains("0000: IL_0000:")) throw new Exception(cilText);
         Reject("disasm", "Game.ColdType.Value");
         Eval("Game.Player.Calls", "0");
         Reject("disasm", "Game.Player.Cold");
-        Run("disasm", "Game.Player.Cold", "--cil");
+        Run("disasm", "Game.Player.Cold", "--cil", "--pretty");
         Reject("disasm", "Game.Player.Cold");
         Reject("disasm", "Game.Player.Overloaded", "--cil");
-        Run("disasm", "Game.Player.Overloaded(System.Boolean)", "--cil");
-        var cold = Run("disasm", "Game.Player.Cold", "--compile", "--limit", "1");
+        Run("disasm", "Game.Player.Overloaded(System.Boolean)", "--cil", "--json");
+        var cold = Run("disasm", "Game.Player.Cold", "--compile", "--limit", "1", "--json");
         if (cold.GetProperty("instructions").GetArrayLength() != 1) throw new Exception("Paging");
-        var register = Run("disasm", "Game.Player.Register", "--compile");
+        var register = Run("disasm", "Game.Player.Register", "--compile", "--json");
+        var dump = Capture(false, new[] { "disasm", "Game.Player.Register" });
+        Console.WriteLine(dump);
         var neo = cold.GetProperty("mode").GetString() == "NEO";
+        if (!dump.Contains(neo ? ": call [fp, #4], [fp, #0]," : ": call r") ||
+            !dump.Contains("Abs(") || dump.Contains("Register1") || (neo && !dump.Contains("ret [fp, #4]")))
+            throw new Exception(dump);
+        var dumpPage = Capture(false, new[] { "disasm", "Game.Player.Cold", "--offset", "1", "--limit", "1" });
+        if (!dumpPage.Contains("0001: ") || dumpPage.Contains("0002: ")) throw new Exception(dumpPage);
         if (!neo && (register.GetProperty("mode").GetString() != "RegisterVM" ||
             cold.GetProperty("mode").GetString() != "StackVM")) throw new Exception("Wrong VM");
         if (neo)
         {
+            var bound = Capture(false, new[] { "disasm", "Game.Player.BoundCall", "--compile" });
+            var four = Capture(false, new[] { "disasm", "Game.Player.FourArgs", "--compile" });
+            Console.WriteLine(bound);
+            Console.WriteLine(four);
+            if (!bound.Contains("call.clr.bound [fp, #4], [fp, #0], System.Type::")) throw new Exception(bound);
+            if (!four.Contains(", [fp, #12], [fp, #8], [fp, #4], [fp, #0], System.String::")) throw new Exception(four);
             Run("frame-layout", "Game.Player.Cold");
             Reject("call-map", "Game.Player.Cold", "--instruction", "0");
             var call = register.GetProperty("instructions").EnumerateArray()
@@ -290,7 +304,7 @@ var task = Task.Run(() =>
             foreach (string name in new[] { "BoolCall", "EnumCall", "InterfaceCall" })
             {
                 string method = "Game.Player." + name;
-                var body = Run("disasm", method, "--compile");
+                var body = Run("disasm", method, "--compile", "--json");
                 var site = body.GetProperty("instructions").EnumerateArray()
                     .First(x => x.GetProperty("opcode").GetString().StartsWith("Call"));
                 var mapping = Run("call-map", method, "--instruction", site.GetProperty("index").ToString());
@@ -320,7 +334,7 @@ var task = Task.Run(() =>
         Reject("eval", "--file", file);
         if (Run("exec", "--file", Path.GetRelativePath(Environment.CurrentDirectory, file)).GetProperty("value").GetString() != "42") throw new Exception("File exec");
         Eval("return Game.Generic<int>.Echo(8);", "8");
-        Run("disasm", "Game.Generic<System.Int32>.Echo");
+        Run("disasm", "Game.Generic<System.Int32>.Echo", "--json");
         Eval("return new int[]{1,2}.Select(x => x+1).Sum();", "5");
         Eval("Game.FieldFixture.Initialize()", null);
         Eval("Game.FieldFixture.Current.Stamp.Ticks", "1234");

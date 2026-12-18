@@ -66,7 +66,7 @@ ilruntime-cli detach
 - 源码与符号需要匹配。行号从 1 开始，栈帧从 0 开始。TypeNotFound 表示等待模块加载。条件错误会在命中时报告。
 - 条件断点使用轻量表达式语法，支持字段、属性、非泛型调用、索引、基础字面量、括号、算术、比较、逻辑短路、位运算、空值访问与三元表达式。
 - 方法和属性可能修改游戏状态。超时不保证取消执行，请勿自动重试。展开已有对象使用 `children REF --limit 20`，用完执行 `release REF`。每个会话上限 1024 个对象引用，停止、恢复或断开连接时清空。
-- `--help` 列出命令。除安装提示外，调试命令默认向 stdout 返回 JSON 的 ok 和 data，`eval` 和 `exec` 的错误也写 stdout，其他命令的错误写 stderr。退出码 1 表示调试错误，2 参数错误，3 连接错误，4 超时，5 功能不支持。
+- `--help` 列出命令。安装提示和 `disasm` 默认输出文本，其他调试命令默认向 stdout 返回 JSON 的 ok 和 data，`eval` 和 `exec` 的错误也写 stdout，其他命令的错误写 stderr。退出码 1 表示调试错误，2 参数错误，3 连接错误，4 超时，5 功能不支持。
 
 ## C# 求值
 
@@ -121,6 +121,7 @@ CLI 按 MVID 缓存 Host 提供的编译元数据。只引用能够提供元数�
 
 ```sh
 ilruntime-cli disasm "Game.Player.Update"
+ilruntime-cli disasm "Game.Player.Update" --json
 ilruntime-cli disasm "Game.Player.Add(System.Int32,System.Int32)" --cil
 ilruntime-cli disasm "Game.Repository<System.Int32>.Find" --offset 100 --limit 20
 ilruntime-cli frame-layout "Game.Player.Update" --compile
@@ -128,6 +129,16 @@ ilruntime-cli call-map "Game.Player.Update" --instruction 15
 ```
 
 `disasm` 默认查看 StackVM、RegisterVM 或 NEO 的实际执行体，每页默认 100 条。原始 CIL 偏移通过 `--cil` 查看。未编译方法需要显式使用 `--compile`，该操作会改变编译状态。遇到重载时按候选签名指定参数类型。
+
+默认每条指令一行，左侧是十进制指令索引，分页时保留原索引。脚本读取完整指令字段和源码位置时请加 `--json`，需要缩进时使用 `--pretty`。
+
+```text
+[NEO] Game.Player.Register(System.Int32) (2 instructions)
+0000: call [fp, #4], [fp, #0], System.Math::Int32 Abs(Int32)
+0001: ret [fp, #4]
+```
+
+`rN` 表示逻辑寄存器，NEO 执行体中的 `[fp, #N]` 表示相对当前帧基址的字节偏移。调用的第一个操作数是返回位置，`-` 表示无返回值。NEO 调试版按调用映射展示实参，未保留参数寄存器的版本显示 `map=N`。旧版 Host 可能只返回调用目标。
 
 NEO 下，`frame-layout` 展示参数、局部变量、临时寄存器、返回值和引用槽。`call-map` 使用默认反汇编中的零基指令序号，展示参数源槽、目标槽、实际复制字节数及引用复制信息。字节偏移与引用槽编号分开计数。
 

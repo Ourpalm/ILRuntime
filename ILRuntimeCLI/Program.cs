@@ -205,6 +205,39 @@ static class Program
         return JsonSerializer.Deserialize<Reply>(reader.ReadString());
     }
 
+    static void PrintDisassembly(JsonElement data)
+    {
+        string mode = data.GetProperty("mode").GetString();
+        int total = data.GetProperty("total").GetInt32();
+        Console.WriteLine($"[{mode}] {data.GetProperty("method")} ({total} instructions)");
+        foreach (var row in data.GetProperty("instructions").EnumerateArray())
+        {
+            int index = row.GetProperty("index").GetInt32();
+            string opcode = row.GetProperty("opcode").GetString();
+            string text;
+            if (mode == "StackVM")
+            {
+                text = opcode.ToLowerInvariant().Replace('_', '.');
+                if (row.GetProperty("cil").GetString() is string cil)
+                {
+                    int start = cil.IndexOf(": ", StringComparison.Ordinal) + 2;
+                    int operand = cil.IndexOf(' ', start);
+                    if (operand >= 0) text += cil[operand..];
+                }
+                else
+                    text += $" token={row.GetProperty("TokenInteger")}, long={row.GetProperty("TokenLong")}";
+            }
+            else
+            {
+                text = row.GetProperty("text").GetString();
+                // Older Neo hosts emit the enum name followed by the target.
+                if (mode == "NEO" && text.StartsWith(opcode + " ", StringComparison.Ordinal))
+                    text = opcode.ToLowerInvariant().Replace('_', '.') + text[opcode.Length..];
+            }
+            Console.WriteLine($"{index:D4}: {text.TrimEnd().Replace("\r", "\\r").Replace("\n", "\\n")}");
+        }
+    }
+
     static int Main(string[] args)
     {
         CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.GetCultureInfo("en-US");
@@ -247,6 +280,12 @@ static class Program
             return null;
         });
         var result = response ?? local;
+        if (result.Exit == 0 && args[0] == "disasm" && !args.Contains("--json") && !args.Contains("--pretty"))
+        {
+            using var doc = JsonDocument.Parse(result.Json);
+            PrintDisassembly(doc.RootElement.GetProperty("data"));
+            return 0;
+        }
         if (result.Exit == 0 && args[0] == "install" && !args.Contains("--json") && !args.Contains("--pretty"))
         {
             using var doc = JsonDocument.Parse(result.Json);
