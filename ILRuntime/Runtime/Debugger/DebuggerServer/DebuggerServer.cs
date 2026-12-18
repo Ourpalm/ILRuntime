@@ -349,8 +349,7 @@ namespace ILRuntime.Runtime.Debugger
 
         void SendAttachResult(bool cli)
         {
-            if (cli)
-                ds.AttachCli();
+            var sessionId = cli ? ds.AttachCli() : null;
             lock (this)
             {
                 sendStream.Position = 0;
@@ -363,6 +362,8 @@ namespace ILRuntime.Runtime.Debugger
                     bw.Write(currentProcessId);
                     WriteString(GetProjectNameFunction?.Invoke());
                     WriteString(Environment.MachineName);
+                    bw.Write(CliProtocol.EvaluationVersion);
+                    bw.Write(sessionId);
                 }
                 DoSend(DebugMessageType.SCAttachResult);
             }

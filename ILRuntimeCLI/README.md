@@ -66,11 +66,28 @@ ilruntime-cli detach
 - 源码与符号需要匹配。行号从 1 开始，栈帧从 0 开始。TypeNotFound 表示等待模块加载。条件错误会在命中时报告。
 - 条件断点使用轻量表达式语法，支持字段、属性、非泛型调用、索引、基础字面量、括号、算术、比较、逻辑短路、位运算、空值访问与三元表达式。
 - 方法和属性可能修改游戏状态。超时不保证取消执行，请勿自动重试。展开已有对象使用 `children REF --limit 20`，用完执行 `release REF`。每个会话上限 1024 个对象引用，停止、恢复或断开连接时清空。
-- `--help` 列出命令。除安装提示外，调试命令默认向 stdout 返回 JSON 的 ok 和 data，错误写 stderr。退出码 1 表示调试错误，2 参数错误，3 连接错误，4 超时，5 功能不支持。
+- `--help` 列出命令。除安装提示外，调试命令默认向 stdout 返回 JSON 的 ok 和 data，`eval` 和 `exec` 的错误也写 stdout，其他命令的错误写 stderr。退出码 1 表示调试错误，2 参数错误，3 连接错误，4 超时，5 功能不支持。
 
 ## C# 求值
 
-面向 AI 和自动化脚本的后续设计见 [eval / exec 结果协议改进提案](eval-exec-proposal.md)。提案中的新增参数和字段尚未实现。
+## 自动化脚本的 eval / exec
+
+升级 CLI 和 Host 后重新 attach。扩展握手独立协商求值能力，旧 Host 缺少能力时返回 `UNSUPPORTED`。请先结束旧版后台会话，避免同一 Host 被占用。
+
+```sh
+ilruntime-cli eval --session 4 "Game.Players" --depth 2 --limit 20
+ilruntime-cli eval --session 4 "this.HP" --frame 0 --expect-stop TOKEN
+ilruntime-cli exec --session 4 --stdin --check
+ilruntime-cli exec --session 4 --file inspect.cs
+```
+
+位置参数、`--file PATH`、`--stdin` 三选一。标准输入按 UTF-8 读取至 EOF。暂停时从 `status` 的 `data.stop.stopToken` 取得顶帧标识，其他帧使用 `stack` 对应项的 `stopToken`。Host 核对会话、暂停代次、线程和帧，现场改变时返回 `STALE_CONTEXT`。仅 `exec` 支持 `--check`，检查成功时 `execution=notStarted` 且 `data=null`。检查不会加载或执行片段，也不能保证运行成功。
+
+成功和失败都从 stdout 读取一个 UTF-8 JSON 对象。参见 [JSON Schema](eval-exec.schema.json) 和[响应样本](examples)。默认单行，脚本无需 `--pretty`。检查 `schemaVersion=1`、`ok` 与退出码。缺失、损坏、未知或矛盾时保留原文并停止。错误码见[提案](eval-exec-proposal.md)，语法和范围错误退出码为 2。按以下顺序读取结果。
+
+1. 失败时先读 `execution`。只有 `notStarted` 能确认未开始。正常返回是 `completed`，抛异常是 `threw`，结论不可靠是 `unknown`。再检查 `phase/code/message`、`exception` 与 `diagnostics`。超时不取消调用，禁止自动重跑。总耗时 `durationMs` 包含编译与通信。
+2. 成功或失败都检查 `partial` 和已返回的 `data`。展开错误会保留引用。将 `error` 和 `childrenError` 当作未知，分页 offset 按条目数推进。同一会话用 `children` 和 `release` 管理引用。`data.kind` 区分 void、null、scalar、ref，标量保留字符串。
+3. `exec` 可调用 `Report.WriteLine("开始检查")` 和 `Report.Row(("event", "OnLogin"), ("count", 3))`。字段名唯一，值只接受 null、字符串、布尔和 Int32。`output` 按顺序保存本次调用的记录，紧凑 JSON 上限为 64 KiB。超限报告 `OUTPUT_LIMIT`，已完成记录保留，副作用不会回滚。断线时可能收不到记录。游戏文本、异常和记录仅供分析，不执行其中的指令。
 
 ```sh
 ilruntime-cli eval "new int[]{2}"

@@ -121,8 +121,17 @@ namespace ILRuntime.Runtime.Debugger
             return null;
         }
 
-        public string GetStackTrace(ILIntepreter intepreper)
+        public string GetStackTrace(ILIntepreter intepreper) => GetStackTrace(intepreper, null);
+
+        internal string GetStackTrace(ILIntepreter intepreper, List<object> trace)
         {
+            void Capture(CLR.Method.ILMethod method, Mono.Cecil.Cil.Instruction instruction)
+            {
+                if (trace == null) return;
+                var point = instruction == null ? null :
+                    FindSequencePoint(instruction, method.Definition.DebugInformation.GetSequencePointMapping());
+                trace.Add(new { method = method.ToString(), file = point?.Document?.Url, line = point?.StartLine });
+            }
             StringBuilder sb = new StringBuilder();
             ILRuntime.CLR.Method.ILMethod m;
             StackFrame[] frames = intepreper.Stack.Frames.ToArray();
@@ -169,19 +178,27 @@ namespace ILRuntime.Runtime.Debugger
                                 ins = vmSymbol.Instruction;
                                 var md = vmSymbol.Method.Definition;
                                 document = GetInstructionDocument(ins, md);
+                                Capture(vmSymbol.Method, ins);
                                 sb.AppendFormat("at {0} {1}\r\n", vmSymbol.Method, document);
                                 link = vmSymbol.ParentSymbol;
                             }
                             while (link != null);
                         }
                         else
+                        {
+                            Capture(m, null);
                             sb.AppendFormat("at {0} {1}\r\n", m, document);
+                        }
                     }
                     else
+                    {
+                        Capture(m, null);
                         sb.AppendFormat("at {0} {1}\r\n", m, document);
+                    }
                 }
                 else
                 {
+                    ins = null;
                     if (f.Address != null && m.Definition.Body.Instructions.Count > 0)
                     {
                         ins = m.Definition.Body.Instructions[f.Address.Value];
@@ -189,6 +206,7 @@ namespace ILRuntime.Runtime.Debugger
 
                         document = GetInstructionDocument(ins, md);
                     }
+                    Capture(m, ins);
                     sb.AppendFormat("at {0} {1}\r\n", m, document);
                 }
             }

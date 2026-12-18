@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ilruntime-cli eval / exec",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "ok",
+    "partial",
+    "command",
+    "session",
+    "phase",
+    "execution",
+    "engine",
+    "durationMs",
+    "data",
+    "output",
+    "diagnostics"
+  ],
+  "properties": {
+    "schemaVersion": {"const":1},
+    "ok": {"type":"boolean"},
+    "partial": {"type":"boolean"},
+    "command": {"enum":["eval","exec"]},
+    "session": {"type":["integer","null"],"minimum":1},
+    "phase": {
+      "enum": ["input","parse","context","metadata","compile","execute","result","expand","transport","complete"]
+    },
+    "execution": {"enum":["notStarted","completed","threw","unknown"]},
+    "engine": {"enum":["lightweight","roslyn",null]},
+    "durationMs": {"type":"integer","minimum":0},
+    "data": {"anyOf":[{"$ref":"#/$defs/value"},{"type":"null"}]},
+    "output": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["kind","text"],
+            "properties": {"kind":{"const":"text"},"text":{"type":"string"}},
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["kind","fields"],
+            "properties": {
+              "kind": {"const":"row"},
+              "fields": {
+                "type": "object",
+                "additionalProperties": {"type":["null","integer","string","boolean"],"minimum":-2147483648,"maximum":2147483647}
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["severity","id","source","line","column","message"],
+        "properties": {
+          "severity": {"enum":["error","warning"]},
+          "id": {"type":"string"},
+          "source": {"type":"string"},
+          "line": {"type":["integer","null"],"minimum":1},
+          "column": {"type":["integer","null"],"minimum":1},
+          "message": {"type":"string"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "code": {"type":"string"},
+    "message": {"type":"string"},
+    "unavailableAssemblies": {"type":"array","items":{"type":"string"}},
+    "exception": {"$ref":"#/$defs/exception"}
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {"properties":{"ok":{"const":true}}},
+      "then": {
+        "properties": {
+          "phase": {"const":"complete"},
+          "execution": {"enum":["completed","notStarted"]},
+          "code": false,
+          "message": false
+        }
+      },
+      "else": {"required":["code","message"],"properties":{"phase":{"not":{"const":"complete"}}}}
+    },
+    {
+      "if": {"required":["code"],"properties":{"code":{"const":"COMPILE_ERROR"}}},
+      "then": {"required":["unavailableAssemblies"]}
+    }
+  ],
+  "$defs": {
+    "value": {
+      "type": "object",
+      "required": ["kind","type","value","ref","children"],
+      "properties": {
+        "kind": {"enum":["null","void","scalar","ref"]},
+        "type": {"type":"string"},
+        "value": {"type":["string","null"]},
+        "ref": {"type":["integer","null"],"minimum":1},
+        "children": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": ["total","items"],
+              "properties": {
+                "total": {"type":"integer","minimum":0},
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "required": ["name","item"],
+                        "properties": {"name":{"type":"string"},"item":{"$ref":"#/$defs/value"}},
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "required": ["name","error"],
+                        "properties": {"name":{"type":"string"},"error":{"$ref":"#/$defs/error"}},
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                }
+              },
+              "additionalProperties": false
+            },
+            {"type":"null"}
+          ]
+        },
+        "childrenError": {"$ref":"#/$defs/error","properties":{"code":{"const":"CHILDREN_ERROR"}}}
+      },
+      "oneOf": [
+        {"properties":{"kind":{"const":"ref"},"ref":{"type":"integer"},"value":{"type":"null"}}},
+        {"properties":{"kind":{"const":"scalar"},"value":{"type":"string"},"ref":{"type":"null"},"children":{"type":"null"},"childrenError":false}},
+        {"properties":{"kind":{"enum":["null","void"]},"value":{"type":"null"},"ref":{"type":"null"},"children":{"type":"null"},"childrenError":false}}
+      ],
+      "if": {"required":["childrenError"]},
+      "then": {"properties":{"children":{"type":"null"}}},
+      "additionalProperties": false
+    },
+    "error": {
+      "type": "object",
+      "required": ["code","type","message"],
+      "properties": {
+        "code": {"enum":["MEMBER_READ_ERROR","ELEMENT_READ_ERROR","CHILDREN_ERROR"]},
+        "type": {"type":"string"},
+        "message": {"type":"string"}
+      },
+      "additionalProperties": false
+    },
+    "exception": {
+      "type": "object",
+      "required": ["type","message","ilStack","clrStack","inner"],
+      "properties": {
+        "type": {"type":"string"},
+        "message": {"type":"string"},
+        "ilStack": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["method","file","line"],
+                "properties": {
+                  "method": {"type":"string"},
+                  "file": {"type":["string","null"]},
+                  "line": {"type":["integer","null"],"minimum":1}
+                },
+                "additionalProperties": false
+              }
+            },
+            {"type":"null"}
+          ]
+        },
+        "clrStack": {"type":["string","null"]},
+        "inner": {"anyOf":[{"$ref":"#/$defs/exception"},{"type":"null"}]}
+      },
+      "additionalProperties": false
+    }
+  }
+}

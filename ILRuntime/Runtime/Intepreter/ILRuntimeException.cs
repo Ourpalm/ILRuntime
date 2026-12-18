@@ -14,6 +14,7 @@ namespace ILRuntime.Runtime.Intepreter
         string stackTrace;
         string thisInfo, localInfo;
         Exception innerException;
+        internal object[] CliFrames;
         internal unsafe ILRuntimeException(string message, ILIntepreter intepreter, CLR.Method.ILMethod method, StackObject* esp, Exception innerException = null)
             : base(message)
         
@@ -25,12 +26,15 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 ILRuntimeException e = innerException as ILRuntimeException;
                 stackTrace = e.stackTrace;
+                CliFrames = e.CliFrames;
                 thisInfo = e.thisInfo;
                 localInfo = e.localInfo;
             }
             else
             {
-                stackTrace = ds.GetStackTrace(intepreter);
+                var trace = Debugger.DebugService.CollectCliFrames ? new List<object>() : null;
+                stackTrace = ds.GetStackTrace(intepreter, trace);
+                CliFrames = trace?.ToArray();
                 try
                 {
                     if (method.HasThis)

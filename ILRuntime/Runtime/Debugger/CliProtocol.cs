@@ -10,7 +10,15 @@ namespace ILRuntime.Runtime.Debugger
     public static class CliProtocol
     {
         public const int Version = 0x494c4302;
-        public enum Op : byte { Eval, Children, Release, ReleaseAll, Inspect, Context, Metadata, Execute }
+        public const int EvaluationVersion = 1;
+        public enum Op : byte { Eval, Children, Release, ReleaseAll, Inspect, Context, Metadata, Execute, Expand }
+
+        public static string StopToken(string session, int generation, int thread, int frame)
+        {
+            using (var hash = System.Security.Cryptography.SHA256.Create())
+                return Convert.ToBase64String(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(
+                    FormattableString.Invariant($"{session}/{generation}/{thread}/{frame}"))));
+        }
 
         enum Kind : byte { Null, String, Integer, Boolean, Array, Record }
 
@@ -95,6 +103,7 @@ namespace ILRuntime.Runtime.Debugger
     public partial class DebugService
     {
         [ThreadStatic] static bool evaluatingCli;
+        internal static bool CollectCliFrames => evaluatingCli;
         readonly object cliGate = new object();
         readonly Queue<Action> cliRequests = new Queue<Action>();
         volatile int commandThread;
@@ -124,9 +133,9 @@ namespace ILRuntime.Runtime.Debugger
             }
         }
 
-        internal void AttachCli()
+        internal string AttachCli()
         {
-            lock (cliGate) cli = new DebuggerEvaluation(this);
+            lock (cliGate) return (cli = new DebuggerEvaluation(this)).SessionId;
         }
 
         internal void DetachCli()

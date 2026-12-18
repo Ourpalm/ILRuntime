@@ -36,7 +36,7 @@ string Capture(bool reject, params string[] command)
     var stdout = process.StandardOutput.ReadToEndAsync();
     var stderr = process.StandardError.ReadToEndAsync();
     if (!process.WaitForExit(12000)) throw new TimeoutException(command[0]);
-    string result = (process.ExitCode == 0 ? stdout : stderr).WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+    string result = (process.ExitCode == 0 || command[0] is "eval" or "exec" ? stdout : stderr).WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
     if ((process.ExitCode != 0) != reject) throw new Exception(result);
     return result;
 }
@@ -44,6 +44,36 @@ string Capture(bool reject, params string[] command)
 void Eval(string expr, string value)
 {
     if (Run("eval", expr).GetProperty("value").GetString() != value) throw new Exception(expr);
+}
+
+JsonElement Evaluate(int exit, string command, params string[] args)
+{
+    var start = new ProcessStartInfo(cli) { RedirectStandardOutput = true, RedirectStandardError = true,
+        RedirectStandardInput = true, StandardOutputEncoding = System.Text.Encoding.UTF8,
+        StandardInputEncoding = new System.Text.UTF8Encoding(false) };
+    start.Environment["ILRUNTIME_CLI_PROFILE"] = profile;
+    start.ArgumentList.Add(command);
+    foreach (var arg in args) start.ArgumentList.Add(arg);
+    using var process = Process.Start(start);
+    var stdout = process.StandardOutput.ReadToEndAsync();
+    var stderr = process.StandardError.ReadToEndAsync();
+    if (args.Contains("--stdin")) process.StandardInput.Write("Report.WriteLine(\"中文\");\r\nreturn 42;");
+    process.StandardInput.Close();
+    if (!process.WaitForExit(20000)) throw new TimeoutException(command);
+    var text = stdout.GetAwaiter().GetResult();
+    Console.WriteLine(text[..Math.Min(text.Length, 700)]);
+    if (process.ExitCode != exit) throw new Exception($"Expected {exit}, got {process.ExitCode}. " + stderr.Result + text);
+    var json = JsonDocument.Parse(text).RootElement;
+    if (json.GetProperty("schemaVersion").GetInt32() != 1 || json.GetProperty("ok").GetBoolean() != (exit == 0)
+        || json.GetProperty("command").GetString() != command || json.GetProperty("durationMs").GetInt64() < 0
+        || json.GetProperty("diagnostics").ValueKind != JsonValueKind.Array || json.GetProperty("output").ValueKind != JsonValueKind.Array)
+        throw new Exception(text);
+    return json;
+}
+
+void Expect(JsonElement result, string key, string value)
+{
+    if (result.GetProperty(key).ToString() != value) throw new Exception(key + " expected " + value + " in " + result);
 }
 
 void Exec(string code, string value)
@@ -66,6 +96,7 @@ Reject("help", "unknown");
 Console.WriteLine("CLI help checks passed.");
 
 var domain = new ILRuntime.Runtime.Enviorment.AppDomain();
+AppDomain.CurrentDomain.SetData("lists", new object[] { new FaultList(true), new FaultList(false), null });
 var generated = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(
     new System.Reflection.AssemblyName("CliNoImage"), System.Reflection.Emit.AssemblyBuilderAccess.Run);
 generated.DefineDynamicModule("CliNoImage");
@@ -91,6 +122,16 @@ var error = domain.DebugService.StartDebugService(port, false);
 if (error != null) throw new Exception(error);
 LegacyClient.Verify(domain, port, line);
 domain.DebugService.ProcessCommands();
+var other = new ILRuntime.Runtime.Enviorment.AppDomain();
+int otherPort;
+using (var listener = new TcpListener(IPAddress.Loopback, 0))
+{
+    listener.Start();
+    otherPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+}
+var otherError = other.DebugService.StartDebugService(otherPort, false);
+if (otherError != null) throw new Exception(otherError);
+other.DebugService.ProcessCommands();
 using var tick = new ManualResetEventSlim();
 var task = Task.Run(() =>
 {
@@ -103,6 +144,88 @@ var task = Task.Run(() =>
         if (Run("attach", endpoint).GetProperty("session").GetInt32() != first.GetProperty("session").GetInt32())
             throw new Exception("Duplicate session");
         Eval("Game.Player.MainThread()", main.ToString());
+        Expect(Evaluate(2, "eval", "--stdin", "x"), "code", "ARGUMENT");
+        Expect(Evaluate(2, "eval", "Game.Player.Reset(); Game.Player.Reset();"), "code", "EVAL_SCOPE");
+        Expect(Evaluate(2, "exec", "int i = ;"), "code", "SYNTAX_ERROR");
+        var bad = Evaluate(1, "exec", "using System.Text;\nreturn Unknown;");
+        Expect(bad, "code", "COMPILE_ERROR");
+        Expect(bad.GetProperty("diagnostics")[0], "column", "8");
+        var importError = Evaluate(1, "exec", "using MissingNamespace;\nreturn 1;");
+        Expect(importError.GetProperty("diagnostics")[0], "column", "7");
+        var typeError = Evaluate(1, "exec", "return 1;\nclass Helper { Missing field; }");
+        Expect(typeError.GetProperty("diagnostics")[0], "line", "2");
+        Expect(typeError.GetProperty("diagnostics")[0], "column", "16");
+        Expect(Evaluate(0, "exec", "--check", "Game.Player.Calls++;"), "execution", "notStarted");
+        foreach (var fixtureFile in new[] { "warning-a.cs", "warning-b.cs" })
+        {
+            var path = Path.Combine(Path.GetDirectoryName(source), "Fixtures", fixtureFile);
+            var warning = Evaluate(0, "exec", "--check", "--file", path).GetProperty("diagnostics")[0];
+            Expect(warning, "source", path);
+            Expect(warning, "line", "2");
+            Expect(warning, "column", "5");
+        }
+        Expect(Evaluate(0, "eval", "Game.Player.Calls"), "engine", "lightweight");
+        if (domain.LoadedTypes.Keys.Any(k => k.StartsWith("ILRuntime_DebugEval_"))) throw new Exception("check loaded a snippet.");
+        Eval("Game.Player.Calls", "0");
+        var concurrent = Run("attach", "127.0.0.1:" + otherPort);
+        var firstId = first.GetProperty("session").ToString();
+        var otherId = concurrent.GetProperty("session").ToString();
+        Parallel.ForEach(new[] { firstId, otherId }, id =>
+        {
+            var output = Evaluate(0, "exec", "--session", id, $"Report.WriteLine(\"{id}\");").GetProperty("output");
+            if (output.GetArrayLength() != 1) throw new Exception(output.ToString());
+            Expect(output[0], "text", id);
+        });
+        Run("detach", "--session", otherId);
+        Run("use", firstId);
+        Expect(Evaluate(0, "exec", "--stdin").GetProperty("output")[0], "text", "中文");
+        var row = Evaluate(0, "exec", "Report.Row((\"event\", \"OnLogin\"), (\"callbacks\", 3), (\"flag\", true), (\"n\", null)); return 1;");
+        Expect(row.GetProperty("output")[0].GetProperty("fields"), "callbacks", "3");
+        Expect(Evaluate(1, "exec", "Report.Row((\"n\", 1), (\"n\", 2));"), "code", "RUNTIME_EXCEPTION");
+        Expect(Evaluate(1, "exec", "Report.Row((\"n\", 1L));"), "code", "RUNTIME_EXCEPTION");
+        var failure = Evaluate(1, "exec", "Report.WriteLine(\"start\"); return Game.Player.CountAndFail();");
+        Expect(failure, "execution", "threw");
+        Expect(failure.GetProperty("output")[0], "text", "start");
+        Expect(failure.GetProperty("exception"), "type", "System.Exception");
+        if (!failure.GetProperty("exception").GetProperty("ilStack").ToString().Contains("CountAndFail")) throw new Exception(failure.ToString());
+        Eval("Game.Player.Calls", "1");
+        Expect(Evaluate(0, "eval", "Game.Player.Reset()").GetProperty("data"), "kind", "void");
+        int budget = 65536 - "[{\"kind\":\"text\",\"text\":\"\"}]".Length;
+        var limited = Evaluate(1, "exec", $"Report.WriteLine(new string('x',{budget})); Report.WriteLine(\"\");");
+        Expect(limited, "code", "OUTPUT_LIMIT");
+        if (limited.GetProperty("output")[0].GetProperty("text").GetString().Length != budget) throw new Exception("Truncated report.");
+        Expect(Evaluate(0, "exec", "return null;").GetProperty("data"), "kind", "null");
+        Expect(Evaluate(0, "eval", "return \"\";").GetProperty("data"), "kind", "scalar");
+        Expect(Evaluate(0, "eval", "return long.MaxValue;").GetProperty("data"), "value", long.MaxValue.ToString());
+        var page = Evaluate(0, "eval", "Game.Broken.All", "--depth", "1", "--limit", "2");
+        Expect(page, "partial", "False");
+        Expect(page.GetProperty("data").GetProperty("children"), "total", "3");
+        var tail = Run("children", page.GetProperty("data").GetProperty("ref").ToString(), "--offset", "2");
+        Expect(tail.GetProperty("items")[0], "name", "[2]");
+        var rootError = Evaluate(1, "eval", "return ((object[])System.AppDomain.CurrentDomain.GetData(\"lists\"))[0];", "--depth", "1");
+        Expect(rootError, "code", "EXPAND_ERROR");
+        Expect(rootError.GetProperty("data"), "kind", "ref");
+        var partial = Evaluate(0, "eval", "Game.Broken.All", "--depth", "2");
+        Expect(partial, "partial", "True");
+        var children = partial.GetProperty("data").GetProperty("children").GetProperty("items");
+        Expect(children[1].GetProperty("item").GetProperty("children").GetProperty("items")[0].GetProperty("error"), "code", "MEMBER_READ_ERROR");
+        Expect(children[2].GetProperty("item").GetProperty("children").GetProperty("items")[1].GetProperty("item"), "value", "90");
+        Expect(Evaluate(1, "eval", "Game.Broken.All[1].Weapon"), "execution", "threw");
+        var lists = Evaluate(0, "eval", "System.AppDomain.CurrentDomain.GetData(\"lists\")", "--depth", "2");
+        Expect(lists, "partial", "True");
+        var listItems = lists.GetProperty("data").GetProperty("children").GetProperty("items");
+        Expect(listItems[0].GetProperty("item").GetProperty("childrenError"), "code", "CHILDREN_ERROR");
+        var elements = listItems[1].GetProperty("item").GetProperty("children").GetProperty("items");
+        Expect(elements[1].GetProperty("error"), "code", "ELEMENT_READ_ERROR");
+        Expect(elements[2].GetProperty("item"), "value", "2");
+        Expect(listItems[2].GetProperty("item"), "kind", "null");
+        var full = Evaluate(1, "exec", "var a = new object[1025]; for(int i=0;i<a.Length;i++) a[i]=new object(); return a;", "--depth", "1", "--limit", "1025");
+        Expect(full, "code", "REFERENCE_LIMIT");
+        Expect(full, "execution", "completed");
+        Expect(full, "partial", "True");
+        if (full.GetProperty("data").GetProperty("children").GetProperty("items").GetArrayLength() == 0)
+            throw new Exception("Missing partial page.");
+        Run("release", "--all");
         Run("disasm", "Game.ColdType.Value", "--cil");
         Reject("disasm", "Game.ColdType.Value");
         Eval("Game.Player.Calls", "0");
@@ -146,9 +269,11 @@ var task = Task.Run(() =>
         }
         else Reject("frame-layout", "Game.Player.Cold");
         Eval("new int[]{2}[0]", "2");
-        string diagnostics = Reject("eval", "return DoesNotExist.NoSuchType;").GetString();
-        if (!diagnostics.Contains("CliNoImage") || !diagnostics.Contains("eval(1,8)") || !diagnostics.Contains("CS0103"))
-            throw new Exception(diagnostics);
+        var diagnostics = Evaluate(1, "eval", "return DoesNotExist.NoSuchType;");
+        if (!diagnostics.GetProperty("unavailableAssemblies").ToString().Contains("CliNoImage"))
+            throw new Exception(diagnostics.ToString());
+        Expect(diagnostics.GetProperty("diagnostics")[0], "id", "CS0103");
+        Expect(diagnostics.GetProperty("diagnostics")[0], "column", "8");
         Reject("eval", "Game.Player.Find(1); } invalid");
         Eval("Game.Player.Calls", "0");
         Eval("Game.Player.Items.Sum()", "30");
@@ -178,8 +303,7 @@ var task = Task.Run(() =>
         Exec("using System.Text;\nreturn new Helper().Read();\nclass Helper { int n = 6; public int Read() => this.n + new StringBuilder().Length; }", "6");
         Exec("return new Helper().Read(); class Helper { public int Read() => 9; }", "9");
         Exec("int Twice(int x) { return x*2; } Twice(1);", null);
-        if (!Reject("exec", "using System.Text;\nreturn Unknown;").GetString().Contains("exec(2,8)"))
-            throw new Exception("Incorrect exec diagnostic location");
+        Expect(bad.GetProperty("diagnostics")[0], "line", "2");
         Eval("return Game.Player.Cold(System.Math.Abs(-2));", "3");
         Eval("return Game.Player.Instance.secret;", "7");
         Exec("int Twice(int x) => x*2; return Twice(3);", "6");
@@ -230,7 +354,11 @@ var task = Task.Run(() =>
         Reject("wait", "--timeout", "150");
         Run("break", "condition", "1", "hp == 41 && this.GetHP() > 0 && Player.Items[0] == 10");
         Run("wait", "--timeout", "3000");
-        Run("stack");
+        var token = Run("stack")[0].GetProperty("stopToken").GetString();
+        Expect(Run("status").GetProperty("stop"), "stopToken", token);
+        var mapped = Evaluate(1, "exec", "return this.Unknown;").GetProperty("diagnostics")[0];
+        Expect(mapped, "column", "13");
+        Expect(Evaluate(0, "eval", "this.HP", "--expect-stop", token).GetProperty("data"), "value", "41");
         Run("locals");
         Eval("hp", "41");
         Eval("return hp + this.secret;", "48");
@@ -239,7 +367,10 @@ var task = Task.Run(() =>
         Eval("hp", "41");
         Eval("this.GetHP()", "41");
         Run("step", "over");
+        Expect(Evaluate(1, "exec", "Game.Player.Calls++;", "--expect-stop", token), "code", "STALE_CONTEXT");
         Eval("this.HP", "42");
+        Run("continue", "--wait");
+        Expect(Evaluate(1, "eval", "Game.Player.Find(1)", "--expect-stop", token), "execution", "notStarted");
         Run("break", "clear");
         Run("continue");
         domain.DebugService.StopDebugService();
@@ -250,6 +381,39 @@ var task = Task.Run(() =>
         if (second.GetProperty("session").GetInt32() == first.GetProperty("session").GetInt32())
             throw new Exception("Stale session reused");
         Run("detach");
+        using (var relay = new DebugRelay(port) { Legacy = true })
+        {
+            Run("attach", relay.Endpoint);
+            Expect(Evaluate(5, "exec", "Game.Player.Calls++;"), "code", "UNSUPPORTED");
+            Run("detach");
+        }
+        using (var relay = new DebugRelay(port) { Pending = CliProtocol.Op.Metadata })
+        {
+            Run("attach", relay.Endpoint);
+            var metadataTimeout = Evaluate(4, "exec", "Game.Player.Calls++;", "--timeout", "1000");
+            Expect(metadataTimeout, "phase", "metadata");
+            Expect(metadataTimeout, "execution", "notStarted");
+            if (!relay.Triggered) throw new Exception("Metadata did not reach Host.");
+            relay.Pending = CliProtocol.Op.Expand;
+            var timeout = Evaluate(4, "eval", "Game.Player.Instance", "--depth", "1", "--timeout", "500");
+            Expect(timeout, "phase", "expand");
+            Expect(timeout, "execution", "completed");
+            Expect(timeout, "partial", "True");
+            Expect(timeout.GetProperty("data"), "kind", "ref");
+            relay.Pending = CliProtocol.Op.Execute;
+            var disconnected = Evaluate(3, "exec", "Game.Player.Calls++;");
+            Expect(disconnected, "execution", "unknown");
+        }
+        using (var relay = new DebugRelay(port) { Pending = CliProtocol.Op.Expand, Corrupt = true })
+        {
+            Run("attach", relay.Endpoint);
+            Eval("Game.Player.Calls", "1");
+            var damaged = Evaluate(1, "eval", "Game.Player.Instance", "--depth", "1");
+            Expect(damaged, "partial", "True");
+            Expect(damaged, "execution", "completed");
+            Expect(damaged.GetProperty("data"), "kind", "ref");
+            Run("detach", "--all");
+        }
         using (var old = new TcpListener(IPAddress.Loopback, 0))
         {
             old.Start();
@@ -297,9 +461,14 @@ try
     while (!task.IsCompleted)
     {
         domain.DebugService.ProcessCommands();
+        other.DebugService.ProcessCommands();
         if (tick.IsSet) domain.Invoke("Game.Player", "Tick", null);
         Thread.Sleep(10);
     }
     task.GetAwaiter().GetResult();
 }
-finally { domain.DebugService.StopDebugService(); }
+finally
+{
+    other.DebugService.StopDebugService();
+    domain.DebugService.StopDebugService();
+}

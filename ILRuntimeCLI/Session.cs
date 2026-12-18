@@ -51,6 +51,8 @@ sealed partial class Session : DebuggedProcess
     readonly Queue<object> events = new();
     int nextPoint;
     int? stopped;
+    int generation;
+    string Token(int thread, int frame) => CliProtocol.StopToken(EvaluationSession, generation, thread, frame);
     object stop;
     string conditionError;
     public Session(int id, Host host, int timeout) : base(host.Ip, host.Port)
@@ -96,10 +98,14 @@ sealed partial class Session : DebuggedProcess
     void Stop(IThread thread, int? point)
     {
         stopped = thread.ThreadID;
+        generation++;
         conditionError = null;
         var frame = ((DebugThread)thread).StackFrames[0];
-        stop = new { reason = point == null ? "step" : "breakpoint", breakpoint = point, thread = stopped,
-            file = frame.DocumentName, line = frame.StartLine + 1, method = frame.MethodName };
+        var info = new Dictionary<string, object> {
+            ["reason"] = point == null ? "step" : "breakpoint", ["breakpoint"] = point, ["thread"] = stopped,
+            ["file"] = frame.DocumentName, ["line"] = frame.StartLine + 1, ["method"] = frame.MethodName };
+        if (EvaluationSession != null) info.Add("stopToken", Token(thread.ThreadID, 0));
+        stop = info;
         events.Enqueue(stop);
     }
 
@@ -140,18 +146,88 @@ sealed partial class Session : DebuggedProcess
     }
 
     sealed record Value(string type, string value, int? @ref, object children = null);
+    sealed class Node(Value valueInfo)
+    {
+        public string type => valueInfo.type;
+        public string value => valueInfo.value;
+        public int? @ref => valueInfo.@ref;
+        public string kind => @ref != null ? "ref" : value != null ? "scalar" : type == "System.Void" ? "void" : "null";
+        public object children { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public object childrenError { get; set; }
+    }
+
+    void ExpandNode(Node node, int depth, Arguments a, bool root)
+    {
+        if (depth == 0 || node.@ref == null) return;
+        var state = a.Result;
+        state.phase = "expand";
+        int limit = a.Number("limit", 20, 1);
+        var next = new List<Node>();
+        try
+        {
+            using var reader = Request(CliProtocol.Op.Expand, w =>
+            {
+                w.Write(node.@ref.Value);
+                w.Write(0);
+                w.Write(limit);
+            }, a.Timeout, state);
+            int total = reader.ReadInt32(), count = reader.ReadInt32();
+            if (count < 0 || count > Math.Min(limit, total) ||
+                (state.code == null && count != Math.Min(limit, total))) throw new InvalidDataException("Invalid page size.");
+            var items = new List<object>();
+            node.children = new { total, items };
+            for (int i = 0; i < count; i++)
+            {
+                var name = reader.ReadString();
+                if (ReadFlag(reader))
+                {
+                    var item = new Node(Read(reader));
+                    items.Add(new { name, item });
+                    next.Add(item);
+                }
+                else
+                {
+                    var error = ValidateNodeError(CliProtocol.ReadDiagnostic(reader), false);
+                    items.Add(new { name, error });
+                    state.partial = true;
+                }
+            }
+            if (state.code != null) throw new InvalidOperationException(state.message);
+            if (reader.BaseStream.Position != reader.BaseStream.Length) throw new InvalidDataException("Trailing page data.");
+        }
+        catch (EnumerationFailure e) when (!root)
+        {
+            state.partial = true;
+            node.childrenError = e.Detail;
+            return;
+        }
+        foreach (var child in next) ExpandNode(child, depth - 1, a, false);
+    }
+    static bool ReadFlag(BinaryReader reader) => reader.ReadByte() switch
+    {
+        0 => false, 1 => true, _ => throw new InvalidDataException("Invalid flag.")
+    };
+
+    static Value ReadResult(BinaryReader reader, EvaluationResult state)
+    {
+        if (state.execution != "completed") throw new InvalidDataException("Unconfirmed result.");
+        state.phase = "result";
+        var result = Read(reader);
+        if (reader.BaseStream.Position != reader.BaseStream.Length) throw new InvalidDataException("Trailing result data.");
+        return result;
+    }
+
     static Value Read(BinaryReader r)
     {
         string type = r.ReadString();
-        if (!r.ReadBoolean()) return new(type, null, null);
+        if (!ReadFlag(r)) return new(type, null, null);
         int id = r.ReadInt32();
+        if (id < 0) throw new InvalidDataException("Invalid reference.");
         return id == 0 ? new(type, r.ReadString(), null) : new(type, null, id);
     }
 
-    Value Expand(Value value, int depth, Arguments a) =>
-        depth > 0 && value.@ref is int id ? value with { children = Children(id, depth - 1, a) } : value;
-
-    object Children(int id, int depth, Arguments a)
+    object Children(int id, Arguments a)
     {
         using var r = Request(CliProtocol.Op.Children, w =>
         {
@@ -160,7 +236,7 @@ sealed partial class Session : DebuggedProcess
             w.Write(a.Number("limit", 20, 1));
         }, a.Timeout);
         int total = r.ReadInt32();
-        var items = Enumerable.Range(0, r.ReadInt32()).Select(_ => new { name = r.ReadString(), item = Expand(Read(r), depth, a) }).ToArray();
+        var items = Enumerable.Range(0, r.ReadInt32()).Select(_ => new { name = r.ReadString(), item = Read(r) }).ToArray();
         return new { total, items };
     }
 
@@ -170,6 +246,7 @@ sealed partial class Session : DebuggedProcess
         {
             if (!Alive) throw new IOException("Session disconnected. Attach again.");
             var args = a.Items;
+            if (a.Result != null) a.Result.phase = "input";
             int thread = a.Has("thread") ? int.Parse(a["thread"]) : stopped.GetValueOrDefault();
             int frame = a.Number("frame", 0);
             StackFrameInfo[] Frames() => stopped.HasValue ? ((DebugThread)Threads[thread]).StackFrames[..^1]
@@ -201,14 +278,38 @@ sealed partial class Session : DebuggedProcess
                     var result = events.ToArray();
                     events.Clear();
                     return result;
-                case "stack": return Frames().Select((f,i) => new { frame = i, method = f.MethodName, file = f.DocumentName, line = f.StartLine + 1 }).ToArray();
+                case "stack": return Frames().Select((f,i) =>
+                {
+                    var entry = new Dictionary<string, object> { ["frame"] = i, ["method"] = f.MethodName,
+                        ["file"] = f.DocumentName, ["line"] = f.StartLine + 1 };
+                    if (EvaluationSession != null) entry.Add("stopToken", Token(thread, i));
+                    return entry;
+                }).ToArray();
                 case "locals": return Frames()[frame].LocalVariables.Select(v => new { name = v.Name, type = v.TypeName, value = v.Value }).ToArray();
                 case "eval":
                 case "exec":
-                    if (stopped.HasValue || a.Has("thread") || a.Has("frame")) _ = Frames()[frame];
                     int depth = a.Number("depth", 0);
-                    return Expand(EvaluateCode(a, thread, frame), depth, a);
-                case "children": return Children(int.Parse(args[0]), 0, a);
+                    _ = a.Number("limit", 20, 1);
+                    _ = a.Timeout;
+                    var state = a.Result;
+                    state.phase = "context";
+                    if (EvaluationSession == null)
+                        throw new NotSupportedException("Upgrade the Host to support structured evaluation.");
+                    if (!stopped.HasValue && (a.Has("thread") || a.Has("frame") || a.Has("expect-stop")))
+                    {
+                        state.code = "STALE_CONTEXT";
+                        throw new InvalidOperationException("Target is running.");
+                    }
+                    if (stopped.HasValue || a.Has("thread") || a.Has("frame") || a.Has("expect-stop")) _ = Frames()[frame];
+                    var value = EvaluateCode(a, thread, frame);
+                    if (!a.Has("check"))
+                    {
+                        var node = new Node(value);
+                        state.data = node;
+                        ExpandNode(node, depth, a, true);
+                    }
+                    return state.data;
+                case "children": return Children(int.Parse(args[0]), a);
                 case "release":
                     if (a.Has("all"))
                     {

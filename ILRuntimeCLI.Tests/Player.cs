@@ -1,5 +1,12 @@
 namespace Game
 {
+    public class Broken
+    {
+        public static Broken[] All = { new Broken(), new Broken(), new Broken() };
+        public int Weapon => this == All[1] ? throw new System.Exception("weapon") : 1;
+        public int HP => 90;
+    }
+
     public class ColdType
     {
         static ColdType() { Player.Calls++; }

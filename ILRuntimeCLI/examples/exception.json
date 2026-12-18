@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "partial": false,
+  "command": "exec",
+  "session": 4,
+  "phase": "execute",
+  "execution": "threw",
+  "engine": "roslyn",
+  "code": "RUNTIME_EXCEPTION",
+  "message": "Specified cast is not valid.",
+  "data": null,
+  "output": [{ "kind": "text", "text": "Inspecting reward 7" }],
+  "diagnostics": [],
+  "exception": {
+    "type": "System.InvalidCastException",
+    "message": "Specified cast is not valid.",
+    "ilStack": [{ "method": "Game.Reward.Read()", "file": "Reward.cs", "line": 42 }],
+    "clrStack": "at ILRuntime.Runtime.Intepreter.ILIntepreter.Run(...)",
+    "inner": null
+  },
+  "durationMs": 13
+}

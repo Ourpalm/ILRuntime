@@ -30,11 +30,28 @@ static class Program
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         }
     }
-    static readonly string Name = "ilruntime-cli-" + CliProtocol.Version + "-" + Convert.ToHexString(SHA256.HashData(
+    static readonly string Name = "ilruntime-cli-evaluation-" + CliProtocol.Version + "-" + Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) +
             Environment.GetEnvironmentVariable("ILRUNTIME_CLI_PROFILE"))))[..16];
     record Reply(int Exit, string Json);
-    static readonly JsonSerializerOptions Output = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    // Each of the Host's 1024 references can contribute a node, page, array and entry.
+    static readonly JsonSerializerOptions Output = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, MaxDepth = 4104 };
+    record CommandRequest(string[] Args, string Source, string Origin);
+
+    static Reply Evaluate(CommandRequest request, Manager manager)
+    {
+        var state = new EvaluationResult(request.Args[0]);
+        try
+        {
+            var a = new Arguments(request.Args) { Source = request.Source, Origin = request.Origin, Result = state };
+            state.phase = "transport";
+            manager.Run(a);
+            state.phase = "complete";
+            state.ok = true;
+        }
+        catch (Exception e) { state.Fail(e); }
+        return new(state.Exit, JsonSerializer.Serialize(state, Output));
+    }
 
     static string ErrorMessage(Exception error)
     {
@@ -90,8 +107,10 @@ static class Program
                     {
                         using var input = new BinaryReader(pipe, Encoding.UTF8, true);
                         using var output = new BinaryWriter(pipe, Encoding.UTF8, true);
-                        var args = JsonSerializer.Deserialize<string[]>(input.ReadString());
-                        var response = Execute(() => manager.Run(new Arguments(args)));
+                        var request = JsonSerializer.Deserialize<CommandRequest>(input.ReadString());
+                        var args = request.Args;
+                        var response = args[0] is "eval" or "exec" ? Evaluate(request, manager) : Execute(() =>
+                            manager.Run(new Arguments(args) { Source = request.Source, Origin = request.Origin }));
                         output.Write(JsonSerializer.Serialize(response));
                         if (args is ["shutdown"] && response.Exit == 0)
                         {
@@ -105,8 +124,21 @@ static class Program
         }
     }
 
-    static Reply Remote(string[] args)
+    static Reply Remote(string[] args, Arguments a, EvaluationResult state)
     {
+        string source = null, origin = null;
+        if (a.Command is "eval" or "exec")
+        {
+            var utf8 = new UTF8Encoding(false, true);
+            origin = a.Has("file") ? a["file"] : a.Has("stdin") ? "<stdin>" : "<inline>";
+            if (a.Has("stdin"))
+            {
+                using var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(true, true), false);
+                source = input.ReadToEnd();
+            }
+            else source = a.Has("file") ? File.ReadAllText(origin, utf8) : a.Items[0];
+            if (state != null) state.phase = "transport";
+        }
         if (args[0] == "break" && args[1] == "add")
         {
             int colon = args[2].LastIndexOf(':');
@@ -139,7 +171,9 @@ static class Program
         }
         using var writer = new BinaryWriter(client, Encoding.UTF8, true);
         using var reader = new BinaryReader(client, Encoding.UTF8, true);
-        writer.Write(JsonSerializer.Serialize(args));
+        var payload = JsonSerializer.Serialize(new CommandRequest(args, source, origin));
+        if (state != null) state.execution = "unknown";
+        writer.Write(payload);
         return JsonSerializer.Deserialize<Reply>(reader.ReadString());
     }
 
@@ -153,16 +187,35 @@ static class Program
             if (help.Exit != 0) Console.Error.WriteLine(help.Json);
             return help.Exit;
         }
+        if (args[0] is "eval" or "exec")
+        {
+            Console.OutputEncoding = new UTF8Encoding(false);
+            var timer = Stopwatch.StartNew();
+            var state = new EvaluationResult(args[0]);
+            try
+            {
+                var reply = Remote(args, new Arguments(args), state);
+                var json = System.Text.Json.Nodes.JsonNode.Parse(reply.Json, documentOptions: new() { MaxDepth = Output.MaxDepth });
+                json["durationMs"] = timer.ElapsedMilliseconds;
+                Console.WriteLine(json.ToJsonString(new JsonSerializerOptions(Output) { WriteIndented = args.Contains("--pretty") }));
+                return reply.Exit;
+            }
+            catch (Exception e)
+            {
+                state.Fail(e);
+                state.durationMs = timer.ElapsedMilliseconds;
+                Console.WriteLine(JsonSerializer.Serialize(state, Output));
+                return state.Exit;
+            }
+        }
         Reply response = null;
         var local = Execute(() =>
         {
             if (args[0] == "--version") return new { version = "2.0", protocol = CliProtocol.Version };
             var a = new Arguments(args);
-            if (a.Has("file"))
-                args[Array.IndexOf(args, "--file") + 1] = Path.GetFullPath(a["file"]);
             if (a.Command == "discover") return Host.Discover(a);
             if (a.Command is "install" or "uninstall" or "doctor" or "skill") return Installer.Run(a);
-            response = Remote(args);
+            response = Remote(args, a, null);
             return null;
         });
         var result = response ?? local;

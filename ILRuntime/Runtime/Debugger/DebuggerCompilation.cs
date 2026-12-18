@@ -113,7 +113,7 @@ namespace ILRuntime.Runtime.Debugger
 
         void ValidateCompilation(BinaryReader r)
         {
-            if (r.ReadString() != compilationId) throw new InvalidOperationException("Debug session or frame changed during compilation.");
+            if (r.ReadString() != compilationId) throw new StaleContext();
         }
 
         void SendMetadata(BinaryReader r, BinaryWriter w)
@@ -135,7 +135,9 @@ namespace ILRuntime.Runtime.Debugger
             var domain = service.AppDomain;
             string key = r.ReadString();
             int count = r.ReadInt32();
-            var args = new object[count];
+            bool report = r.ReadBoolean();
+            var args = new object[count + (report ? 1 : 0)];
+            if (report) args[count] = invocation.Report = new CliReport();
             for (int i = 0; i < count; i++)
             {
                 string name = r.ReadString();
@@ -150,10 +152,12 @@ namespace ILRuntime.Runtime.Debugger
                 var image = r.ReadBytes(r.ReadInt32());
                 domain.LoadAssembly(new MemoryStream(image, false));
                 var type = domain.LoadedTypes[SnippetPrefix + key + ".Snippet"];
-                method = (ILMethod)type.GetMethod("Run", count);
+                method = (ILMethod)type.GetMethod("Run", args.Length);
                 domain.DebugSnippets.Add(key, method);
             }
-            object result = domain.Invoke(method, null, args);
+            object result;
+            try { result = Invoke(() => domain.Invoke(method, null, args)); }
+            finally { if (report) invocation.Report.Closed = true; }
             Write(w, new Target(result, method.ReturnType.ReflectionType));
         }
     }

@@ -13,7 +13,9 @@ sealed partial class Session
 {
     // ModuleMetadata borrows its pointer. Keep the pinned owner with the reference.
     readonly Dictionary<string, (byte[] owner, PortableExecutableReference reference)> metadata = new();
-    readonly Dictionary<string, byte[]> snippets = new();
+    sealed record Compiled(byte[] Image, DiagnosticInfo[] Diagnostics);
+    sealed record DiagnosticInfo(string severity, string id, string source, int? line, int? column, string message);
+    readonly Dictionary<string, Compiled> snippets = new();
     readonly HashSet<string> unavailable = new();
 
     // The CLI parser is only a syntax classifier. Never dispatch a second invocation
@@ -30,13 +32,22 @@ sealed partial class Session
 
     sealed record SnippetSource(SyntaxNode Body, string Prefix, string Location, string Declarations);
 
-    static SnippetSource ParseEval(string source)
+    static SnippetSource ParseEval(string source, Arguments a)
     {
         var expr = SyntaxFactory.ParseExpression(source);
         SyntaxNode node = expr.ContainsDiagnostics ? SyntaxFactory.ParseStatement(source) : expr;
         if (node.ContainsDiagnostics || node is LocalFunctionStatementSyntax or BlockSyntax ||
             node.DescendantNodes().Any(n => n is StatementSyntax))
         {
+            var unit = CSharpSyntaxTree.ParseText(source, path: "eval");
+            if (node.ContainsDiagnostics && unit.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error))
+            {
+                var syntax = unit.GetDiagnostics().ToArray();
+                a.Result.code = "SYNTAX_ERROR";
+                a.Result.diagnostics = Diagnostics(syntax, a.Origin);
+                throw new ArgumentException("Invalid eval syntax.");
+            }
+            a.Result.code = "EVAL_SCOPE";
             var errors = node.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
             throw new ArgumentException(string.Join("\n", errors.Select(d => d.ToString()).Prepend(
                 "eval accepts one expression or simple statement. Use exec for multiple statements, blocks, loops and definitions.")));
@@ -44,10 +55,16 @@ sealed partial class Session
         return new(node, "", "#line 1 \"eval\"\n", "");
     }
 
-    static SnippetSource ParseExec(string source)
+    static SnippetSource ParseExec(string source, Arguments a)
     {
         var unit = CSharpSyntaxTree.ParseText(source, path: "exec").GetCompilationUnitRoot();
-        ReportErrors(unit.GetDiagnostics(), Array.Empty<string>());
+        var syntax = unit.GetDiagnostics().ToArray();
+        if (syntax.Any(d => d.Severity == DiagnosticSeverity.Error))
+        {
+            a.Result.code = "SYNTAX_ERROR";
+            a.Result.diagnostics = Diagnostics(syntax, a.Origin);
+            throw new ArgumentException("Invalid exec syntax.");
+        }
         var globals = unit.Members.OfType<GlobalStatementSyntax>().ToArray();
         // Keep imports outside the generated namespace and user types alongside
         // Snippet. Only top-level statements can refer to the selected frame.
@@ -65,21 +82,35 @@ sealed partial class Session
 
     Value EvaluateCode(Arguments a, int thread, int frame)
     {
-        var source = a.Has("file") ? File.ReadAllText(a["file"]) : a.Items[0];
-        var snippet = a.Command == "exec" ? ParseExec(source) : ParseEval(source);
+        var source = a.Source;
+        var state = a.Result;
+        state.phase = "parse";
+        var snippet = a.Command == "exec" ? ParseExec(source, a) : ParseEval(source, a);
         bool paused = stopped.HasValue;
-        void SelectFrame(BinaryWriter writer)
+        BinaryReader Select(CliProtocol.Op op)
         {
-            writer.Write(paused);
-            if (paused) { writer.Write(thread); writer.Write(frame); }
+            return Request(op, writer =>
+            {
+                writer.Write(paused);
+                if (paused) { writer.Write(thread); writer.Write(frame); }
+                writer.Write(a.Has("expect-stop"));
+                if (a.Has("expect-stop")) writer.Write(a["expect-stop"]);
+                if (op == CliProtocol.Op.Eval) writer.Write(source);
+            }, a.Timeout, state);
         }
         if (snippet.Body is ExpressionSyntax expr && Lightweight(expr))
         {
-            using var result = Request(CliProtocol.Op.Eval, w => { SelectFrame(w); w.Write(source); }, a.Timeout);
-            if (result.ReadBoolean()) return Read(result);
+            state.engine = "lightweight";
+            state.phase = "execute";
+            using var result = Select(CliProtocol.Op.Eval);
+            if (ReadFlag(result)) return ReadResult(result, state);
+            if (result.BaseStream.Position != result.BaseStream.Length) throw new InvalidDataException("Trailing eval data.");
+            if (state.execution != "notStarted") throw new InvalidDataException("Unsafe compiler switch.");
         }
 
-        using var context = Request(CliProtocol.Op.Context, SelectFrame, a.Timeout);
+        state.engine = "roslyn";
+        state.phase = "context";
+        using var context = Select(CliProtocol.Op.Context);
         var token = context.ReadString();
         var variables = Enumerable.Range(0, context.ReadInt32())
             .Select(_ => (name: context.ReadString(), type: context.ReadString())).ToArray();
@@ -91,30 +122,16 @@ sealed partial class Session
         }
         var assemblies = Enumerable.Range(0, context.ReadInt32())
             .Select(_ => (id: context.ReadString(), name: context.ReadString())).ToArray();
+        state.phase = "metadata";
         var missing = assemblies.Where(x => !metadata.ContainsKey(x.id) && !unavailable.Contains(x.id)).ToArray();
-        // The first v2 Host reports a missing image for an entire batch. Only
-        // metadata requests are repeatable. Never resubmit Execute or Eval.
-        while (missing.Length > 0)
+        if (missing.Length > 0)
         {
-            BinaryReader responseImages;
-            const string noImage = "No metadata image for ";
-            try
+            using var images = Request(CliProtocol.Op.Metadata, w =>
             {
-                responseImages = Request(CliProtocol.Op.Metadata, w =>
-                {
-                    w.Write(token);
-                    w.Write(missing.Length);
-                    foreach (var asm in missing) w.Write(asm.id);
-                }, a.Timeout);
-            }
-            catch (InvalidOperationException ex) when (ex.Message.StartsWith(noImage, StringComparison.Ordinal))
-            {
-                var absent = missing.Single(x => x.name == ex.Message[noImage.Length..]);
-                unavailable.Add(absent.id);
-                missing = missing.Where(x => x.id != absent.id).ToArray();
-                continue;
-            }
-            using var images = responseImages;
+                w.Write(token);
+                w.Write(missing.Length);
+                foreach (var asm in missing) w.Write(asm.id);
+            }, a.Timeout, state);
             foreach (var asm in missing)
             {
                 int size = images.ReadInt32();
@@ -127,50 +144,64 @@ sealed partial class Session
                     throw new InvalidDataException("Metadata version mismatch for " + asm.name);
                 metadata.Add(asm.id, (bytes, AssemblyMetadata.Create(module).GetReference(display: asm.name)));
             }
-            break;
         }
         var available = assemblies.Where(x => metadata.ContainsKey(x.id)).ToArray();
 
         var absentNames = assemblies.Where(x => unavailable.Contains(x.id)).Select(x => x.name).ToArray();
         var identifiers = snippet.Body.DescendantTokens().Select(t => t.ValueText).ToHashSet();
-        var used = variables.Where(v => identifiers.Contains(v.name)).ToArray();
-        string parameters = string.Join(", ", used.Select(v => v.type + " " + (v.name == "this" ? "__self" : "@" + v.name)));
+        state.phase = "compile";
+        bool report = a.Command == "exec";
+        var used = variables.Where(v => identifiers.Contains(v.name) && !(report && v.name == "Report")).ToArray();
+        // Preserve the width of "this" so mapped diagnostic columns remain stable.
+        string self = Enumerable.Range(0, 1000).Select(i => "_" + i.ToString("D3"))
+            .First(name => !identifiers.Contains(name));
+        var args = used.Select(v => v.type + " " + (v.name == "this" ? self : "@" + v.name));
+        if (report) args = args.Append("global::ILRuntime.Runtime.Debugger.CliReport Report");
+        string parameters = string.Join(", ", args);
         string header = string.Join("\n", imports.Select(s => "using " + s + ";"));
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             string.Join(",", available.Select(x => x.id)) + "\0" + header + "\0" + parameters + "\0" + a.Command + "\0" + source)));
-        if (!snippets.TryGetValue(hash, out var image))
+        if (!snippets.TryGetValue(hash, out var compiled))
         {
-            image = Compile(available.Select(x => metadata[x.id].reference), hash, header, parameters, snippet, absentNames);
-            snippets.Add(hash, image);
+            compiled = Compile(available.Select(x => metadata[x.id].reference), hash, header, parameters, self, snippet, absentNames, a);
+            snippets.Add(hash, compiled);
         }
+        state.diagnostics = compiled.Diagnostics.Select(d =>
+            d.source == "<generated>" ? d : d with { source = a.Origin }).ToArray();
+        if (a.Has("check")) return null;
+        var image = compiled.Image;
+        state.phase = "execute";
         using var response = Request(CliProtocol.Op.Execute, w =>
         {
             w.Write(token);
             w.Write(hash);
             w.Write(used.Length);
+            w.Write(report);
             foreach (var v in used) w.Write(v.name);
             w.Write(image.Length);
             w.Write(image);
-        }, a.Timeout);
-        return Read(response);
+        }, a.Timeout, state);
+        return ReadResult(response, state);
     }
 
-    sealed class RewriteThis : CSharpSyntaxRewriter
+    sealed class RewriteThis(string self) : CSharpSyntaxRewriter
     {
         public override SyntaxNode VisitThisExpression(ThisExpressionSyntax node) =>
-            SyntaxFactory.IdentifierName("__self").WithTriviaFrom(node);
+            SyntaxFactory.IdentifierName(self).WithTriviaFrom(node);
     }
 
-    static void ReportErrors(IEnumerable<Diagnostic> diagnostics, string[] missing)
-    {
-        var errors = diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
-        if (errors.Length != 0)
-            throw new InvalidOperationException(string.Join("\n", errors.Select(d => d.ToString())) +
-                (missing.Length == 0 ? "" : "\nUnavailable assemblies: " + string.Join("; ", missing)));
-    }
+    static DiagnosticInfo[] Diagnostics(IEnumerable<Diagnostic> diagnostics, string origin) =>
+        diagnostics.Where(d => d.Severity is DiagnosticSeverity.Error or DiagnosticSeverity.Warning).Select(d =>
+        {
+            var span = d.Location.GetMappedLineSpan();
+            return new DiagnosticInfo(d.Severity == DiagnosticSeverity.Error ? "error" : "warning", d.Id,
+                string.IsNullOrEmpty(span.Path) ? "<generated>" : origin,
+                span.IsValid ? span.StartLinePosition.Line + 1 : null,
+                span.IsValid ? span.StartLinePosition.Character + 1 : null, d.GetMessage());
+        }).ToArray();
 
-    static byte[] Compile(IEnumerable<MetadataReference> references, string hash, string header,
-        string parameters, SnippetSource snippet, string[] missing)
+    static Compiled Compile(IEnumerable<MetadataReference> references, string hash, string header,
+        string parameters, string self, SnippetSource snippet, string[] missing, Arguments a)
     {
         var (body, prefix, location, declarations) = snippet;
         string name = "ILRuntime_DebugEval_" + hash;
@@ -180,7 +211,7 @@ sealed partial class Session
         // internal to the pinned compiler package, so an incompatible upgrade fails here.
         var flags = typeof(CSharpCompilationOptions).GetProperty("TopLevelBinderFlags", BindingFlags.Instance | BindingFlags.NonPublic);
         flags.SetValue(options, Enum.Parse(flags.PropertyType, "IgnoreAccessibility"));
-        var rewritten = new RewriteThis().Visit(body);
+        var rewritten = new RewriteThis(self).Visit(body);
         bool expression = body is ExpressionSyntax;
         bool returns = expression || body.DescendantNodesAndSelf(n => n is not AnonymousFunctionExpressionSyntax
             and not LocalFunctionStatementSyntax).OfType<ReturnStatementSyntax>().Any(r => r.Expression != null);
@@ -203,7 +234,13 @@ sealed partial class Session
         }
         using var output = new MemoryStream();
         var emit = compilation.Emit(output);
-        if (!emit.Success) ReportErrors(emit.Diagnostics, missing);
-        return output.ToArray();
+        if (!emit.Success)
+        {
+            a.Result.code = "COMPILE_ERROR";
+            a.Result.diagnostics = Diagnostics(emit.Diagnostics, a.Origin);
+            a.Result.unavailableAssemblies = missing;
+            throw new InvalidOperationException("Compilation failed.");
+        }
+        return new Compiled(output.ToArray(), Diagnostics(emit.Diagnostics, a.Command));
     }
 }

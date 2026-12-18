@@ -54,10 +54,10 @@ static class Help
             "Use Type.Method(System.Int32) to select an overload.", "disasm Game.Player.Update --cil"),
         ["frame-layout"] = new(Inspect, "Inspect NEO parameter and local storage.", "METHOD", "compile session timeout"),
         ["call-map"] = new(Inspect, "Inspect NEO argument copies at a call site.", "METHOD --instruction N", "instruction compile session timeout"),
-        ["eval"] = new(Inspect, "Evaluate one expression or simple statement. Use exec for blocks and loops.", "CODE | --file PATH", "file thread frame depth limit timeout session",
+        ["eval"] = new(Inspect, "Evaluate one expression or simple statement. Use exec for blocks and loops.", "CODE | --file PATH | --stdin", "file stdin expect-stop thread frame depth limit timeout session",
             "Running: start with a fully qualified static member.\nPaused: locals, arguments and this are also available.\nUse children REF to expand data.ref without repeating the call.\nGetters and calls can change state. Never retry a timed-out call automatically.",
             "eval \"Game.Manager.Instance.HP\"\neval \"this.GetHP()\" --frame 0"),
-        ["exec"] = new(Inspect, "Compile and run top-level C# statements and type declarations.", "CODE | --file PATH", "file thread frame depth limit timeout session",
+        ["exec"] = new(Inspect, "Compile and run top-level C# statements and type declarations.", "CODE | --file PATH | --stdin", "file stdin check expect-stop thread frame depth limit timeout session",
             "Use return to send a value back. Put using directives first and types after statements.\nPaused: locals, arguments and this are available. Never retry a timed-out call automatically.",
             "exec \"int Twice(int n) => 2*n; return Twice(3);\"\nexec --file inspect.cs --frame 0"),
         ["children"] = new(Inspect, "Expand a returned object reference by page.", "REF", "offset limit timeout session",
@@ -93,6 +93,9 @@ static class Help
         ["wait"] = ("", "Wait for the next stop after resuming."),
         ["all"] = ("", "All references for release, all sessions for detach, or all interfaces for discover."),
         ["file"] = ("PATH", "Read C# code from a local file."),
+        ["stdin"] = ("", "Read UTF-8 C# from stdin to EOF."),
+        ["check"] = ("", "Compile only. Do not load or execute the snippet."),
+        ["expect-stop"] = ("TOKEN", "Require the stopToken from status or the selected stack frame."),
         ["cil"] = ("", "Show original CIL offsets without compiling."),
         ["compile"] = ("", "Permit compilation of an uncompiled method."),
         ["instruction"] = ("N", "Zero-based execution instruction index."),
@@ -125,7 +128,7 @@ static class Help
         Row("--version", "Show CLI and protocol versions.");
         Row("--pretty", "Indent JSON output.");
         Console.WriteLine("\nStart with status. Use discover or attach if no session is active.");
-        Console.WriteLine("Debug commands write JSON to stdout. Errors use stderr and a nonzero exit code.");
+        Console.WriteLine("Errors use a nonzero exit code and stderr. For eval and exec, read failures from stdout.");
         Console.WriteLine("Run 'ilruntime-cli <command> --help' for arguments and examples.");
     }
 
@@ -147,6 +150,9 @@ static class Help
             foreach (var (key, action) in actions)
                 Row((key[(name.Length + 1)..] + " " + action.Usage).TrimEnd(), action.Summary, 24);
         }
+        if (name is "eval" or "exec")
+            Console.WriteLine("Read one JSON object from stdout even on failure. Check execution and partial.");
+        if (name == "exec") Console.WriteLine("Use Report.WriteLine and Report.Row for ordered output (64 KiB).");
         if (cmd.Notes.Length > 0) Console.WriteLine("\n" + cmd.Notes);
         Console.WriteLine("\nOptions");
         foreach (string key in cmd.Flags.Append("pretty"))

@@ -1,6 +1,6 @@
 # ilruntime-cli 的 eval / exec 结果协议改进提案
 
-状态为草案，2026-12-17。本文面向编写调试脚本的 AI 和实现 CLI、Host 的开发者。现有命令以 [README](README.md) 为准。下文的 `--format v2`、`--stdin`、`--check`、`--expect-stop`、`Report` 和新增 JSON 字段均为提案。
+2026-12-17。本文保留设计背景和验收条件。P0、P1 已实现，命令以 [README](README.md) 和 [JSON Schema](eval-exec.schema.json) 为准。P2 请求状态查询仍待评估。
 
 ## 1. 先约定脚本能据此做什么
 
@@ -15,7 +15,7 @@
 
 两个命令都可能触发 getter、方法调用和状态修改。单条语句也不能视为只读。脚本只按字段决策，无需匹配英文报错、拆分换行文本或猜测某个值是不是对象。
 
-### 当前实现中影响自动化的地方
+### 原实现中影响自动化的地方
 
 - [Program.cs](Program.cs) 将大部分编译错误和运行时异常都映射为 `DEBUG_ERROR`。成功 JSON 写 stdout，失败 JSON 写 stderr。
 - [Compilation.cs](Compilation.cs) 将 Roslyn 错误与不可用程序集拼成一条消息。成功时警告没有传给调用方。
@@ -25,16 +25,16 @@
 
 ## 2. AI 调用方的最短路径
 
-建议脚本显式选择 `--format v2`。默认行为保持兼容。以下展示目标用法，当前版本不能直接运行。
+`eval` 和 `exec` 统一返回结构化 JSON。以下用法需要支持结构化求值的 Host。
 
 ```sh
-ilruntime-cli eval --format v2 --session 4 "this.HP" --frame 0
-ilruntime-cli exec --format v2 --session 4 --file inspect.cs
-ilruntime-cli exec --format v2 --session 4 --stdin --check
+ilruntime-cli eval --session 4 "this.HP" --frame 0
+ilruntime-cli exec --session 4 --file inspect.cs
+ilruntime-cli exec --session 4 --stdin --check
 ```
 
 1. 一次启动只处理一个请求。分别捕获 stdout、stderr 和退出码，即使退出码非零也要读取 stdout。
-2. v2 的 stdout 只包含一个 UTF-8 JSON 对象，默认单行。成功和失败采用同一通道。stderr 仅供人阅读，脚本不解析。保留现有退出码。脚本不要使用 `--pretty`。
+2. stdout 只包含一个 UTF-8 JSON 对象，默认单行。成功和失败采用同一通道。stderr 仅供人阅读，脚本不解析。保留现有退出码。脚本不要使用 `--pretty`。
 3. 校验 `schemaVersion`、`ok` 与退出码。响应缺失、JSON 损坏、未知版本、未知状态或退出码矛盾时停止，保留原始信息。不能据此推断代码没有运行。
 4. 成功时先检查 `partial`。若为 true，遍历节点错误，标明哪些值未知，不能将未读到的值计为 null、零或正常项。读取可用的 `data`、`output` 和 `diagnostics`。失败时先读 `execution`，再看 `phase` 和 `code`。任何分支都不得自动重放可能已执行的代码。
 5. 需要更多对象信息时，在原会话用 `children REF` 分页读取，结束后 `release REF`。停止、恢复或断开连接会使引用失效。不要为重新获取引用而自动重跑原代码。
@@ -57,7 +57,7 @@ return suspicious;
 
 ```json
 {
-  "schemaVersion": 2,
+  "schemaVersion": 1,
   "ok": true,
   "partial": false,
   "command": "exec",
@@ -76,7 +76,7 @@ return suspicious;
 
 ```json
 {
-  "schemaVersion": 2,
+  "schemaVersion": 1,
   "ok": false,
   "partial": false,
   "command": "exec",
@@ -102,7 +102,7 @@ return suspicious;
 
 ```json
 {
-  "schemaVersion": 2,
+  "schemaVersion": 1,
   "ok": false,
   "partial": false,
   "command": "exec",
@@ -132,7 +132,7 @@ return suspicious;
 
 ```json
 {
-  "schemaVersion": 2,
+  "schemaVersion": 1,
   "ok": true,
   "partial": true,
   "command": "eval",
@@ -256,7 +256,7 @@ return suspicious;
 
 ## 6. 交付顺序与验收
 
-1. **先固定协议和失败语义。** 提交版本化 JSON Schema、成功与失败样本和消费端测试。v2 只对显式选择的 eval/exec 生效。旧命令的输出流、字段和退出码不变。JSON 版本与 Host 二进制协议版本分开管理。
+1. **先固定协议和失败语义。** 提交版本化 JSON Schema、成功与失败样本和消费端测试。eval 和 exec 默认使用统一的结果协议。JSON 版本与 Host 二进制协议版本分开管理。
 2. **打通 Host 到 CLI。** 校验协议能力后再执行。旧 Host 缺少必要能力时明确返回 `UNSUPPORTED`，禁止尝试执行后再降级。实现执行状态、异常栈、诊断、文本输出、标准输入和只编译检查。
 3. **补充现场约束与批量报告。** 实现暂停标识和结构化行输出。根据真实超时案例评估请求查询的维护成本。
 4. **更新 AI 使用说明。** 功能发布后同步更新 README、命令帮助和内置 Skill，明确如何检测版本、读取失败响应、管理引用和处理不确定状态。
@@ -265,7 +265,7 @@ return suspicious;
 
 | 场景 | 验收条件 |
 | --- | --- |
-| 未指定 v2、显式 v2、参数错误 | 旧脚本继续通过。v2 成功与失败均能从 stdout 解析唯一 JSON，退出码一致 |
+| 正常请求、参数错误 | 成功与失败均能从 stdout 解析唯一 JSON，退出码一致 |
 | 轻量求值、Roslyn 求值、exec | engine 正确，带副作用的计数器每次请求最多增加一次 |
 | 多语句传给 eval、语法错误、编译错误 | 执行次数为零，分别得到范围、语法、编译错误。诊断位置指向用户代码 |
 | 同一源码由不同文件提交，第二次命中缓存 | 警告仍存在，文件名和行列正确 |

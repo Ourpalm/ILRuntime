@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "partial": false,
+  "command": "exec",
+  "session": 4,
+  "phase": "compile",
+  "execution": "notStarted",
+  "engine": "roslyn",
+  "code": "COMPILE_ERROR",
+  "message": "Compilation failed.",
+  "data": null,
+  "output": [],
+  "diagnostics": [
+    { "severity": "error", "id": "CS0103", "source": "inspect.cs", "line": 2, "column": 8, "message": "The name 'missing' does not exist in the current context" }
+  ],
+  "unavailableAssemblies": [],
+  "durationMs": 9
+}

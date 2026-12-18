@@ -6,6 +6,7 @@
     <DefineConstants Condition="'$(Configuration)' == 'Debug_Neo'">$(DefineConstants);ENABLE_NEO_MODE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="Fixtures/*.cs" />
     <ProjectReference Include="../ILRuntime/ILRuntime.csproj" />
     <ProjectReference Include="../ILRuntimeCLI/ILRuntimeCLI.csproj" ReferenceOutputAssembly="false" />
     <Reference Include="ILRuntime.Mono.Cecil" HintPath="../Dependencies/netstandard2.0/ILRuntime.Mono.Cecil.dll" />

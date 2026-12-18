@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "partial": true,
+  "command": "eval",
+  "session": 4,
+  "phase": "complete",
+  "execution": "completed",
+  "engine": "lightweight",
+  "data": {
+    "kind": "ref", "type": "Game.Player[]", "value": null, "ref": 10,
+    "children": {
+      "total": 3,
+      "items": [
+        { "name": "[0]", "item": {
+          "kind": "ref", "type": "Game.Player", "value": null, "ref": 11,
+          "children": { "total": 2, "items": [
+            { "name": "WeaponID", "item": { "kind": "scalar", "type": "System.Int32", "value": "7", "ref": null, "children": null } },
+            { "name": "HP", "item": { "kind": "scalar", "type": "System.Int32", "value": "90", "ref": null, "children": null } }
+          ] }
+        } },
+        { "name": "[1]", "item": {
+          "kind": "ref", "type": "Game.Player", "value": null, "ref": 12,
+          "children": { "total": 2, "items": [
+            { "name": "WeaponID", "error": { "code": "MEMBER_READ_ERROR", "type": "System.NullReferenceException", "message": "Object reference not set." } },
+            { "name": "HP", "item": { "kind": "scalar", "type": "System.Int32", "value": "100", "ref": null, "children": null } }
+          ] }
+        } },
+        { "name": "[2]", "item": {
+          "kind": "ref", "type": "Game.Player", "value": null, "ref": 13,
+          "children": { "total": 2, "items": [
+            { "name": "WeaponID", "item": { "kind": "scalar", "type": "System.Int32", "value": "8", "ref": null, "children": null } },
+            { "name": "HP", "item": { "kind": "scalar", "type": "System.Int32", "value": "80", "ref": null, "children": null } }
+          ] }
+        } }
+      ]
+    }
+  },
+  "output": [],
+  "diagnostics": [],
+  "durationMs": 12
+}

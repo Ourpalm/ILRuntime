@@ -90,6 +90,7 @@ sealed class Manager
             }
             int id = a.Command == "use" ? int.Parse(a.Items[0]) : a.Number("session", current);
             if (!sessions.TryGetValue(id, out selected)) throw new IOException("No session. Run attach.");
+            if (a.Result != null) a.Result.session = id;
             if (a.Command == "detach")
             {
                 sessions.Remove(id);

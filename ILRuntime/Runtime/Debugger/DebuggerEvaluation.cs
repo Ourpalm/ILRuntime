@@ -15,6 +15,29 @@ namespace ILRuntime.Runtime.Debugger
     sealed partial class DebuggerEvaluation
     {
         readonly DebugService service;
+        internal readonly string SessionId = Guid.NewGuid().ToString("N");
+        int generation;
+        Invocation invocation;
+
+        sealed class Invocation
+        {
+            internal string Execution = "notStarted";
+            internal CliReport Report;
+            internal long CountPosition;
+            internal int Written;
+        }
+        sealed class ReferenceLimit : InvalidOperationException
+        {
+            public ReferenceLimit() : base("Release object references before requesting more.") { }
+        }
+        sealed class StaleContext : InvalidOperationException
+        {
+            public StaleContext() : base("Debug session or frame changed.") { }
+        }
+        sealed class EnumerationFailure : Exception
+        {
+            public EnumerationFailure(Exception error) : base(error.Message, error) { }
+        }
         internal readonly CliProtocol.Receiver Receiver = new CliProtocol.Receiver();
         Dictionary<int, object> references;
         int next;
@@ -30,6 +53,7 @@ namespace ILRuntime.Runtime.Debugger
             compilationId = null;
             FrameImports = null;
             Frames = frames;
+            if (frames != null) generation++;
             context = null;
         }
 
@@ -208,7 +232,7 @@ namespace ILRuntime.Runtime.Debugger
                 return;
             }
             if (references == null) references = new Dictionary<int, object>();
-            if (references.Count >= 1024) throw new InvalidOperationException("Release object references before requesting more.");
+            if (references.Count >= 1024) throw new ReferenceLimit();
             references.Add(checked(++next), item.Value);
             w.Write(next);
         }
@@ -216,6 +240,92 @@ namespace ILRuntime.Runtime.Debugger
         public void Execute(BinaryReader r, BinaryWriter w)
         {
             var op = (CliProtocol.Op)r.ReadByte();
+            if (op != CliProtocol.Op.Eval && op != CliProtocol.Op.Context && op != CliProtocol.Op.Metadata &&
+                op != CliProtocol.Op.Execute && op != CliProtocol.Op.Expand)
+            {
+                Dispatch(op, r, w);
+                return;
+            }
+            invocation = new Invocation();
+            try
+            {
+                using (var data = new MemoryStream())
+                using (var body = new BinaryWriter(data))
+                {
+                    string code = "";
+                    Exception error = null;
+                    try { Dispatch(op, r, body); }
+                    catch (Exception ex)
+                    {
+                        error = ex;
+                        if (ex is StaleContext) code = "STALE_CONTEXT";
+                        else if (ex is ReferenceLimit) code = "REFERENCE_LIMIT";
+                        else if (ex is EnumerationFailure) { code = "CHILDREN_ERROR"; error = ex.InnerException; }
+                        else if (invocation.Report?.Exceeded == true) code = "OUTPUT_LIMIT";
+                        else if (invocation.Execution == "threw") code = "RUNTIME_EXCEPTION";
+                        else if (invocation.Execution == "completed") code = "RESULT_ERROR";
+                        else if (op == CliProtocol.Op.Expand) code = "EXPAND_ERROR";
+                        else if (op == CliProtocol.Op.Metadata) code = "METADATA_ERROR";
+                        else code = "DEBUG_ERROR";
+                    }
+                    w.Write(invocation.Execution);
+                    if (op == CliProtocol.Op.Execute) w.Write(invocation.Report?.Output ?? "[]");
+                    w.Write(code);
+                    if (error != null)
+                    {
+                        w.Write(Unwrap(error).Message);
+                        CliProtocol.WriteDiagnostic(w, code == "CHILDREN_ERROR" ? NodeError(code, error) : Describe(error));
+                        if (op != CliProtocol.Op.Expand || code != "REFERENCE_LIMIT") return;
+                        data.Position = invocation.CountPosition;
+                        body.Write(invocation.Written);
+                    }
+                    w.Write(data.GetBuffer(), 0, (int)data.Length);
+                }
+            }
+            finally { invocation = null; }
+        }
+
+        static Exception Unwrap(Exception e)
+        {
+            while (true)
+            {
+                if (e is ILRuntimeException il && il.GetInnerException() != null) e = il.GetInnerException();
+                else if (e is TargetInvocationException && e.InnerException != null) e = e.InnerException;
+                else return e;
+            }
+        }
+
+        static object Describe(Exception error)
+        {
+            var e = Unwrap(error);
+            var trace = (error as ILRuntimeException ?? error.InnerException as ILRuntimeException)?.CliFrames;
+            return new { type = e.GetType().FullName, message = e.Message, ilStack = trace,
+                clrStack = e.StackTrace,
+                inner = e.InnerException == null ? null : Describe(e.InnerException) };
+        }
+
+        static object NodeError(string code, Exception error)
+        {
+            var e = Unwrap(error);
+            return new { code, type = e.GetType().FullName, message = e.Message };
+        }
+
+        T Invoke<T>(Func<T> call)
+        {
+            T result;
+            try { result = call(); }
+            catch
+            {
+                invocation.Execution = "threw";
+                throw;
+            }
+            invocation.Execution = "completed";
+            if (invocation.Report?.Exceeded == true) throw new InvalidOperationException("Report exceeds 64 KiB.");
+            return result;
+        }
+
+        void Dispatch(CliProtocol.Op op, BinaryReader r, BinaryWriter w)
+        {
             if (op == CliProtocol.Op.Inspect)
             {
                 CliProtocol.WriteDiagnostic(w, Inspect(r));
@@ -232,13 +342,18 @@ namespace ILRuntime.Runtime.Debugger
             if (op == CliProtocol.Op.Eval || op == CliProtocol.Op.Context)
             {
                 bool paused = r.ReadBoolean();
-                if (paused != (Frames != null)) throw new InvalidOperationException("Debug state changed.");
+                if (paused != (Frames != null)) throw new StaleContext();
                 if (paused)
                 {
                     thread = r.ReadInt32();
                     frame = r.ReadInt32();
-                    context = Frames.Single(x => x.Key == thread).Value[frame];
+                    var frames = Frames.SingleOrDefault(x => x.Key == thread).Value;
+                    if (frames == null || frame < 0 || frame >= frames.Length - 1) throw new StaleContext();
+                    context = frames[frame];
                 }
+                if (r.ReadBoolean() &&
+                    (!paused || r.ReadString() != CliProtocol.StopToken(SessionId, generation, thread, frame)))
+                    throw new StaleContext();
                 if (op == CliProtocol.Op.Eval)
                 {
                     DebugExpression expression;
@@ -246,7 +361,7 @@ namespace ILRuntime.Runtime.Debugger
                     catch (FormatException) { w.Write(false); return; }
                     if (NeedsCompiler(expression)) { w.Write(false); return; }
                     w.Write(true);
-                    Write(w, Evaluate(expression));
+                    Write(w, Invoke(() => Evaluate(expression)));
                 }
                 else SendContext(w);
                 return;
@@ -260,9 +375,38 @@ namespace ILRuntime.Runtime.Debugger
                 references.Remove(id);
                 return;
             }
-            if (op != CliProtocol.Op.Children) throw new InvalidDataException("Unknown CLI operation.");
+            if (op != CliProtocol.Op.Expand && op != CliProtocol.Op.Children) throw new InvalidDataException("Unknown CLI operation.");
             int offset = r.ReadInt32(), limit = r.ReadInt32();
             if (offset < 0 || limit < 1) throw new ArgumentOutOfRangeException();
+            void Page(int total, int count)
+            {
+                w.Write(total);
+                if (invocation != null) invocation.CountPosition = w.BaseStream.Position;
+                w.Write(count);
+            }
+            void Entry(string name, Func<Target> read, string code)
+            {
+                if (invocation == null) { w.Write(name); Write(w, read()); return; }
+                Target item;
+                try { item = read(); }
+                catch (Exception ex) when (!(ex is OutOfMemoryException))
+                {
+                    w.Write(name);
+                    w.Write(false);
+                    CliProtocol.WriteDiagnostic(w, NodeError(code, ex));
+                    invocation.Written++;
+                    return;
+                }
+                using (var buffer = new MemoryStream())
+                using (var value = new BinaryWriter(buffer))
+                {
+                    Write(value, item);
+                    w.Write(name);
+                    w.Write(true);
+                    w.Write(buffer.GetBuffer(), 0, (int)buffer.Length);
+                    invocation.Written++;
+                }
+            }
             if (target.Value is DelegateAdapter adapter)
             {
                 var members = new Dictionary<string, object>
@@ -274,38 +418,40 @@ namespace ILRuntime.Runtime.Debugger
                     { "Next", adapter.Next }
                 };
                 var entries = members.Skip(offset).Take(limit).ToArray();
-                w.Write(members.Count);
-                w.Write(entries.Length);
+                Page(members.Count, entries.Length);
                 foreach (var pair in entries)
                 {
-                    w.Write(pair.Key);
-                    Write(w, new Target(pair.Value));
+                    Entry(pair.Key, () => new Target(pair.Value), "MEMBER_READ_ERROR");
                 }
                 return;
             }
             if (target.Value is IList list)
             {
-                int count = Math.Min(limit, list.Count - offset);
+                int total;
+                try { total = list.Count; }
+                catch (Exception ex) when (invocation != null && !(ex is OutOfMemoryException)) { throw new EnumerationFailure(ex); }
+                int count = Math.Min(limit, total - offset);
                 if (count < 0) throw new ArgumentOutOfRangeException(nameof(offset));
-                w.Write(list.Count);
-                w.Write(count);
+                Page(total, count);
                 for (int i = offset; i < offset + count; i++)
                 {
-                    w.Write("[" + i + "]");
-                    Write(w, new Target(list[i]));
+                    Entry("[" + i + "]", () => new Target(list[i]), "ELEMENT_READ_ERROR");
                 }
                 return;
             }
-            var names = target.Type.GetFields(target.Flags).Select(f => f.Name)
+            string[] names;
+            try
+            {
+                names = target.Type.GetFields(target.Flags).Select(f => f.Name)
                 .Concat(target.Type.GetProperties(target.Flags).Where(p => p.CanRead && p.GetIndexParameters().Length == 0)
                     .Select(p => p.Name)).ToArray();
+            }
+            catch (Exception ex) when (invocation != null && !(ex is OutOfMemoryException)) { throw new EnumerationFailure(ex); }
             var page = names.Skip(offset).Take(limit).ToArray();
-            w.Write(names.Length);
-            w.Write(page.Length);
+            Page(names.Length, page.Length);
             foreach (string name in page)
             {
-                w.Write(name);
-                Write(w, target.Member(name));
+                Entry(name, () => target.Member(name), "MEMBER_READ_ERROR");
             }
         }
     }

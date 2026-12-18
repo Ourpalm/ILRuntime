@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "partial": false,
+  "command": "exec",
+  "session": 4,
+  "phase": "complete",
+  "execution": "completed",
+  "engine": "roslyn",
+  "data": { "kind": "scalar", "type": "System.Int32", "value": "1", "ref": null, "children": null },
+  "output": [{ "kind": "row", "fields": { "event": "OnRefresh", "callbacks": 3 } }],
+  "diagnostics": [],
+  "durationMs": 18
+}

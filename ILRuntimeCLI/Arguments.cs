@@ -3,6 +3,8 @@ namespace ILRuntimeDebugEngine;
 sealed class Arguments
 {
     public readonly string Command;
+    public EvaluationResult Result;
+    public string Source, Origin;
     public readonly List<string> Items = new();
     readonly Dictionary<string,string> options = new();
     public string this[string key] => options.GetValueOrDefault(key);
@@ -32,13 +34,15 @@ sealed class Arguments
         {
             "attach" when !Has("pid") && !Has("project") => 1,
             "release" when Has("all") => 0,
-            "eval" or "exec" => Has("file") ? 0 : 1,
+            "eval" or "exec" => Has("file") || Has("stdin") ? 0 : 1,
             "use" or "release" or "children" or "step" or "disasm" or "call-map" or "frame-layout" => 1,
             "skill" => 2,
             "break" => Items.FirstOrDefault() switch { "list" or "clear" => 1, "condition" => 3, _ => 2 },
             _ => 0
         };
         if (Items.Count != expected ||
+            (Has("stdin") && Has("file")) ||
+            (Has("expect-stop") && string.IsNullOrWhiteSpace(this["expect-stop"])) ||
             (Has("pid") && Has("project")) ||
             (Command != "release" && Has("all") && Has("session")) ||
             (Command == "call-map" && !Has("instruction")) || (Has("cil") && Has("compile")))
