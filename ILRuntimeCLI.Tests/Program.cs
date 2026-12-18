@@ -17,6 +17,16 @@ string source = Path.GetFullPath("../../../Player.cs", AppContext.BaseDirectory)
 int line = Array.FindIndex(File.ReadAllLines(source), l => l.Contains("HP = hp +")) + 1;
 string endpoint = "127.0.0.1:" + port;
 int main = Environment.CurrentManagedThreadId;
+Process ManagerProcess()
+{
+    // Only the test publish directory's manager remains after the foreground CLI exits.
+    return Process.GetProcessesByName("ilruntime-cli").Single(p => p.MainModule.FileName == cli);
+}
+void VerifyStopped(Process manager)
+{
+    if (!manager.WaitForExit(5000))
+        throw new Exception("Manager still running after its last session closed.");
+}
 JsonElement Run(params string[] command) => Invoke(false, command);
 JsonElement Reject(params string[] command) => Invoke(true, command);
 JsonElement Invoke(bool reject, string[] command)
@@ -95,6 +105,32 @@ if (!Capture(false, "break", "add", "-h").Contains("--condition") ||
 Reject("help", "unknown");
 Console.WriteLine("CLI help checks passed.");
 
+var skillsRoot = Directory.CreateTempSubdirectory("cli skills ");
+var skillDir = Path.Combine(skillsRoot.FullName, "ilruntime-cli");
+var skillPath = Path.Combine(skillDir, "SKILL.md");
+try
+{
+    JsonElement InstallSkill() => Run("skill", "install", skillsRoot.FullName);
+    Expect(InstallSkill(), "action", "installed");
+    string bundled = File.ReadAllText(skillPath);
+    File.WriteAllText(skillPath, "previous version");
+    Reject("skill", "uninstall", skillsRoot.FullName);
+    Expect(InstallSkill(), "action", "updated");
+    if (File.ReadAllText(skillPath) != bundled) throw new Exception("Skill update failed.");
+    File.SetLastWriteTimeUtc(skillPath, DateTime.UnixEpoch);
+    var timestamp = File.GetLastWriteTimeUtc(skillPath);
+    Expect(InstallSkill(), "action", "unchanged");
+    if (File.GetLastWriteTimeUtc(skillPath) != timestamp) throw new Exception("Identical skill was rewritten.");
+    Run("skill", "uninstall", skillsRoot.FullName);
+    if (File.Exists(skillPath)) throw new Exception("Skill still installed.");
+}
+finally
+{
+    File.Delete(skillPath);
+    if (Directory.Exists(skillDir)) Directory.Delete(skillDir);
+    skillsRoot.Delete();
+}
+
 var domain = new ILRuntime.Runtime.Enviorment.AppDomain();
 AppDomain.CurrentDomain.SetData("lists", new object[] { new FaultList(true), new FaultList(false), null });
 var generated = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(
@@ -139,6 +175,7 @@ var task = Task.Run(() =>
     try
     {
         var first = Run("attach", endpoint);
+        using var originalManager = ManagerProcess();
         attached = true;
         Run("attach", "--pid", Environment.ProcessId.ToString());
         if (Run("attach", endpoint).GetProperty("session").GetInt32() != first.GetProperty("session").GetInt32())
@@ -177,6 +214,7 @@ var task = Task.Run(() =>
             Expect(output[0], "text", id);
         });
         Run("detach", "--session", otherId);
+        if (originalManager.HasExited) throw new Exception("Manager exited with a live session.");
         Run("use", firstId);
         Expect(Evaluate(0, "exec", "--stdin").GetProperty("output")[0], "text", "中文");
         var row = Evaluate(0, "exec", "Report.Row((\"event\", \"OnLogin\"), (\"callbacks\", 3), (\"flag\", true), (\"n\", null)); return 1;");
@@ -374,13 +412,18 @@ var task = Task.Run(() =>
         Run("break", "clear");
         Run("continue");
         domain.DebugService.StopDebugService();
+        VerifyStopped(originalManager);
         Reject("status");
         var restart = domain.DebugService.StartDebugService(port, false);
         if (restart != null) throw new Exception(restart);
         var second = Run("attach", endpoint);
+        if (Environment.GetEnvironmentVariable("ILRUNTIME_TEST_BASH") is string bash)
+            BashPipeline.Verify(cli, profile, bash);
         if (second.GetProperty("session").GetInt32() == first.GetProperty("session").GetInt32())
             throw new Exception("Stale session reused");
+        using var singleManager = ManagerProcess();
         Run("detach");
+        VerifyStopped(singleManager);
         using (var relay = new DebugRelay(port) { Legacy = true })
         {
             Run("attach", relay.Endpoint);
@@ -432,7 +475,8 @@ var task = Task.Run(() =>
             if (!message.Contains("Upgrade")) throw new Exception(message);
             legacyHost.GetAwaiter().GetResult();
         }
-        Run("sessions");
+        if (Run("sessions").GetProperty("sessions").GetArrayLength() != 0)
+            throw new Exception("Failed attach left a session.");
         domain.DebugService.StopDebugService();
         DebuggerServer.GetProjectNameFunction = () => "CliFixture";
         int discoveryPort;
@@ -446,14 +490,14 @@ var task = Task.Run(() =>
         Run("attach", "--pid", Environment.ProcessId.ToString(), "--port", discoveryPort.ToString(), "--timeout", "1200");
         Run("attach", "--project", "CliFixture");
         Eval("Game.Player.Instance.HP", "41");
+        using var finalManager = ManagerProcess();
+        Run("detach", "--all");
+        attached = false;
+        VerifyStopped(finalManager);
     }
     finally
     {
-        if (attached)
-        {
-            Run("detach", "--all");
-            Run("shutdown");
-        }
+        if (attached) Run("detach", "--all");
     }
 });
 try

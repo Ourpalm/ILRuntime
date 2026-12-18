@@ -66,7 +66,7 @@ static class Installer
 
     public const string Prompt =
         "Find the user-level skills directory for this AI tool and run ilruntime-cli skill install \"<absolute path to skills directory>\" " +
-        "with the actual path. The command creates the ilruntime-cli subdirectory. Check the returned SKILL.md path and verify that the tool can find the skill.";
+        "with the actual path. This installs or replaces ilruntime-cli/SKILL.md, including local edits. Check the returned path and verify that the tool can find the skill.";
 
     static object ManageSkill(string operation, string root)
     {
@@ -74,18 +74,26 @@ static class Installer
         string skill = Path.Combine(Path.GetFullPath(root), "ilruntime-cli", "SKILL.md");
         using var reader = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("SKILL.md"));
         string content = reader.ReadToEnd();
-        bool remove = operation == "uninstall";
-        if (remove || File.Exists(skill))
+        if (operation == "uninstall")
         {
-            if (File.ReadAllText(skill) != content) throw new IOException("Different SKILL.md exists: " + skill);
-            if (remove) File.Delete(skill);
+            if (File.ReadAllText(skill) != content) throw new InvalidOperationException("Refusing to remove a modified SKILL.md: " + skill);
+            File.Delete(skill);
+            return new { skill, removed = true };
         }
-        else
+        if (operation != "install") throw new ArgumentException("Unknown skill operation: " + operation);
+        bool exists = File.Exists(skill);
+        if (exists && File.ReadAllText(skill) == content)
+            return new { skill, removed = false, action = "unchanged" };
+
+        Directory.CreateDirectory(Path.GetDirectoryName(skill));
+        string temporary = skill + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(skill));
-            File.WriteAllText(skill, content);
+            File.WriteAllText(temporary, content);
+            File.Move(temporary, skill, overwrite: true);
         }
-        return new { skill, removed = remove };
+        finally { File.Delete(temporary); }
+        return new { skill, removed = false, action = exists ? "updated" : "installed" };
     }
 
     static void UpdatePath(string dir, bool remove)

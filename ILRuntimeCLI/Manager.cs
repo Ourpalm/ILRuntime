@@ -43,10 +43,16 @@ sealed record Host(string Ip, int Port, string Project = null, string Machine = 
     }
 }
 
-sealed class Manager
+sealed class Manager(Action disconnected)
 {
     readonly Dictionary<int, Session> sessions = new();
-    int current, next;
+    // Keep IDs sequential within a manager, with a fresh starting point on restart.
+    int current, next = System.Security.Cryptography.RandomNumberGenerator.GetInt32(1, 1_000_000);
+
+    public bool HasActiveSessions
+    {
+        get { lock (sessions) return sessions.Values.Any(s => s.Alive); }
+    }
 
     Host Find(Arguments a)
     {
@@ -77,7 +83,8 @@ sealed class Manager
                     var match = sessions.Values.SingleOrDefault(s => s.Alive && s.Host.Ip == target.Ip && s.Host.Port == target.Port);
                     if (match == null)
                     {
-                        match = new Session(++next, target, a.Timeout);
+                        match = new Session(checked(next++), target, a.Timeout);
+                        match.OnDisconnected += disconnected;
                         sessions.Add(match.Id, match);
                     }
                     current = match.Id;

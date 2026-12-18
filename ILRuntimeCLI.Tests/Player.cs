@@ -1,5 +1,20 @@
 namespace Game
 {
+    public static class Team
+    {
+        public static readonly TeamPlayer[] Players = {
+            new TeamPlayer { Name = "Ada", HP = 90 },
+            new TeamPlayer { Name = "Bo", HP = 0 },
+            new TeamPlayer { Name = "Cy", HP = -5 }
+        };
+    }
+
+    public class TeamPlayer
+    {
+        public string Name;
+        public int HP;
+    }
+
     public class Broken
     {
         public static Broken[] All = { new Broken(), new Broken(), new Broken() };

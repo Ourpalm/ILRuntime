@@ -200,6 +200,62 @@ Read `output` in order. Here `output[1].fields.hp` is the player's numeric HP, a
 
 If the script throws, check `output` for records written before the failure. If the next record would exceed the 64 KiB budget, `exec` returns `OUTPUT_LIMIT` with the preceding records. For large scans, report only matches or return a summary. See `ilruntime-cli exec --help` for input options.
 
+## Use Bash pipelines for one-off checks
+
+Run these commands in the same Bash script with jq installed. The examples use three players with HP values 90, 0 and -5.
+
+**Read one value.** This prints `90`. The shell stops if the CLI fails or jq rejects an incomplete response.
+
+```bash
+set -eu -o pipefail
+ilruntime-cli eval 'Game.Team.Players[0].HP' |
+  jq -er 'if .ok and .partial == false and .data.kind == "scalar"
+          then .data.value else error(tostring) end'
+```
+
+**Scan the array once.** Send multiline C# through `--stdin`. Quoting `CS` prevents Bash from expanding variables in the C# source. Save the JSON in `report` and print the number of matches, here `2`.
+
+```bash
+if report=$(ilruntime-cli exec --stdin <<'CS'
+var players = Game.Team.Players;
+Report.WriteLine("Checking " + players.Length + " players");
+var count = 0;
+for (int i = 0; i < players.Length; i++)
+{
+    var player = players[i];
+    if (player == null) continue;
+    int hp = player.HP;
+    if (hp > 0) continue;
+    Report.Row(("index", i), ("name", player.Name), ("hp", hp));
+    count++;
+}
+return count;
+CS
+); then
+  printf '%s\n' "$report" | jq -er 'if .ok and .partial == false then .data.value else error(tostring) end'
+else
+  printf '%s\n' "$report" >&2
+  exit 1
+fi
+```
+
+**Reuse the result.** Print the progress message and sort the rows by HP. The three columns are array index, name and HP.
+
+```bash
+printf '%s\n' "$report" | jq -r '.output[] | select(.kind == "text") | .text'
+printf '%s\n' "$report" |
+  jq -r '[.output[] | select(.kind == "row") | .fields]
+         | sort_by(.hp)[] | [.index, .name, .hp] | @tsv'
+```
+
+**Example output**
+
+```text
+Checking 3 players
+2	Cy	-5
+1	Bo	0
+```
+
 ## Read incomplete results and failures
 
 For `eval` and `exec`, read JSON from stdout even on a nonzero exit. If `partial` is true, check `error` and `childrenError` before using expanded values. An unreadable member has an unknown value.

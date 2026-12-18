@@ -29,7 +29,7 @@ appdomain.DebugService.ProcessCommands();
 
 安装到用户目录并更新 PATH，输出可复制给 AI 的提示，不读写任何 Skill 目录。重新打开终端或 AI 客户端后运行 `ilruntime-cli doctor`。可用 `--dir PATH` 修改安装位置，`--no-path` 跳过 PATH 更新，`--json` 获取含 `data.prompt` 的 JSON。卸载时保持相同的目录和 PATH 选项。
 
-将提示交给 AI 确认当前工具使用的 Skills 根目录。也可以手动执行以下命令，将路径替换成工具实际使用的目录。命令自动追加 `ilruntime-cli/SKILL.md`，不会覆盖内容不同的文件。
+将提示交给 AI 确认当前工具使用的 Skills 根目录。也可以手动执行以下命令，将路径替换成工具实际使用的目录。升级 CLI 后再次执行 `skill install` 即可更新 Skill。命令自动追加 `ilruntime-cli/SKILL.md`，用内置版本替换旧内容，包括本地修改。内容相同时不重写。返回的 `data.action` 分别用 `installed`、`updated`、`unchanged` 表示新装、更新和无变化。
 
 ```powershell
 ilruntime-cli skill install "C:\path to\skills"
@@ -38,7 +38,7 @@ ilruntime-cli skill uninstall "C:\path to\skills"
 
 普通 `uninstall` 保留已安装的 Skill。需要移除时先执行 `skill uninstall`。
 
-可执行文件内含 Skill，后台会话进程也直接启动同一个可执行文件。升级或卸载前先断开会话，执行 `ilruntime-cli shutdown`，从安装目录外的发行包运行 `install` 或 `uninstall`。
+可执行文件内含 Skill，后台会话进程也直接启动同一个可执行文件。最后一个会话断开且在途请求处理完成后，后台进程自动退出。升级或卸载前执行 `ilruntime-cli detach --all`，再从安装目录外的发行包运行 `install` 或 `uninstall`。
 
 开发者在仓库根目录使用 SDK 执行 `dotnet publish ILRuntimeCLI -c Release -r win-x64`，发布目录为 `ILRuntimeCLI/bin/Release/net8.0/win-x64/publish/`。按目标平台替换为 `linux-x64`、`osx-arm64` 等 RID。请分发 publish 目录下的单文件，普通 build 目录中的程序仍依赖相邻 DLL。
 

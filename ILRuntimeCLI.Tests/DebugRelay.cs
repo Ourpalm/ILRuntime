@@ -34,8 +34,10 @@ sealed class DebugRelay : IDisposable
     volatile CliProtocol.Op current;
     void Forward(NetworkStream input, NetworkStream output, bool request)
     {
-        using var reader = new BinaryReader(input);
-        using var writer = new BinaryWriter(output);
+        // The pump owns both streams. Completing one direction must not close
+        // the other direction before the pump observes the completed task.
+        using var reader = new BinaryReader(input, System.Text.Encoding.UTF8, leaveOpen: true);
+        using var writer = new BinaryWriter(output, System.Text.Encoding.UTF8, leaveOpen: true);
         bool first = true;
         while (true)
         {

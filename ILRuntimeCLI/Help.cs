@@ -26,8 +26,8 @@ static class Help
         ["use"] = new(Sessions, "Select the default session for later commands.", "ID", "",
             "Find the session ID with sessions. Use --session ID for a single command.", "use 2"),
         ["detach"] = new(Sessions, "Disconnect, clear breakpoints and resume the Host.", "", "session all",
-            "Without --all, only the selected session is detached."),
-        ["shutdown"] = new(Sessions, "Stop the local session manager after detaching."),
+            "Without --all, only the selected session is detached. The manager exits after the last session closes."),
+        ["shutdown"] = new(Sessions, "Confirm the local session manager has no active sessions."),
 
         ["break"] = new(Control, "Set and manage source breakpoints.", "<action>", "session",
             "Use local source that matches the Host symbols. Lines start at 1.\nTypeNotFound means binding is pending until a module loads.",
@@ -70,13 +70,13 @@ static class Help
         ["install"] = new(Setup, "Install the CLI on PATH and print an AI setup prompt.", "", "dir no-path json",
             "Run the published executable. Restart your shell after changing PATH.\nUse skill install separately for the agent's Skills directory."),
         ["uninstall"] = new(Setup, "Remove the CLI and PATH entry, keeping Skills.", "", "dir no-path",
-            "Run shutdown first. Use the same installation options from an external copy."),
+            "Detach all sessions first. Use the same installation options from an external copy."),
         ["doctor"] = new(Setup, "Check the CLI installation, PATH and .NET runtime.", "", "dir"),
         ["skill"] = new(Setup, "Install or remove the embedded Agent Skill.", "<action> SKILLS_ROOT", "",
             "Supply the agent's Skills root. The CLI appends ilruntime-cli/SKILL.md.",
             "skill install \"/path/to/skills\""),
-        ["skill install"] = new(Setup, "Write ilruntime-cli/SKILL.md under the given root.", "SKILLS_ROOT", "",
-            "Existing files with different content are left untouched.", "skill install \"/path/to/skills\""),
+        ["skill install"] = new(Setup, "Install or update ilruntime-cli/SKILL.md under the given root.", "SKILLS_ROOT", "",
+            "Replaces the existing SKILL.md, including local edits. Identical content is left unchanged.", "skill install \"/path/to/skills\""),
         ["skill uninstall"] = new(Setup, "Remove the matching Skill under the given root.", "SKILLS_ROOT")
     };
 

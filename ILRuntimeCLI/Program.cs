@@ -30,7 +30,7 @@ static class Program
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         }
     }
-    static readonly string Name = "ilruntime-cli-evaluation-" + CliProtocol.Version + "-" + Convert.ToHexString(SHA256.HashData(
+    static readonly string Name = "ilruntime-cli-session-" + CliProtocol.Version + "-" + Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) +
             Environment.GetEnvironmentVariable("ILRUNTIME_CLI_PROFILE"))))[..16];
     record Reply(int Exit, string Json);
@@ -92,35 +92,59 @@ static class Program
 
     static void Serve()
     {
-        using var daemon = new Mutex(true, Name + "-server", out bool owner);
+        using var daemon = new Mutex(false, Name + "-server", out bool owner);
         if (!owner) return;
-        var manager = new Manager();
-        while (true)
+        using var idle = new AutoResetEvent(false);
+        using var startup = new Mutex(false, Name + "-startup");
+        int active = 0;
+        var manager = new Manager(() => idle.Set());
+
+        void Handle(NamedPipeServerStream pipe)
         {
-            var pipe = new NamedPipeServerStream(Name, PipeDirection.InOut, -1, PipeTransmissionMode.Byte, PipeOptions.CurrentUserOnly);
-            pipe.WaitForConnection();
-            Task.Run(() =>
+            try
             {
                 using (pipe)
                 {
-                    try
-                    {
-                        using var input = new BinaryReader(pipe, Encoding.UTF8, true);
-                        using var output = new BinaryWriter(pipe, Encoding.UTF8, true);
-                        var request = JsonSerializer.Deserialize<CommandRequest>(input.ReadString());
-                        var args = request.Args;
-                        var response = args[0] is "eval" or "exec" ? Evaluate(request, manager) : Execute(() =>
-                            manager.Run(new Arguments(args) { Source = request.Source, Origin = request.Origin }));
-                        output.Write(JsonSerializer.Serialize(response));
-                        if (args is ["shutdown"] && response.Exit == 0)
-                        {
-                            output.Flush();
-                            Environment.Exit(0);
-                        }
-                    }
-                    catch (IOException e) { Console.Error.WriteLine(ErrorMessage(e)); }
+                    pipe.WriteByte(1);
+                    using var input = new BinaryReader(pipe, Encoding.UTF8, true);
+                    using var output = new BinaryWriter(pipe, Encoding.UTF8, true);
+                    var request = JsonSerializer.Deserialize<CommandRequest>(input.ReadString());
+                    var args = request.Args;
+                    var response = args[0] is "eval" or "exec" ? Evaluate(request, manager) : Execute(() =>
+                        manager.Run(new Arguments(args) { Source = request.Source, Origin = request.Origin }));
+                    output.Write(JsonSerializer.Serialize(response));
                 }
-            });
+            }
+            catch (IOException e) { Console.Error.WriteLine(ErrorMessage(e)); }
+            finally
+            {
+                if (Interlocked.Decrement(ref active) == 0) idle.Set();
+            }
+        }
+
+        while (true)
+        {
+            var pipe = new NamedPipeServerStream(Name, PipeDirection.InOut, -1, PipeTransmissionMode.Byte,
+                PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
+            var accept = pipe.WaitForConnectionAsync();
+            using var connected = ((IAsyncResult)accept).AsyncWaitHandle;
+            while (WaitHandle.WaitAny([connected, idle]) == 1)
+            {
+                if (Volatile.Read(ref active) != 0 || manager.HasActiveSessions) continue;
+                // A client owns startup until we acknowledge its connection. Accept
+                // that client or retire the listener before another client starts.
+                if (WaitHandle.WaitAny([connected, startup]) == 0) break;
+                try
+                {
+                    pipe.Dispose();
+                    daemon.Dispose();
+                    return;
+                }
+                finally { startup.ReleaseMutex(); }
+            }
+            accept.GetAwaiter().GetResult();
+            Interlocked.Increment(ref active);
+            Task.Run(() => Handle(pipe));
         }
     }
 
@@ -154,6 +178,9 @@ static class Program
             {
                 if (!Mutex.TryOpenExisting(Name + "-server", out var daemon))
                 {
+                    if (a.Command == "sessions") return Execute(() => new { current = 0, sessions = Array.Empty<object>() });
+                    if (a.Command == "shutdown") return Execute(() => new { shutdown = true });
+                    if (a.Command == "detach" && a.Has("all")) return Execute(() => new { detached = "all" });
                     if (args[0] != "attach") throw new IOException("No session. Run attach.");
                     var start = new ProcessStartInfo(Environment.ProcessPath)
                     {
@@ -166,6 +193,7 @@ static class Program
                 }
                 else daemon.Dispose();
                 client.Connect(5000);
+                if (client.ReadByte() != 1) throw new IOException("Session manager did not accept the request.");
             }
             finally { startup.ReleaseMutex(); }
         }
