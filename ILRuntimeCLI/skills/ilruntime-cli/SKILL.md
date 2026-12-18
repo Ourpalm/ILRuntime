@@ -24,6 +24,29 @@ ilruntime-cli attach --pid 31880
 
 To switch between existing sessions, run `ilruntime-cli sessions` and then `ilruntime-cli use ID`.
 
+### If a session disappears between shell calls
+
+If `attach` succeeds and `sessions` lists the session in the same call, but the next call reports `No session. Run attach.`, check that the target is still running. The shell may be stopping the session manager when the call ends.
+
+On Windows, if the environment permits background processes and local WMI process creation, start the session manager once via WMI before attaching again. This worked in an agent that stopped shell child processes. WMI starts the manager through its provider, but process lifetime still depends on the host. Use the same Windows user, sign-in session, CLI build and `ILRUNTIME_CLI_PROFILE` as the agent. If the profile is set only in the shell, use the persistent terminal option below because WMI does not inherit that shell's environment.
+
+```powershell
+$exe = (Get-Command ilruntime-cli.exe -CommandType Application -ErrorAction Stop).Source
+$result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -ErrorAction Stop -Arguments @{
+    CommandLine = "`"$exe`" --serve"
+}
+if ($result.ReturnValue -ne 0) {
+    throw "Win32_Process.Create failed with code $($result.ReturnValue)"
+}
+$result.ProcessId
+```
+
+The returned PID identifies the manager. For `attach`, use the **application PID** from `discover`. If WMI is unavailable, run `ilruntime-cli --serve` in a persistent agent terminal or a separate PowerShell window and keep it open.
+
+In the agent shell, run `ilruntime-cli attach --pid 31880` with the actual target PID. Run `ilruntime-cli status` in a **separate shell call** and compare `data.session` with the attach result. If they differ or the session is missing, report the failure before continuing. A new attachment cannot restore the previous session's breakpoints or object references.
+
+When finished, run `ilruntime-cli detach` for your session. The manager exits after the last active session disconnects.
+
 ## Evaluate an expression
 
 Pass one C# expression in quotes to `eval`. While the application runs, start from a fully qualified static member. The examples below assume your hotfix assembly exposes a player array named `Game.Team.Players`. Substitute names from your project.
