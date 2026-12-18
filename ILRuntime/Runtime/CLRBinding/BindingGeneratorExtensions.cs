@@ -147,27 +147,33 @@ namespace ILRuntime.Runtime.CLRBinding
                 {
                     if (pt.IsPrimitive || pt.IsEnum)
                     {
-                        if (pt == typeof(int) || pt.IsEnum) { sb.AppendLine($"            {realClsName} {varName} = ({realClsName})ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);"); }
-                        else if (pt == typeof(long)) { sb.AppendLine($"            {realClsName} {varName} = ILIntepreter.ReadNeoInt64(__frameBase, ref __curPrim);"); }
-                        else if (pt == typeof(float)) { sb.AppendLine($"            {realClsName} {varName} = ILIntepreter.ReadNeoFloat(__frameBase, ref __curPrim);"); }
-                        else if (pt == typeof(double)) { sb.AppendLine($"            {realClsName} {varName} = ILIntepreter.ReadNeoDouble(__frameBase, ref __curPrim);"); }
-                        else if (pt == typeof(bool)) { sb.AppendLine($"            {realClsName} {varName} = ILIntepreter.ReadNeoBoolean(__frameBase, ref __curPrim);"); }
-                        else if (pt == typeof(byte)) { sb.AppendLine($"            {realClsName} {varName} = ILIntepreter.ReadNeoUInt8(__frameBase, ref __curPrim);"); }
-                        else if (pt == typeof(sbyte)) { sb.AppendLine($"            {realClsName} {varName} = ILIntepreter.ReadNeoInt8(__frameBase, ref __curPrim);"); }
-                        else if (pt == typeof(short)) { sb.AppendLine($"            {realClsName} {varName} = ILIntepreter.ReadNeoInt16(__frameBase, ref __curPrim);"); }
-                        else if (pt == typeof(ushort)) { sb.AppendLine($"            {realClsName} {varName} = ILIntepreter.ReadNeoUInt16(__frameBase, ref __curPrim);"); }
-                        else if (pt == typeof(uint)) { sb.AppendLine($"            {realClsName} {varName} = ILIntepreter.ReadNeoUInt32(__frameBase, ref __curPrim);"); }
-                        else if (pt == typeof(ulong)) { sb.AppendLine($"            {realClsName} {varName} = ILIntepreter.ReadNeoUInt64(__frameBase, ref __curPrim);"); }
-                        else if (pt == typeof(char)) { sb.AppendLine($"            {realClsName} {varName} = ILIntepreter.ReadNeoChar(__frameBase, ref __curPrim);"); }
-                        else if (pt == typeof(IntPtr) || pt == typeof(UIntPtr))
+                        if (pt == typeof(IntPtr) || pt == typeof(UIntPtr))
                         {
                             string read = pt == typeof(IntPtr) ? "ReadNeoInt" : "ReadNeoUInt";
                             sb.AppendLine($"            {realClsName} {varName} = IntPtr.Size == 8 ? ({realClsName})ILIntepreter.{read}64(__frameBase, ref __curPrim) : ({realClsName})ILIntepreter.{read}32(__frameBase, ref __curPrim);");
                         }
-                        else 
-                        { 
-                            sb.AppendLine($"            {realClsName} {varName} = default({realClsName});");
-                            sb.AppendLine($"            // TODO: Primitive {pt.Name}"); 
+                        else
+                        {
+                            // Enum slots use the same width and alignment as their underlying primitive.
+                            Type storage = pt.IsEnum ? Enum.GetUnderlyingType(pt) : pt;
+                            string reader = Type.GetTypeCode(storage) switch
+                            {
+                                TypeCode.Byte => "UInt8",
+                                TypeCode.SByte => "Int8",
+                                TypeCode.Single => "Float",
+                                TypeCode.Boolean => "Boolean",
+                                TypeCode.Char => "Char",
+                                TypeCode.Double => "Double",
+                                TypeCode.Int16 => "Int16",
+                                TypeCode.UInt16 => "UInt16",
+                                TypeCode.Int32 => "Int32",
+                                TypeCode.UInt32 => "UInt32",
+                                TypeCode.Int64 => "Int64",
+                                TypeCode.UInt64 => "UInt64",
+                                _ => throw new NotSupportedException($"Unsupported Neo primitive argument {pt}")
+                            };
+                            string cast = pt.IsEnum || pt == typeof(int) ? $"({realClsName})" : "";
+                            sb.AppendLine($"            {realClsName} {varName} = {cast}ILIntepreter.ReadNeo{reader}(__frameBase, ref __curPrim);");
                         }
                     }
                     else
@@ -463,7 +469,9 @@ namespace ILRuntime.Runtime.CLRBinding
             }
             else if (type.IsPrimitive || type.IsEnum)
             {
-                if (type == typeof(int) || type.IsEnum) sb.AppendLine("            if (__retDst != null) *(int*)__retDst = (int)result_of_this_method;");
+                if (type.IsEnum)
+                    type = Enum.GetUnderlyingType(type);
+                if (type == typeof(int)) sb.AppendLine("            if (__retDst != null) *(int*)__retDst = (int)result_of_this_method;");
                 else if (type == typeof(long)) sb.AppendLine("            if (__retDst != null) *(long*)__retDst = (long)result_of_this_method;");
                 else if (type == typeof(float)) sb.AppendLine("            if (__retDst != null) *(float*)__retDst = (float)result_of_this_method;");
                 else if (type == typeof(double)) sb.AppendLine("            if (__retDst != null) *(double*)__retDst = (double)result_of_this_method;");

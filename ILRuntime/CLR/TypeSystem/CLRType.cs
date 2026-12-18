@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 
 using ILRuntime.Mono.Cecil;
 using ILRuntime.CLR.Method;
+using ILRuntime.CLR.Utils;
 using ILRuntime.Reflection;
 using ILRuntime.Runtime.Enviorment;
 using ILRuntime.Runtime.Stack;
@@ -838,8 +839,7 @@ namespace ILRuntime.CLR.TypeSystem
 
             int idx = *(int*)src;
             object value = idx < 0 ? null : mStack[idx];
-            return value is Runtime.Intepreter.ILTypeInstance && !ft.IsInstanceOfType(value)
-                ? ILRuntime.CLR.Utils.Extensions.CheckCLRTypes(ft, value) : value;
+            return ft.ToNeoCLRReference(value);
         }
 #endif
 
@@ -868,6 +868,11 @@ namespace ILRuntime.CLR.TypeSystem
             if (fieldMapping == null)
                 InitializeFields();
 
+#if ENABLE_NEO_MODE
+            value = value is Runtime.Intepreter.ILTypeInstance
+                ? GetField(hash).FieldType.ToNeoCLRReference(value)
+                : Utils.Extensions.UnwrapNeoType(value);
+#endif
             if (!directSet)
             {
                 var setter = GetFieldSetter(hash);

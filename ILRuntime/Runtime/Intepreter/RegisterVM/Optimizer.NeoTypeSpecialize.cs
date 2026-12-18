@@ -960,14 +960,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             if (t == null)
                 return NeoPrimitiveTypeTag.I4;
 
-            if (t is ILType ilt && ilt.IsEnum)
-            {
-                var fts = ilt.FieldTypes;
-                if (fts != null && fts.Length > 0)
-                    t = fts[0];
-            }
-
-            var clr = t.TypeForCLR;
+            var clr = NeoEnumStorage(t).TypeForCLR;
             if (clr == typeof(bool) || clr == typeof(byte) || clr == typeof(sbyte)
                 || clr == typeof(short) || clr == typeof(ushort) || clr == typeof(char)
                 || clr == typeof(int))

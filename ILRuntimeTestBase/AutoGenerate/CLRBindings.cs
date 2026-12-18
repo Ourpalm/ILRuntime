@@ -157,6 +157,7 @@ namespace ILRuntime.Runtime.Generated
             System_Convert_Binding.Register(app);
             System_Collections_Generic_Dictionary_2_Int32_Int32_Binding.Register(app);
             System_Collections_Generic_Dictionary_2_Int32_Boolean_Binding.Register(app);
+            ILRuntimeTest_TestFramework_NeoInteropHost_Binding.Register(app);
             ILRuntimeTest_TestFramework_NeoStep13BInlinePrimitive_Binding.Register(app);
             ILRuntimeTest_TestFramework_NeoStep13BInlineWithReference_Binding.Register(app);
             ILRuntimeTest_TestFramework_NeoStep13cCLRHost_Binding.Register(app);

@@ -489,9 +489,8 @@ namespace ILRuntime.CLR.Method
                         ? interpreter.ReadAddress(*(int*)source, *(int*)(source + 4), pt.ElementType, mStack)
                         : interpreter.ReadValue(source, pt, mStack, argumentRefBase < 0 ? 0 : argumentRefBase + slot.RefOffset);
                     var argumentType = pt.IsByRef ? pt.ElementType : pt;
-                    if (param[i] is ILTypeInstance && argumentType is CLRType &&
-                        !argumentType.TypeForCLR.IsInstanceOfType(param[i]))
-                        param[i] = argumentType.TypeForCLR.CheckCLRTypes(param[i]);
+                    if (argumentType is CLRType && !argumentType.IsValueType)
+                        param[i] = argumentType.TypeForCLR.ToNeoCLRReference(param[i]);
                 }
                 try
                 {

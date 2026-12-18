@@ -255,6 +255,23 @@ namespace ILRuntime.CLR.Utils
             return result;
         }
 
+#if ENABLE_NEO_MODE
+        // Neo already materializes primitives and value types in their declared layout.
+        // Only interpreter references need the legacy CLR boundary conversion. Even
+        // assignable values (notably Type and object arguments) can be wrappers.
+        // Type unwrapping is independent of the destination. RealType also
+        // preserves logical Nullable types that have no native counterpart.
+        internal static object UnwrapNeoType(object value) =>
+            value is ILRuntimeWrapperType wrapper ? wrapper.RealType : value;
+
+        internal static object ToNeoCLRReference(this Type target, object value)
+        {
+            if (value is ILTypeInstance && target != typeof(ILTypeInstance))
+                return target.CheckCLRTypes(value);
+            return UnwrapNeoType(value);
+        }
+#endif
+
         public static object CheckCLRTypes(this Type pt, object obj)
         {
             var typeFlags = GetTypeFlags(pt);

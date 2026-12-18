@@ -138,15 +138,15 @@ namespace ILRuntime.Runtime.Intepreter
             throw new InvalidProgramException("Unsupported Neo array indirect load.");
         }
 
-        // Arrays cross CLR calls by identity. Store the adaptor when the array
-        // requires a CLR class or interface, including the adaptor's base type.
+        // Arrays cross CLR calls by identity, including object[]. Keep the
+        // interpreter's own ILTypeInstance[] storage in its original representation.
         static object NeoArrayReference(Array array, object value)
         {
-            if (value is ILTypeInstance instance && instance.CLRInstance is CrossBindingAdaptorType adaptor &&
-                !(array is ILTypeInstance[]) && array.GetType() != typeof(object[]))
-                return adaptor;
-            return value is ILRuntime.Reflection.ILRuntimeWrapperType wrapper && array is Type[]
-                ? wrapper.RealType : value;
+            if (!(value is ILTypeInstance))
+                return CLR.Utils.Extensions.UnwrapNeoType(value);
+            if (array is ILTypeInstance[])
+                return value;
+            return array.GetType().GetElementType().ToNeoCLRReference(value);
         }
 
         void StoreNeoArrayIndirect(Array array, int index, OpCodeREnum code,
@@ -297,13 +297,7 @@ namespace ILRuntime.Runtime.Intepreter
 
         static T ConvertNeoCLRReference<T>(object value)
         {
-            if (typeof(T) == typeof(Type) && value is ILRuntime.Reflection.ILRuntimeWrapperType)
-                value = ((ILRuntime.Reflection.ILRuntimeWrapperType)value).RealType;
-            // Like legacy bindings, expose the CLR adaptor even when the formal
-            // type already accepts the IL wrapper (e.g. System.Object).
-            if (value is ILTypeInstance && typeof(T) != typeof(ILTypeInstance))
-                value = typeof(T).CheckCLRTypes(value);
-            return (T)value;
+            return (T)typeof(T).ToNeoCLRReference(value);
         }
 
         static bool ReadNeoBranchCondition(byte* source, int size)
@@ -4211,8 +4205,6 @@ namespace ILRuntime.Runtime.Intepreter
                 else
                 {
                     object value = ReadValue(frameBase + ip->SrcOffset, t, mStack, frameRefBase + ip->Operand);
-                    if (value is ILTypeInstance && !t.TypeForCLR.IsInstanceOfType(value))
-                        value = t.TypeForCLR.CheckCLRTypes(value);
                     clrType.SetFieldValue(ip->Operand2, ref obj, value);
                     if (ip->Operand4 < 0 && clrType.IsValueType)
                         WriteAddress(objIndex, *(int*)(receiver + 4), clrType, obj, mStack);

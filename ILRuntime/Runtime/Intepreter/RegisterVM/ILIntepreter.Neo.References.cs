@@ -467,7 +467,7 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 CheckNeoArrayIndex(array, offset);
                 object stored = type.IsValueType && value is ILTypeInstance ilValue ? ilValue.Clone() :
-                    type.IsValueType ? RuntimeHelpers.GetObjectValue(value) : value;
+                    type.IsValueType ? RuntimeHelpers.GetObjectValue(value) : NeoArrayReference(array, value);
                 try { array.SetValue(stored, offset); }
                 catch (InvalidCastException) { throw new ArrayTypeMismatchException(); }
             }
@@ -552,6 +552,8 @@ namespace ILRuntime.Runtime.Intepreter
         {
             int index = *(int*)slot, offset = *(int*)(slot + 4);
             var type = AppDomain.GetType(typeof(T));
+            if (!typeof(T).IsValueType)
+                return ConvertNeoCLRReference<T>(ReadAddress(index, offset, type, refs));
             if (type is CLRType clr && NeoValueLayout.IsInlineValue(clr) && !clr.IsNeoNullable)
             {
                 ref byte address = ref ResolveNeoValueAddress(index, offset, clr.TotalPrimitiveSize,

@@ -20,11 +20,9 @@ namespace ILRuntimeTest.TestFramework
         [ILRuntime.Runtime.CLRBinding.SkipCLRBindingGeneration]
         public static object UnsubscribeFirst(object first, object second)
         {
-#if !ENABLE_NEO_MODE
-            // Legacy reflection passes the native Action backed by the adapter.
+            // Both interpreters expose the CLR delegate even for object parameters.
             first = ((Action)first).Target;
             second = ((Action)second).Target;
-#endif
             // SafeDelegate retains the original handle when cloning the first subscriber.
             var handle = (IDelegateAdapter)first;
             var head = handle.Clone();
