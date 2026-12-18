@@ -20,13 +20,16 @@ namespace ILRuntime.Hybrid
                 return method;
             }
 
-            var getter = Accessor(NeoExtraGetter, reflection.ILTypeInstanceType);
-            getter.Parameters.Add(new ParameterDefinition(module.TypeSystem.Object));
-            var processor = getter.Body.GetILProcessor();
-            processor.Emit(OpCodes.Ldarg_0);
-            processor.Emit(owner.IsValueType ? OpCodes.Unbox : OpCodes.Castclass, owner);
-            processor.Emit(OpCodes.Ldfld, extra);
-            processor.Emit(OpCodes.Ret);
+            if (extra != null)
+            {
+                var getter = Accessor(NeoExtraGetter, reflection.ILTypeInstanceType);
+                getter.Parameters.Add(new ParameterDefinition(module.TypeSystem.Object));
+                var processor = getter.Body.GetILProcessor();
+                processor.Emit(OpCodes.Ldarg_0);
+                processor.Emit(owner.IsValueType ? OpCodes.Unbox : OpCodes.Castclass, owner);
+                processor.Emit(OpCodes.Ldfld, extra);
+                processor.Emit(OpCodes.Ret);
+            }
 
             foreach (var item in info.Fields)
             {

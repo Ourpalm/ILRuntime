@@ -30,7 +30,7 @@ namespace ILRuntime.Hybrid
         List<KeyValuePair<TypeDefinition, Instruction>> baseCalls = new List<KeyValuePair<TypeDefinition, Instruction>>();
 
         const string ExtraFieldObjectFieldName = "___@extraFields";
-        const string ExtraFieldTypeFieldName = "___@extra_field_type";
+        internal const string ExtraFieldTypeFieldName = "___@extra_field_type";
         const string InitializedPatchHashFieldName = "___@initialized_patch_hash";
         const string InitializeGenericInstanceMethodName = "___@InitializeGenericInstance";
         const string InstantiateMethodName = "___@InstantiateExtraFieldObject";
@@ -895,6 +895,12 @@ namespace ILRuntime.Hybrid
                 type.Attributes ^= TypeAttributes.NotPublic;
             }
 
+#if ENABLE_NEO_MODE
+            staticGetter = staticSetter = null;
+            InjectNeoFields(info, ctx.IsGenericType ? ctx.DeclaringTypeGenericInstance : type, ctx.ExtraFieldsObject);
+            if (ctx.ExtraFieldsObject == null)
+                return;
+#endif
             bool isRoot = CheckIsRootClass(type, out var baseType);
 
 #if !ENABLE_NEO_MODE
@@ -916,10 +922,7 @@ namespace ILRuntime.Hybrid
             processor.Append(processor.Create(OpCodes.Ldfld, ctx.ExtraFieldsObject));
             processor.Append(processor.Create(OpCodes.Ret));
 
-#if ENABLE_NEO_MODE
-            staticGetter = staticSetter = null;
-            InjectNeoFields(info, ctx.IsGenericType ? ctx.DeclaringTypeGenericInstance : type, ctx.ExtraFieldsObject);
-#else
+#if !ENABLE_NEO_MODE
             bool hasStatic = CheckHasStatic(info);
             staticGetter = null;
             staticSetter = null;
@@ -955,11 +958,18 @@ namespace ILRuntime.Hybrid
             string extraTypeName = $"{ExtraFieldTypeFieldName}_{info.Index}";
             TypeInjectionContext ctx = new TypeInjectionContext();
             ctx.DeclaringType = info.Definition;
-            var fd = new FieldDefinition(extraObjName, FieldAttributes.Private, reflection.ILTypeInstanceType);
-            ctx.DeclaringType.Fields.Add(fd);
-            ctx.ExtraFieldsObject = fd;
+#if ENABLE_NEO_MODE
+            // initobj never runs a constructor hook. Adding an uninitializable reference
+            // and virtual members would also turn plain inline structs into boxed values.
+            if (!ctx.DeclaringType.IsValueType || ctx.DeclaringType.Methods.Any(m => m.IsConstructor && !m.IsStatic))
+#endif
+            {
+                var extra = new FieldDefinition(extraObjName, FieldAttributes.Private, reflection.ILTypeInstanceType);
+                ctx.DeclaringType.Fields.Add(extra);
+                ctx.ExtraFieldsObject = extra;
+            }
 
-            fd = new FieldDefinition(extraTypeName, FieldAttributes.Private | FieldAttributes.Static, reflection.ILTypeType);
+            var fd = new FieldDefinition(extraTypeName, FieldAttributes.Private | FieldAttributes.Static, reflection.ILTypeType);
             ctx.DeclaringType.Fields.Add(fd);
             ctx.ExtraFieldILType = fd;
 
@@ -969,7 +979,8 @@ namespace ILRuntime.Hybrid
                 ctx.DeclaringTypeGenericDefinition = new TypeDefinition(ctx.DeclaringType.Namespace, $"{ctx.DeclaringType.Name}__redirects", TypeAttributes.NotPublic, module.TypeSystem.Object);
                 module.Types.Add(ctx.DeclaringTypeGenericDefinition);
                 ctx.DeclaringTypeGenericInstance = ctx.DeclaringType.MakeGenericInstanceType(ctx.DeclaringType.GenericParameters.ToArray());
-                ctx.ExtraFieldsObject = new FieldReference(extraObjName, reflection.ILTypeInstanceType, ctx.DeclaringTypeGenericInstance);
+                if (ctx.ExtraFieldsObject != null)
+                    ctx.ExtraFieldsObject = new FieldReference(extraObjName, reflection.ILTypeInstanceType, ctx.DeclaringTypeGenericInstance);
                 ctx.ExtraFieldILTypeGenericInstance = new FieldReference(extraTypeName, reflection.ILTypeType, ctx.DeclaringTypeGenericInstance);
 
                 fd = new FieldDefinition(extraTypeName, FieldAttributes.Assembly | FieldAttributes.Static, reflection.ILTypeType);
@@ -991,26 +1002,18 @@ namespace ILRuntime.Hybrid
                 ctx.InitializeGenericInstance = new MethodReference(InitializeGenericInstanceMethodName, module.TypeSystem.Void, ctx.DeclaringTypeGenericInstance);
             }
 
-            MethodDefinition instantiateMethod = null;
-            if(CheckIsRootClass(info.Definition, out var baseType))
+            if (ctx.ExtraFieldsObject != null)
             {
-                ctx.IsRoot = true;
-                instantiateMethod = new MethodDefinition(InstantiateMethodName, MethodAttributes.Family | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Virtual, module.TypeSystem.Void);                
+                ctx.IsRoot = CheckIsRootClass(info.Definition, out _);
+                var attributes = MethodAttributes.Family | MethodAttributes.HideBySig | MethodAttributes.Virtual;
+                if (ctx.IsRoot) attributes |= MethodAttributes.NewSlot;
+                var instantiateMethod = new MethodDefinition(InstantiateMethodName, attributes, module.TypeSystem.Void);
+                ctx.DeclaringType.Methods.Add(instantiateMethod);
+                ctx.InstantiateMethod = ctx.IsGenericType
+                    ? new MethodReference(InstantiateMethodName, module.TypeSystem.Void, ctx.DeclaringTypeGenericInstance) { HasThis = true }
+                    : instantiateMethod;
+                InjectInstantiateMethodBody(ref ctx, instantiateMethod);
             }
-            else
-            {
-                ctx.IsRoot = false;
-                instantiateMethod = new MethodDefinition(InstantiateMethodName, MethodAttributes.Family | MethodAttributes.HideBySig | MethodAttributes.Virtual, module.TypeSystem.Void);
-            }
-            ctx.DeclaringType.Methods.Add(instantiateMethod);
-            if (ctx.IsGenericType)
-            {
-                ctx.InstantiateMethod = new MethodReference(InstantiateMethodName, module.TypeSystem.Void, ctx.DeclaringTypeGenericInstance);
-                ctx.InstantiateMethod.HasThis = true;
-            }
-            else
-                ctx.InstantiateMethod = instantiateMethod;
-            InjectInstantiateMethodBody(ref ctx, instantiateMethod);
 
             List<KeyValuePair<int, MethodRedirectionInjectionContext>> redirections = new List<KeyValuePair<int, MethodRedirectionInjectionContext>>();
             foreach (var i in info.Methods)

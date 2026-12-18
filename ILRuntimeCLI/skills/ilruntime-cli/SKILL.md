@@ -274,13 +274,13 @@ ilruntime-cli exec --help
 ilruntime-cli break add --help
 ```
 
-If the source alone does not explain a result, inspect the method's instructions. For NEO, look up how to trace call arguments and locate values in a frame.
+## Troubleshoot unexplained execution behavior
+
+If source code, live values and stepping still do not explain a result, use `disasm` to inspect the instructions the VM executes.
 
 ```sh
 ilruntime-cli disasm "Game.Player.Update"
 ilruntime-cli disasm "Game.Player.Update" --offset 10 --limit 5 --json
-ilruntime-cli call-map --help
-ilruntime-cli frame-layout --help
 ```
 
-Use the default one-instruction-per-line listing for reading. Pass the decimal index on the left to `call-map --instruction`. NEO displays frame byte offsets as `[fp, #N]`. Logical registers use `rN`. Use `--json` for raw operands and source locations, or `--pretty` for indented JSON.
+Check the header or JSON `data.mode`. Use `--json` for raw operands and source locations, or `--cil` to compare the original CIL. In NEO, `[fp, #N]` denotes a frame byte offset. For a suspected `ref` or `out` writeback problem, use `frame-layout` to locate the slot and `call-map --instruction N` with the decimal call index from the caller's default listing.

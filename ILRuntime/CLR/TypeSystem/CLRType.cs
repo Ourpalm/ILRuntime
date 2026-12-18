@@ -1013,8 +1013,8 @@ namespace ILRuntime.CLR.TypeSystem
             bool hasValueTypeBinder = ValueTypeBinder != null;
             bool forceIncludePrivate = hasValueTypeBinder || clrType.IsDefined(typeof(Other.ILRuntimeBlittableAttribute), false);
 #if ENABLE_NEO_MODE
-            forceIncludePrivate |= clrType.GetMethod(AssemblyInjector.NeoExtraGetter,
-                BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly) != null;
+            forceIncludePrivate |= fields.Any(field => field.IsStatic && field.DeclaringType == clrType &&
+                field.FieldType == typeof(ILType) && field.Name.StartsWith(AssemblyInjector.ExtraFieldTypeFieldName + "_", StringComparison.Ordinal));
 #endif
             if (hasValueTypeBinder)
             {

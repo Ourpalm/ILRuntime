@@ -194,7 +194,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 op.Operand4 = localInfos[srcReg].RefOffset;
                                 op.Operand2 = CacheNeoValueLayout(srcType, ref valueLayouts);
                             }
-                            if (localInfos[srcReg].IsRef)
+                            // A byref parameter already points into caller-owned storage.
+                            // Re-rooting a boxed local would redirect stobj to a private copy.
+                            if (localInfos[srcReg].IsRef && srcReg >= frame.ParamInfos.Length)
                             {
                                 // Keep the pointed-to owner alive independently of a
                                 // producer's scratch anchor when a ref local is copied.

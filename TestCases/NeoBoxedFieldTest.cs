@@ -6,6 +6,23 @@ namespace TestCases
 {
     static class NeoBoxedFieldTest
     {
+        static void BuildVector(bool first, out UnboundBenchmarkVector result)
+        {
+            result = default;
+            result = first ? new UnboundBenchmarkVector { X = 7 } : new UnboundBenchmarkVector { Y = 9 };
+        }
+
+        [SkipCLRBindingGeneration]
+        public static void BoxedOutAssignment()
+        {
+            BuildVector(true, out var value);
+            if (value.X != 7 || value.Y != 0)
+                throw new InvalidOperationException("Lost boxed out value on the first branch");
+            BuildVector(false, out value);
+            if (value.X != 0 || value.Y != 9)
+                throw new InvalidOperationException("Lost boxed out value on the second branch");
+        }
+
         sealed class Owner
         {
             public object Tag;
