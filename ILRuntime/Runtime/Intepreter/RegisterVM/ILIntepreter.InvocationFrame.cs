@@ -52,7 +52,7 @@ namespace ILRuntime.Runtime.Intepreter
                 // Compile before changing any runtime state: compilation can fail.
                 ref readonly var nf = ref method.CompiledFrame;
                 if (nf.NeoExecuteBody == null)
-                    throw new NotSupportedException($"Neo requires a compiled frame for {method}. A legacy opcode body cannot be invoked directly.");
+                    throw new NotSupportedException($"A compiled frame is required for {method}. A legacy opcode body cannot be invoked directly.");
 
                 InvocationFrame f;
                 f.intp = intp;
@@ -286,11 +286,11 @@ namespace ILRuntime.Runtime.Intepreter
                 ref readonly var cf = ref method.CompiledFrame;
                 if (nextParamIdx >= cf.ParamInfos.Length)
                     throw new InvalidOperationException(
-                        "Neo InvocationFrame: PushByRefSlot exceeds the target method's parameter count.");
+                        "PushByRefSlot exceeds the target method's parameter count.");
                 var refSlot = cf.ParamInfos[nextParamIdx];
                 if (refSlot.Size != 8 || !refSlot.IsRef)
                     throw new InvalidOperationException(
-                        "Neo InvocationFrame: parameter at position " + nextParamIdx +
+                        "Parameter at position " + nextParamIdx +
                         " is not a byref slot; verify the target IL method's signature has `ref T` / `out T` there.");
                 byte* pDst = frameBase + refSlot.Offset;
                 *(int*)pDst = objectIndex;
@@ -343,7 +343,7 @@ namespace ILRuntime.Runtime.Intepreter
                     // Boxed reads the mStack index and returns the boxed reference directly.
                     var retClrType = retType as ILRuntime.CLR.TypeSystem.CLRType;
                     if (retClrType == null)
-                        throw new NotSupportedException($"Neo InvocationFrame: unresolved CLR value type '{retType.FullName}'.");
+                        throw new NotSupportedException($"Unresolved CLR value type '{retType.FullName}'.");
                     if (retClrType.StructStorage == ILRuntime.CLR.TypeSystem.StructStorage.Inline)
                     {
                         var boxed = retClrType.CreateDefaultInstance();
@@ -470,7 +470,7 @@ namespace ILRuntime.Runtime.Intepreter
                         return boxedIdx >= 0 ? mStack[boxedIdx] : null;
                     }
                     throw new NotSupportedException(
-                        "Neo InvocationFrame: unresolved value type '" + paramType.FullName + "'.");
+                        "Unresolved value type '" + paramType.FullName + "'.");
                 }
 
                 int refIdx = *(int*)pSrc;
@@ -577,7 +577,7 @@ namespace ILRuntime.Runtime.Intepreter
                         }
                         return;
                     }
-                    throw new NotSupportedException("Neo InvocationFrame: value-type argument must be an ILTypeInstance.");
+                    throw new NotSupportedException("Value-type argument must be an ILTypeInstance.");
                 }
 
                 // Reference-type argument: park the object in the callee ref slot and
@@ -648,7 +648,7 @@ namespace ILRuntime.Runtime.Intepreter
                         else *(uint*)dst = ((UIntPtr)value).ToUInt32();
                         break;
                     }
-                    throw new NotSupportedException("Neo: unsupported primitive type " + clr.FullName);
+                    throw new NotSupportedException("Unsupported primitive type " + clr.FullName);
             }
         }
 
@@ -683,7 +683,7 @@ namespace ILRuntime.Runtime.Intepreter
                         return IntPtr.Size == 8 ? new IntPtr(*(long*)src) : new IntPtr(*(int*)src);
                     if (clr == typeof(UIntPtr))
                         return IntPtr.Size == 8 ? new UIntPtr(*(ulong*)src) : new UIntPtr(*(uint*)src);
-                    throw new NotSupportedException("Neo: unsupported primitive type " + clr.FullName);
+                    throw new NotSupportedException("Unsupported primitive type " + clr.FullName);
             }
         }
     }

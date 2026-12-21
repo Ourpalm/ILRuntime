@@ -56,7 +56,7 @@ namespace ILRuntime.Runtime.Debugger
             int offset = r.ReadInt32(), limit = r.ReadInt32(), index = r.ReadInt32();
             if (offset < 0 || limit <= 0) throw new ArgumentOutOfRangeException();
 #if !ENABLE_NEO_MODE
-            if (command != "disasm") throw new NotSupportedException(command + " requires NEO.");
+            if (command != "disasm") throw new NotSupportedException(command + " requires a compiled register frame.");
 #endif
             var m = ResolveMethod(input, compile);
             if (m.Compiling) throw new InvalidOperationException("Compilation in progress.");
@@ -159,7 +159,7 @@ namespace ILRuntime.Runtime.Debugger
                 default: throw new ArgumentException("Not a mapped call instruction: " + op.Code);
             }
             if (f.NeoCallParams == null || (uint)op.Operand >= f.NeoCallParams.Length)
-                throw new InvalidOperationException("Missing NEO call map.");
+                throw new InvalidOperationException("Missing call map.");
             var map = f.NeoCallParams[op.Operand];
             var target = service.AppDomain.NeoMethods[op.Operand2] ?? throw new MissingMethodException();
             var dl = map.DelegateLayout;

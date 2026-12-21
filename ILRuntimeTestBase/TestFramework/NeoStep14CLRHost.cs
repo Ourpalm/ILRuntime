@@ -176,8 +176,8 @@ namespace ILRuntimeTest.TestFramework
                     Equal(0, Count(stack, "ManagedStack"));
 
                     var failure = Capture(() => intp.Run(unsupported, null, null));
-                    if (!(failure is NotSupportedException) || !failure.Message.Contains("Neo ldtoken"))
-                        throw new Exception("Step14 fail-fast changed type", failure);
+                    if (!(failure is NotSupportedException) || !failure.Message.Contains("ldtoken"))
+                        throw new Exception("Unexpected exception for unsupported ldtoken", failure);
                     Equal(0, Count(stack, "Frames"));
                     Equal(0, Count(stack, "ManagedStack"));
 

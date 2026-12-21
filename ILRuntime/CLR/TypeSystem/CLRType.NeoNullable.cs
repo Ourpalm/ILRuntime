@@ -48,7 +48,7 @@ namespace ILRuntime.CLR.TypeSystem
         internal NullableLayout NeoNullableLayout => nullableLayout.Value;
 
         internal NotSupportedException UnsupportedNeoNullable(string scenario) =>
-            new NotSupportedException($"Neo does not support {FullName} in {scenario}.");
+            new NotSupportedException($"{FullName} is not supported in {scenario}.");
 
         internal CLRMethod BindNeoNullable(NeoNullableOperation operation)
         {

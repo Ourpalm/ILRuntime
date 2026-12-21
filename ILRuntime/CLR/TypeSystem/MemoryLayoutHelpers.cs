@@ -76,7 +76,7 @@ namespace ILRuntime.CLR.TypeSystem
                 else *(uint*)dst = Unsafe.ReadUnaligned<uint>(ref src);
                 return;
             }
-            throw new NotSupportedException($"Neo primitive read: unsupported type {fieldType.FullName}");
+            throw new NotSupportedException($"Primitive read: unsupported type {fieldType.FullName}");
         }
 
         public static void CopyPrimitiveFromNeoFrame(byte* src, ref byte dst, Type fieldType)
@@ -111,7 +111,7 @@ namespace ILRuntime.CLR.TypeSystem
                 Unsafe.WriteUnaligned(ref dst, Unsafe.ReadUnaligned<short>(ref *src));
                 return;
             }
-            throw new NotSupportedException($"Neo primitive write: unsupported type {fieldType.FullName}");
+            throw new NotSupportedException($"Primitive write: unsupported type {fieldType.FullName}");
         }
     }
 }

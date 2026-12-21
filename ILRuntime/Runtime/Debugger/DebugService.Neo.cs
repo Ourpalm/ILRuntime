@@ -66,7 +66,7 @@ namespace ILRuntime.Runtime.Debugger
             long key = ~address;
             var frame = interpreter.Stack.Frames.ToArray()[(int)(key >> 32)];
             if (!IsNeoFrame(frame))
-                throw new InvalidOperationException("Neo variable refers to a non-Neo frame.");
+                throw new InvalidOperationException("The variable belongs to an incompatible stack frame.");
             return ReadNeoVariable(interpreter, frame, unchecked((int)key), out _);
         }
 

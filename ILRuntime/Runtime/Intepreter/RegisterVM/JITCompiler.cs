@@ -239,7 +239,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             foreach (var clause in def.Body.ExceptionHandlers)
                 if (clause.HandlerType != Mono.Cecil.Cil.ExceptionHandlerType.Catch &&
                     clause.HandlerType != Mono.Cecil.Cil.ExceptionHandlerType.Finally)
-                    throw new NotSupportedException($"Neo method {method}: {clause.HandlerType} exception clause is not supported (Step 14).");
+                    throw new NotSupportedException($"The {clause.HandlerType} exception clause is not supported in {method}.");
 #endif
 #if DEBUG && !NO_PROFILER
             if (System.Threading.Thread.CurrentThread.ManagedThreadId == method.AppDomain.UnityMainThreadID)
@@ -662,7 +662,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 {
                     var slot = frame.LocalInfos[op.Register1];
                     if (slot.RefCount != 1 || slot.Size != 4)
-                        throw new InvalidProgramException($"Neo catch input is not a reference slot: {method}");
+                        throw new InvalidProgramException($"Catch input is not a reference slot: {method}");
                     handlers[op.Operand].ExceptionOffset = slot.Offset;
                     handlers[op.Operand].ExceptionRefOffset = slot.RefOffset;
                 }
@@ -1820,7 +1820,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 else
                                 {
                                     throw new InvalidOperationException(
-                                        "Neo Stfld_Value requires an Inline value type.");
+                                        "Stfld_Value requires an Inline value type.");
                                 }
                                 op.Operand = fieldPrimitiveSize;
                                 op.Operand2 = offset.PrimitiveOffset;

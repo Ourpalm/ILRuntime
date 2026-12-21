@@ -72,7 +72,7 @@ namespace ILRuntime.Runtime.Async
             {
                 owner = refs[index];
                 if (!(owner is ILIntepreter.NeoValueOwner) || offset != 0)
-                    throw new NotSupportedException("Expected a promoted Neo state machine.");
+                    throw new NotSupportedException("Expected a promoted state machine.");
             }
             else if (!start)
             {

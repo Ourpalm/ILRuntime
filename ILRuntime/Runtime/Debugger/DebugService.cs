@@ -142,16 +142,18 @@ namespace ILRuntime.Runtime.Debugger
                 if (frames[0].IsRegister)
                 {
                     var addr = frames[0].Address.Value;
-                    if (frames[0].Method.RegisterVMSymbols != null && frames[0].Method.RegisterVMSymbols.TryGetValue(addr, out vmSymbol))
+                    var currentMethod = frames[0].Method;
+                    if (currentMethod.RegisterVMSymbols != null && currentMethod.RegisterVMSymbols.TryGetValue(addr, out vmSymbol))
                         ins = vmSymbol.Instruction;
 #if ENABLE_NEO_MODE
-                    var neoBody = frames[0].Method.CompiledFrame.NeoExecuteBody;
+                    ref readonly var frame = ref currentMethod.CompiledFrame;
+                    var neoBody = frame.NeoExecuteBody;
                     if (neoBody != null && addr >= 0 && addr < neoBody.Length)
-                        sb.AppendLine(string.Format("{0}(JIT_{1:0000}:{2})", ins, addr, neoBody[addr]));
+                        sb.AppendLine($"{ins}(JIT_{addr:0000}:{neoBody[addr].ToString(currentMethod, frame)})");
                     else
 #endif
-                    if (frames[0].Method.BodyRegister != null && addr >= 0 && addr < frames[0].Method.BodyRegister.Length)
-                        sb.AppendLine(string.Format("{0}(JIT_{1:0000}:{2})", ins, addr, frames[0].Method.BodyRegister[addr]));
+                    if (currentMethod.BodyRegister != null && addr >= 0 && addr < currentMethod.BodyRegister.Length)
+                        sb.AppendLine($"{ins}(JIT_{addr:0000}:{currentMethod.BodyRegister[addr].ToString(currentMethod)})");
                 }
                 else if (frames[0].Method.Definition.Body.Instructions.Count > 0)
                 {

@@ -1149,7 +1149,7 @@ namespace ILRuntime.Runtime.Intepreter
 #if ENABLE_NEO_MODE
             // Neo delegates dispatch through InvokeNeoChain on InvokeILMethod call sites, so
             // this StackObject-based path is unreachable in Neo mode.
-            throw new NotSupportedException("Neo mode: DelegateAdapter.ILInvokeSub is not used; delegate dispatch goes through InvokeNeoChain.");
+            throw new NotSupportedException("DelegateAdapter.ILInvokeSub cannot be used for this delegate dispatch.");
 #else
             var ebp = esp;
             bool unhandled;

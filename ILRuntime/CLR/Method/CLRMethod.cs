@@ -317,7 +317,7 @@ namespace ILRuntime.CLR.Method
             get
             {
                 if (deferredNullableReturn != null)
-                    throw new NotSupportedException($"Neo does not support CLR return '{deferredNullableReturn}' in '{this}'.");
+                    throw new NotSupportedException($"Unsupported CLR return type '{deferredNullableReturn}' in '{this}'.");
                 return returnType;
             }
             private set => returnType = value;
@@ -394,7 +394,7 @@ namespace ILRuntime.CLR.Method
                         parameters.Add(appdomain.GetType(i.ParameterType));
                         continue;
                     }
-                    throw new NotSupportedException($"Neo does not support CLR parameter '{i.ParameterType}' in '{this}'.");
+                    throw new NotSupportedException($"Unsupported CLR parameter type '{i.ParameterType}' in '{this}'.");
                 }
 #endif
                 IType type = appdomain.GetType(i.ParameterType.FullName);
@@ -450,11 +450,11 @@ namespace ILRuntime.CLR.Method
         internal unsafe object Invoke(ILIntepreter interpreter, byte* targetBase, AutoList mStack, bool isNewObj, int argumentRefBase)
         {
             if (NullableBinding != null)
-                throw new NotSupportedException($"'{this}' requires Neo Nullable redirection.");
+                throw new NotSupportedException($"'{this}' requires Nullable redirection.");
             if (parameters == null) InitParameters();
             ValidateNeoNullableSignature();
             if (ReturnType.IsByRef)
-                throw new NotSupportedException("Neo CLR ref returns require a managed-pointer redirection; reflection cannot preserve their identity.");
+                throw new NotSupportedException("CLR ref returns require a managed-pointer redirection; reflection cannot preserve their identity.");
             int paramCount = ParameterCount;
             var layout = isNewObj ? (constructorLayout ??= new NeoReflectionLayout(this, true))
                                   : (callLayout ??= new NeoReflectionLayout(this, false));
@@ -725,7 +725,7 @@ namespace ILRuntime.CLR.Method
 #if ENABLE_NEO_MODE
                 if (genericArguments[i] is ILType && (FindClrNullable(def.ReturnType) != null ||
                     Array.Exists(def.GetParameters(), parameter => FindClrNullable(parameter.ParameterType) != null)))
-                    throw new NotSupportedException($"Neo cannot map '{genericArguments[i].FullName}' to a CLR Nullable signature in '{def}'.");
+                    throw new NotSupportedException($"Cannot map '{genericArguments[i].FullName}' to a CLR Nullable signature in '{def}'.");
                 p[i] = CLRType.GetClrGenericArgument(genericArguments[i]);
 #else
                 p[i] = genericArguments[i].TypeForCLR;

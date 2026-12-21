@@ -107,11 +107,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             case TypeCode.UInt32: kind = NeoStaticFieldKind.U4; break;
                             case TypeCode.Int64: kind = NeoStaticFieldKind.I8; break;
                             case TypeCode.UInt64: kind = NeoStaticFieldKind.U8; break;
-                            default: throw new NotSupportedException("Neo static enum underlying type is unsupported: " + clr);
+                            default: throw new NotSupportedException("Static enum underlying type is unsupported: " + clr);
                         }
                     }
                     else
-                        throw new NotSupportedException("Neo static primitive type is unsupported: " + fieldType);
+                        throw new NotSupportedException("Static primitive type is unsupported: " + fieldType);
                 }
             }
             else if (fieldType is ILType valueType && fieldType.IsValueType)

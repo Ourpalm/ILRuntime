@@ -50,7 +50,7 @@ namespace ILRuntime.Runtime.Enviorment
         internal static void UnsupportedStringConstructorNeo(ILIntepreter intp, byte* frameBase, AutoList mStack,
             CLRMethod method, bool isNewObj, byte* retDst, int retRefBase)
         {
-            throw new NotSupportedException("Neo string constructor overload is not supported: " + method);
+            throw new NotSupportedException("Unsupported string constructor overload: " + method);
         }
 
         internal static void NullableConstructorNeo(ILIntepreter intp, byte* frame, AutoList refs,
@@ -1988,7 +1988,7 @@ namespace ILRuntime.Runtime.Enviorment
                 var boxed = new ILEnumTypeInstance(logical.ILType) { Boxed = true };
                 long bits = value;
                 if (!BitConverter.IsLittleEndian)
-                    throw new PlatformNotSupportedException("Neo enum conversion requires little-endian storage.");
+                    throw new PlatformNotSupportedException("Enum conversion requires little-endian storage.");
                 fixed (byte* data = boxed.Primitives)
                     Unsafe.CopyBlockUnaligned(data, &bits, (uint)boxed.Primitives.Length);
                 result = boxed;
@@ -2078,7 +2078,7 @@ namespace ILRuntime.Runtime.Enviorment
             if (bytes.Length == 0 || bytes.Length < count)
                 throw new ArgumentException($"Invalid array initializer {field.FullName}.");
             if (!BitConverter.IsLittleEndian)
-                throw new PlatformNotSupportedException("Neo array initialization requires little-endian storage.");
+                throw new PlatformNotSupportedException("Array initialization requires little-endian storage.");
             Buffer.BlockCopy(bytes, 0, array, 0, count);
         }
 

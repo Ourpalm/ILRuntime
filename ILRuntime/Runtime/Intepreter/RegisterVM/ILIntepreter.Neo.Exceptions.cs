@@ -90,7 +90,7 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 for (int i = catches.Count - 1; i >= 0; i--)
                     if (InHandler(catches[i].Handler, address)) return catches[i].Exception;
-                throw new InvalidProgramException("Neo rethrow outside an active catch handler.");
+                throw new InvalidProgramException("Rethrow outside an active catch handler.");
             }
 
             int Transfer(int address, int target, ExceptionHandler handler, ExceptionDispatchInfo exception)
@@ -134,7 +134,7 @@ namespace ILRuntime.Runtime.Intepreter
             public int EndFinally(int address)
             {
                 if (pending.Count == 0 || !InHandler(pending[pending.Count - 1].Running, address))
-                    throw new InvalidProgramException("Neo endfinally without an active continuation.");
+                    throw new InvalidProgramException("Endfinally without an active continuation.");
                 return Advance(pending[pending.Count - 1]);
             }
         }

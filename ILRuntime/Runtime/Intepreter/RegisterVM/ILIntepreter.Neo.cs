@@ -30,7 +30,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (index < 0 || index >= mStack.Count || mStack[index] == null)
                 throw new NullReferenceException();
             if (!(mStack[index] is Array array) || array.Rank != 1)
-                throw new InvalidProgramException("Neo array opcode requires a single-dimensional array.");
+                throw new InvalidProgramException("Array opcode requires a single-dimensional array.");
             return array;
         }
 
@@ -135,7 +135,7 @@ namespace ILRuntime.Runtime.Intepreter
                     WriteNeoCLRReference(dst, mStack, refIndex, value);
                     return;
             }
-            throw new InvalidProgramException("Unsupported Neo array indirect load.");
+            throw new InvalidProgramException("Unsupported array indirect load.");
         }
 
         // Arrays cross CLR calls by identity, including object[]. Keep the
@@ -446,7 +446,7 @@ namespace ILRuntime.Runtime.Intepreter
                 return true;
             }
 
-            throw new NotImplementedException("Unknown method type in Neo mode.");
+            throw new NotImplementedException("Unknown method type.");
         }
 
         internal static void CommitNeoReferenceResult(byte* destination, AutoList stack, int referenceIndex, object value)
@@ -673,7 +673,7 @@ namespace ILRuntime.Runtime.Intepreter
                     }
                 }
                 else
-                    throw new NotSupportedException("Neo Newobj has an unsupported value-type constructor.");
+                    throw new NotSupportedException("Newobj has an unsupported value-type constructor.");
 
                 CopyNeoValue(map.NewobjLayout, value, refs, valueRefBase,
                     destination, refs, destinationRefBase, copyBoxes: false);
@@ -788,7 +788,7 @@ namespace ILRuntime.Runtime.Intepreter
                 // CLR value type return. Dispatch by StructStorage.
                 var retClrType = retType as ILRuntime.CLR.TypeSystem.CLRType;
                 if (retClrType == null)
-                    throw new NotSupportedException($"Neo CLR value-type return: unresolved '{retType.FullName}'.");
+                    throw new NotSupportedException($"CLR value-type return: unresolved '{retType.FullName}'.");
                 if (retClrType.StructStorage == ILRuntime.CLR.TypeSystem.StructStorage.Inline)
                 {
                     CopyBoxedClrObjectToFrameStatic(res, retClrType, retDstPtr, mStack, targetRetRefBase);
@@ -814,11 +814,11 @@ namespace ILRuntime.Runtime.Intepreter
             int thisArgOffset = (int)((uint)ip->Operand4 >> 16);
             int thisIdx = *(int*)(targetBase + thisArgOffset);
             if (thisIdx < 0 || thisIdx >= mStack.Count)
-                throw new NullReferenceException("Neo callvirt this is null.");
+                throw new NullReferenceException();
 
             object thisObj = mStack[thisIdx];
             if (thisObj == null)
-                throw new NullReferenceException("Neo callvirt this is null.");
+                throw new NullReferenceException();
 
             return thisObj;
         }
@@ -832,21 +832,21 @@ namespace ILRuntime.Runtime.Intepreter
                 if (slot == 0xffff)
                 {
                     if (!instance.Type.TryGetNeoVTableSlot(declaredMethod, out slot))
-                        throw new MissingMethodException(string.Format("Neo callvirt cannot resolve VTable slot for {0} on {1}.", declaredMethod, instance.Type.FullName));
+                        throw new MissingMethodException(string.Format("Cannot resolve VTable slot for {0} on {1}.", declaredMethod, instance.Type.FullName));
                 }
 
                 var vtable = instance.Type.NeoVTable;
                 if (slot < 0 || slot >= vtable.Length)
-                    throw new MissingMethodException(string.Format("Neo callvirt VTable slot {0} is missing on {1}.", slot, instance.Type.FullName));
+                    throw new MissingMethodException(string.Format("Callvirt VTable slot {0} is missing on {1}.", slot, instance.Type.FullName));
 
                 IMethod actual = vtable[slot];
                 if (actual == null)
-                    throw new MissingMethodException(string.Format("Neo callvirt VTable slot {0} is null on {1}.", slot, instance.Type.FullName));
+                    throw new MissingMethodException(string.Format("Callvirt VTable slot {0} is null on {1}.", slot, instance.Type.FullName));
 
                 return actual;
             }
 
-            throw new InvalidOperationException(string.Format("Neo Callvirt_IL requires ILTypeInstance this, got {0}.", thisObj.GetType().FullName));
+            throw new InvalidOperationException(string.Format("Virtual call requires an ILTypeInstance receiver, got {0}.", thisObj.GetType().FullName));
         }
 
         static CLRMethod ResolveNeoCallvirtCLRTarget(OpCodeR* ip, IMethod declaredMethod, byte* targetBase, AutoList mStack)
@@ -855,7 +855,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (declaredMethod is CLRMethod clrMethod)
                 return clrMethod;
 
-            throw new InvalidOperationException(string.Format("Neo Callvirt_CLR requires CLRMethod, got {0}.", declaredMethod));
+            throw new InvalidOperationException(string.Format("Virtual call requires a CLRMethod, got {0}.", declaredMethod));
         }
 
         static IMethod ResolveNeoGenericCallvirtTarget(OpCodeR* ip, IMethod declaredMethod, byte* targetBase, AutoList mStack)
@@ -876,7 +876,7 @@ namespace ILRuntime.Runtime.Intepreter
                 {
                     if (!instance.Type.TryGetNeoInterfaceOffset(declaringIL, out int baseSlot))
                         throw new MissingMethodException(string.Format(
-                            "Neo callvirt: type {0} does not implement interface {1}.",
+                            "Type {0} does not implement interface {1}.",
                             instance.Type.FullName, declaringIL.FullName));
 
                     int methodSlot = ip->Operand4 & 0xffff;
@@ -885,7 +885,7 @@ namespace ILRuntime.Runtime.Intepreter
                         // 兜底：lowering 期没查到 slot（不应发生），运行时补查
                         if (!declaringIL.TryGetInterfaceMethodSlot(declaredMethod, out methodSlot))
                             throw new MissingMethodException(string.Format(
-                                "Neo callvirt: interface {0} does not contain method {1}.",
+                                "Interface {0} does not contain method {1}.",
                                 declaringIL.FullName, declaredMethod));
                     }
 
@@ -893,12 +893,12 @@ namespace ILRuntime.Runtime.Intepreter
                     var vtable = instance.Type.NeoVTable;
                     if (actualSlot < 0 || actualSlot >= vtable.Length)
                         throw new MissingMethodException(string.Format(
-                            "Neo callvirt: interface slot {0} out of range on {1}.",
+                            "Interface slot {0} out of range on {1}.",
                             actualSlot, instance.Type.FullName));
                     IMethod actual = vtable[actualSlot];
                     if (actual == null)
                         throw new MissingMethodException(string.Format(
-                            "Neo callvirt: interface slot {0} is null on {1}.",
+                            "Interface slot {0} is null on {1}.",
                             actualSlot, instance.Type.FullName));
                     return actual;
                 }
@@ -908,7 +908,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (declaredMethod is CLRMethod)
                 return declaredMethod;
 
-            throw new InvalidOperationException(string.Format("Neo generic callvirt cannot dispatch non-IL object {0} to {1}.", thisObj.GetType().FullName, declaredMethod));
+            throw new InvalidOperationException(string.Format("Generic callvirt cannot dispatch non-IL object {0} to {1}.", thisObj.GetType().FullName, declaredMethod));
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -939,7 +939,7 @@ namespace ILRuntime.Runtime.Intepreter
             var t = AppDomain.GetType(owner.GetType()) as CLRType;
 #if DEBUG
             if (t == null)
-                throw new TypeLoadException("Neo indirect CLR owner type could not be resolved.");
+                throw new TypeLoadException("Indirect CLR owner type could not be resolved.");
 #endif
             return t;
         }
@@ -987,13 +987,10 @@ namespace ILRuntime.Runtime.Intepreter
                 objectIndex = *(int*)receiverSlot;
             }
             if (objectIndex < 0 || objectIndex >= mStack.Count)
-                throw new NullReferenceException(
-                    string.Format("Neo field receiver mStack index {0} is out of range [0,{1}).",
-                        objectIndex, mStack.Count));
+                throw new NullReferenceException();
             owner = mStack[objectIndex];
             if (owner == null)
-                throw new NullReferenceException(
-                    string.Format("Neo field receiver mStack index {0} contains null.", objectIndex));
+                throw new NullReferenceException();
             ilOwner = owner as ILTypeInstance;
             if (ilOwner != null || owner is NeoValueOwner)
                 return;
@@ -1051,12 +1048,12 @@ namespace ILRuntime.Runtime.Intepreter
                 return;
 #if DEBUG
             if (objectIndex < 0 || objectIndex >= mStack.Count)
-                throw new NullReferenceException("Neo indirect reference is null.");
+                throw new NullReferenceException();
 #endif
             owner = mStack[objectIndex];
 #if DEBUG
             if (owner == null)
-                throw new NullReferenceException("Neo indirect reference is null.");
+                throw new NullReferenceException();
 #endif
             ilOwner = owner as ILTypeInstance;
             if (ilOwner != null || owner is NeoValueOwner)
@@ -1093,7 +1090,7 @@ namespace ILRuntime.Runtime.Intepreter
                 case NeoStaticFieldKind.U8: Unsafe.WriteUnaligned(ref dst, Unsafe.ReadUnaligned<ulong>(ref src)); break;
                 case NeoStaticFieldKind.R4: Unsafe.WriteUnaligned(ref dst, Unsafe.ReadUnaligned<float>(ref src)); break;
                 case NeoStaticFieldKind.R8: Unsafe.WriteUnaligned(ref dst, Unsafe.ReadUnaligned<double>(ref src)); break;
-                default: throw new InvalidOperationException("Neo static field is not primitive.");
+                default: throw new InvalidOperationException("Static field is not primitive.");
             }
         }
 
@@ -1113,7 +1110,7 @@ namespace ILRuntime.Runtime.Intepreter
                 case NeoStaticFieldKind.U8: Unsafe.WriteUnaligned(ref dst, Unsafe.ReadUnaligned<ulong>(ref src)); break;
                 case NeoStaticFieldKind.R4: Unsafe.WriteUnaligned(ref dst, Unsafe.ReadUnaligned<float>(ref src)); break;
                 case NeoStaticFieldKind.R8: Unsafe.WriteUnaligned(ref dst, Unsafe.ReadUnaligned<double>(ref src)); break;
-                default: throw new InvalidOperationException("Neo static field is not primitive.");
+                default: throw new InvalidOperationException("Static field is not primitive.");
             }
         }
 
@@ -1335,7 +1332,7 @@ namespace ILRuntime.Runtime.Intepreter
                             case OpCodeREnum.CheckCallReceiver:
                                 srcIdx = *(int*)(frameBase + ip->DstOffset);
                                 if ((uint)srcIdx >= (uint)mStack.Count || mStack[srcIdx] == null)
-                                    throw new NullReferenceException("Neo callvirt this is null.");
+                                    throw new NullReferenceException();
                                 break;
                             case OpCodeREnum.Throw:
                                 srcIdx = *(int*)(frameBase + ip->DstOffset);
@@ -1343,7 +1340,7 @@ namespace ILRuntime.Runtime.Intepreter
                                     ? new NullReferenceException() : (Exception)mStack[srcIdx];
                             case OpCodeREnum.Rethrow:
                                 if (exceptionState == null)
-                                    throw new InvalidProgramException("Neo rethrow outside catch.");
+                                    throw new InvalidProgramException("Rethrow outside catch.");
                                 exceptionState.Rethrow((int)(ip - ptr)).Throw();
                                 break;
                             case OpCodeREnum.Leave:
@@ -1362,7 +1359,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 continue;
                             case OpCodeREnum.Endfinally:
                                 if (exceptionState == null)
-                                    throw new InvalidProgramException("Neo endfinally outside finally.");
+                                    throw new InvalidProgramException("Endfinally outside finally.");
                                 int resume = exceptionState.EndFinally((int)(ip - ptr));
                                 if (resume < 0)
                                 {
@@ -1723,7 +1720,7 @@ namespace ILRuntime.Runtime.Intepreter
                                         _ => throw new MissingMethodException()
                                     };
                                 else
-                                    throw new NotSupportedException($"Unsupported Neo ldtoken kind {ip->Operand} for token {ip->Operand2}.");
+                                    throw new NotSupportedException($"Unsupported ldtoken kind {ip->Operand} for token {ip->Operand2}.");
                                 CommitNeoReferenceResult(frameBase + ip->DstOffset, mStack, frameRefBase + ip->Operand3,
                                     token);
                                 break;
@@ -2806,7 +2803,7 @@ namespace ILRuntime.Runtime.Intepreter
 
                                     ilType = targetMethod.DeclearingType as ILType;
                                     if (ilType == null)
-                                        throw new NotSupportedException("Neo Newobj has an unsupported declaring type.");
+                                        throw new NotSupportedException("Newobj has an unsupported declaring type.");
                                     dstRefOffset = ip->Operand3;
                                     int newobjDstIdx = frameRefBase + dstRefOffset;
 
@@ -2949,7 +2946,7 @@ namespace ILRuntime.Runtime.Intepreter
                                     int refOffset = *(int*)(frameBase + ip->DstOffset + 4);
                                     int frameOffset = (int)(frameBase - stackBase);
                                     if (refIndex == -1 && refOffset >= frameOffset)
-                                        throw new InvalidProgramException("Neo cannot return a managed pointer to the retiring frame.");
+                                        throw new InvalidProgramException("Cannot return a managed pointer to the retiring frame.");
                                     else if (retDst != null && refIndex >= frameRefBase)
                                     {
                                         mStack[retRefBase] = mStack[refIndex];
@@ -3081,7 +3078,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 ExecuteNeoUnbox(ip, frameBase, frameRefBase, mStack);
                                 break;
                             default:
-                                throw new NotImplementedException(string.Format("Neo: opcode {0} not yet implemented (Step 6)", code));
+                                throw new NotImplementedException(string.Format("Opcode {0} is not implemented.", code));
                         }
                         ip++;
                     }
@@ -3111,7 +3108,7 @@ namespace ILRuntime.Runtime.Intepreter
         Return:
             // Unwind: pop frame, truncate mStack back to entry baseline.
             if (stack.Frames.Count != frameDepth)
-                throw new InvalidOperationException("Neo stack depth changed before return.");
+                throw new InvalidOperationException("Stack depth changed before return.");
             stack.Frames.DropTop();
             if (mStack.Count > frameRefBase)
             {
@@ -3151,7 +3148,7 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 clrType = t as CLRType;
                 if (clrType == null)
-                    throw new TypeLoadException("Neo Ldsfld static declaring type could not be resolved.");
+                    throw new TypeLoadException("Ldsfld static declaring type could not be resolved.");
                 dstIdx = frameRefBase + (ushort)ip->Register2;
                 clrType.CopyStaticFieldToNeoFrame(
                     ip->Operand3, this, frameBase + ip->DstOffset, dstIdx, mStack);
@@ -3209,7 +3206,7 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 clrType = t as CLRType;
                 if (clrType == null)
-                    throw new TypeLoadException("Neo Stsfld static declaring type could not be resolved.");
+                    throw new TypeLoadException("Stsfld static declaring type could not be resolved.");
                 clrType.AssignStaticFieldFromNeoFrame(
                     ip->Operand3, this, frameBase + ip->SrcOffset, mStack);
                 return;
@@ -3260,7 +3257,7 @@ namespace ILRuntime.Runtime.Intepreter
             t = AppDomain.GetType(ip->Operand);
 #if DEBUG
             if (t == null)
-                throw new TypeLoadException("Neo Ldsflda field type could not be resolved.");
+                throw new TypeLoadException("Ldsflda field type could not be resolved.");
 #endif
 
             ilType = AppDomain.GetType(ip->Operand3) as ILType;
@@ -3548,7 +3545,7 @@ namespace ILRuntime.Runtime.Intepreter
                 srcIdx = Unsafe.ReadUnaligned<int>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
 #if DEBUG
                 if (srcIdx < -1 || srcIdx >= mStack.Count)
-                    throw new NullReferenceException("Neo indirect reference target is invalid.");
+                    throw new NullReferenceException();
 #endif
                 obj = srcIdx >= 0 ? mStack[srcIdx] : null;
             }
@@ -3774,7 +3771,7 @@ namespace ILRuntime.Runtime.Intepreter
             srcIdx = *(int*)(frameBase + ip->SrcOffset);
 #if DEBUG
             if (srcIdx < -1 || srcIdx >= mStack.Count)
-                throw new NullReferenceException("Neo indirect reference value is invalid.");
+                throw new NullReferenceException();
 #endif
             if (objIndex == -1)
             {
@@ -3809,7 +3806,7 @@ namespace ILRuntime.Runtime.Intepreter
             int sz, dstIdx;
             t = AppDomain.GetType(ip->Operand);
             if (t == null)
-                throw new TypeLoadException("Neo newarr element type could not be resolved.");
+                throw new TypeLoadException("Newarr element type could not be resolved.");
             sz = *(int*)(frameBase + ip->SrcOffset);
             if (sz < 0)
                 throw new OverflowException();
@@ -3931,7 +3928,7 @@ namespace ILRuntime.Runtime.Intepreter
             srcIdx = *(int*)(frameBase + ip->OperandOffset);
             if (srcIdx >= mStack.Count)
                 throw new InvalidProgramException(string.Format(
-                    "Neo stelem.ref source index {0} exceeds mStack count {1}.",
+                    "Stelem.ref source index {0} exceeds mStack count {1}.",
                     srcIdx, mStack.Count));
             otherObject = srcIdx < 0 ? null : mStack[srcIdx];
             array = (object[])mStack[objIndex];
@@ -3962,7 +3959,7 @@ namespace ILRuntime.Runtime.Intepreter
                 srcIdx = *(int*)(frameBase + ip->OperandOffset);
                 if (srcIdx >= mStack.Count)
                     throw new InvalidProgramException(string.Format(
-                        "Neo stelem.ref source index {0} exceeds mStack count {1}.", srcIdx, mStack.Count));
+                        "Stelem.ref source index {0} exceeds mStack count {1}.", srcIdx, mStack.Count));
                 otherObject = srcIdx < 0 ? null : mStack[srcIdx];
                 ((object[])array)[sz] = NeoArrayReference(array, otherObject);
             }
@@ -4093,7 +4090,7 @@ namespace ILRuntime.Runtime.Intepreter
                 // CLR value type Box. Dispatch by StructStorage classification.
                 clrType = t as CLRType;
                 if (clrType == null)
-                    throw new NotImplementedException("Neo Box on non-IL, non-CLRType target.");
+                    throw new NotImplementedException("Box on non-IL, non-CLRType target.");
                 if (clrType.IsPrimitive)
                 {
                     obj = ReadNeoPrimitive(frameBase + ip->SrcOffset, clrType);
@@ -4511,7 +4508,7 @@ namespace ILRuntime.Runtime.Intepreter
                 srcIdx = frameRefBase + (ip->Operand4 - 1) + ip->Operand3;
                 if (srcIdx < 0 || srcIdx >= mStack.Count)
                     throw new InvalidProgramException(
-                        string.Format("Neo Ldfld_Ref inline mStack index {0} is out of range [0,{1}).",
+                        string.Format("Ldfld_Ref inline mStack index {0} is out of range [0,{1}).",
                             srcIdx, mStack.Count));
                 obj = mStack[srcIdx];
             }
@@ -4528,7 +4525,7 @@ namespace ILRuntime.Runtime.Intepreter
                     srcIdx = FrameReferenceIndex(dstIdx) + ip->Operand3;
                     if (srcIdx < 0 || srcIdx >= mStack.Count)
                         throw new InvalidProgramException(
-                            string.Format("Neo Ldfld_Ref frame mStack index {0} is out of range [0,{1}).",
+                            string.Format("Ldfld_Ref frame mStack index {0} is out of range [0,{1}).",
                                 srcIdx, mStack.Count));
                     obj = mStack[srcIdx];
                 }
@@ -4562,7 +4559,7 @@ namespace ILRuntime.Runtime.Intepreter
             dstIdx += frameRefBase;
             if (dstIdx < 0 || dstIdx >= mStack.Count)
                 throw new InvalidProgramException(
-                    string.Format("Neo Ldfld_Ref destination mStack index {0} is out of range [0,{1}).",
+                    string.Format("Ldfld_Ref destination mStack index {0} is out of range [0,{1}).",
                         dstIdx, mStack.Count));
             mStack[dstIdx] = obj;
             *(int*)(frameBase + ip->DstOffset) = obj != null ? dstIdx : -1;
@@ -4887,7 +4884,7 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 if (srcIdx >= mStack.Count)
                     throw new InvalidProgramException(
-                        string.Format("Neo Stfld_Ref source mStack index {0} is out of range [0,{1}).",
+                        string.Format("Stfld_Ref source mStack index {0} is out of range [0,{1}).",
                             srcIdx, mStack.Count));
                 srcObj = mStack[srcIdx];
             }
@@ -4899,7 +4896,7 @@ namespace ILRuntime.Runtime.Intepreter
                 dstIdx = frameRefBase + (ip->Operand4 - 1) + ip->Operand3;
                 if (dstIdx < 0 || dstIdx >= mStack.Count)
                     throw new InvalidProgramException(
-                        string.Format("Neo Stfld_Ref inline destination mStack index {0} is out of range [0,{1}).",
+                        string.Format("Stfld_Ref inline destination mStack index {0} is out of range [0,{1}).",
                             dstIdx, mStack.Count));
                 mStack[dstIdx] = srcObj;
                 *(int*)(frameBase + ip->DstOffset + ip->Operand2) =
@@ -5225,7 +5222,7 @@ namespace ILRuntime.Runtime.Intepreter
                 // CLR value type Unbox / Unbox_Any. Dispatch by StructStorage classification.
                 clrType = t as CLRType;
                 if (clrType == null)
-                    throw new NotImplementedException("Neo Unbox on non-IL, non-CLRType target.");
+                    throw new NotImplementedException("Unbox on non-IL, non-CLRType target.");
                 // Type check: the boxed CLR object must be assignable to the requested type.
                 var enumValue = obj as ILEnumTypeInstance;
                 if (enumValue != null && enumValue.Type.FieldTypes[0] == clrType)

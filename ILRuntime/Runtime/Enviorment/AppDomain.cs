@@ -366,7 +366,7 @@ namespace ILRuntime.Runtime.Enviorment
             defaultJITFlags = ILRuntimeJITFlags.JITNeo | ILRuntimeJITFlags.JITImmediately;            
 #else
             if ((defaultJITFlags & ILRuntimeJITFlags.JITNeo) != 0)
-                throw new NotSupportedException("Cannot use JITNeo flag without ENABLE_NEO_MODE macro.");
+                throw new NotSupportedException("The requested JIT mode is disabled in this build.");
 #endif
             this.defaultJITFlags = defaultJITFlags;
         }
@@ -1644,7 +1644,7 @@ namespace ILRuntime.Runtime.Enviorment
             if (!underlying.IsValueType || underlying.IsByRef || underlying is CLRType { IsNeoNullable: true } ||
                 underlying == VoidType || underlying.HasGenericParameter ||
                 underlying is CLRType clr && clr.TypeForCLR.IsByRefLike)
-                throw new NotSupportedException($"'{underlying.FullName}' cannot be used as the underlying type of Neo Nullable<T>.");
+                throw new NotSupportedException($"'{underlying.FullName}' cannot be used as the underlying type of Nullable<T>.");
 
             lock (neoNullableTypes)
             {

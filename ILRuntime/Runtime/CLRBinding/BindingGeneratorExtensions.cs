@@ -170,7 +170,7 @@ namespace ILRuntime.Runtime.CLRBinding
                                 TypeCode.UInt32 => "UInt32",
                                 TypeCode.Int64 => "Int64",
                                 TypeCode.UInt64 => "UInt64",
-                                _ => throw new NotSupportedException($"Unsupported Neo primitive argument {pt}")
+                                _ => throw new NotSupportedException($"Unsupported primitive argument {pt}")
                             };
                             string cast = pt.IsEnum || pt == typeof(int) ? $"({realClsName})" : "";
                             sb.AppendLine($"            {realClsName} {varName} = {cast}ILIntepreter.ReadNeo{reader}(__frameBase, ref __curPrim);");

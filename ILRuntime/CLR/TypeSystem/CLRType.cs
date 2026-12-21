@@ -773,7 +773,7 @@ namespace ILRuntime.CLR.TypeSystem
                 // CLR value type field. Dispatch by StructStorage.
                 var fieldClrType = appdomain.GetType(ft) as CLRType;
                 if (fieldClrType == null)
-                    throw new NotSupportedException($"Neo CopyFieldToNeoFrame: unresolved CLR value type '{ft.FullName}'.");
+                    throw new NotSupportedException($"Could not resolve CLR value type '{ft.FullName}' when reading a field.");
                 if (fieldClrType.StructStorage == StructStorage.Inline)
                 {
                     // Frame-uniform Inline copy via reflection-driven per-field walk.
@@ -820,7 +820,7 @@ namespace ILRuntime.CLR.TypeSystem
             {
                 var fieldClrType = appdomain.GetType(ft) as CLRType;
                 if (fieldClrType == null)
-                    throw new NotSupportedException($"Neo AssignFieldFromNeoFrame: unresolved CLR value type '{ft.FullName}'.");
+                    throw new NotSupportedException($"Could not resolve CLR value type '{ft.FullName}' when writing a field.");
                 if (fieldClrType.StructStorage == StructStorage.Inline)
                 {
                     var boxed = fieldClrType.CreateDefaultInstance();

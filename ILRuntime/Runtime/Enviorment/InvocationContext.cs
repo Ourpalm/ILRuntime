@@ -637,12 +637,12 @@ namespace ILRuntime.Runtime.Enviorment
         // outside #if guards) resolve. They must never be reached at runtime under Neo.
         internal static unsafe StackObject* PushValueTypeSub<T>(ref T obj, StackObject* esp, AppDomain domain, ILIntepreter intp, AutoList mStack, bool useRegister)
         {
-            throw new NotSupportedException("Neo mode: PushValueTypeSub is a StackObject legacy path and must not be reached.");
+            throw new NotSupportedException("PushValueTypeSub is a StackObject legacy path and must not be reached.");
         }
 
         internal static unsafe T ReadValueTypeSub<T>(StackObject* val, AppDomain domain, ILIntepreter intp, AutoList mStack)
         {
-            throw new NotSupportedException("Neo mode: ReadValueTypeSub is a StackObject legacy path and must not be reached.");
+            throw new NotSupportedException("ReadValueTypeSub is a StackObject legacy path and must not be reached.");
         }
     }
 #else

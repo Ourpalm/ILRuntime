@@ -76,7 +76,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         {
             if (frame.TotalStructSize > ushort.MaxValue)
             {
-                throw new NotSupportedException(string.Format("Neo frame primitive size {0} exceeds maximum byte offset {1}.", frame.TotalStructSize, ushort.MaxValue));
+                throw new NotSupportedException(string.Format("Frame primitive size {0} exceeds maximum byte offset {1}.", frame.TotalStructSize, ushort.MaxValue));
             }
 
             var localIsRef = frame.LocalIsReference;
@@ -851,7 +851,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             }
 
                             if (foundPushes != pushCnt)
-                                throw new Exception("Neo lowering could not find expected Push instructions for Call/Newobj.");
+                                throw new Exception("Could not find the expected Push instructions for Call/Newobj.");
 
                             if (targetMethod is ILMethod eventAccessor && (eventAccessor.IsEventAdd || eventAccessor.IsEventRemove))
                             {
@@ -959,11 +959,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
                                     if (srcInfo.IsRef != dstInfo.IsRef)
                                         throw new InvalidProgramException(
-                                            $"Neo argument {p} ({argumentType}) does not match the Ref Slot ABI of {targetMethod}.");
+                                            $"Argument {p} ({argumentType}) does not match the Ref Slot ABI of {targetMethod}.");
                                     if (dstInfo.IsRef && (srcInfo.Size != 8 || dstInfo.Size != 8 ||
                                         srcInfo.RefCount != 0 || dstInfo.RefCount != 0))
                                         throw new InvalidProgramException(
-                                            "Neo managed-pointer arguments must use an 8-byte Ref Slot.");
+                                            "Managed-pointer arguments must use an 8-byte Ref Slot.");
 
                                     if (dstInfo.Size > 0)
                                     {
@@ -1081,9 +1081,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
             int alignedSize = AlignNeoCallOffset(frame.TotalStructSize, 8);
             if (alignedSize > ushort.MaxValue)
-                throw new NotSupportedException($"Neo frame primitive size {alignedSize} exceeds maximum byte offset {ushort.MaxValue}.");
+                throw new NotSupportedException($"Frame primitive size {alignedSize} exceeds maximum byte offset {ushort.MaxValue}.");
             if (frame.TotalRefSize > ushort.MaxValue)
-                throw new NotSupportedException($"Neo frame reference size {frame.TotalRefSize} exceeds maximum reference offset {ushort.MaxValue}.");
+                throw new NotSupportedException($"Frame reference size {frame.TotalRefSize} exceeds maximum reference offset {ushort.MaxValue}.");
             if (temporaryValueSlots != null)
             {
                 // Managed pointers to temporary value receivers resolve through the caller's slot layout.

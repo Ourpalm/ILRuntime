@@ -662,7 +662,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         else
                         {
                             if (nextVirtualReg >= short.MaxValue)
-                                throw new NotSupportedException("Neo SSA rename: virtual register count exceeds Int16.MaxValue.");
+                                throw new NotSupportedException("SSA rename: virtual register count exceeds Int16.MaxValue.");
                             short newReg = (short)nextVirtualReg++;
                             currentTypes.Add(resultType);
                             renameMap[dstOrig] = newReg;

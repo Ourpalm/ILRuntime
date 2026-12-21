@@ -182,7 +182,7 @@ namespace ILRuntime.Runtime.Intepreter
                         return clr.GetFieldReferenceOffset(field.Key) + ReferenceOffset(ft, offset - start);
                 }
             }
-            throw new InvalidProgramException("Neo managed reference does not identify a field.");
+            throw new InvalidProgramException("Managed reference does not identify a field.");
         }
 
         int FrameReferenceIndex(int offset, int size = 1)
@@ -211,7 +211,7 @@ namespace ILRuntime.Runtime.Intepreter
                     }
                 }
             }
-            throw new InvalidProgramException("Neo managed pointer targets an inactive frame.");
+            throw new InvalidProgramException("Managed pointer targets an inactive frame.");
         }
 
         internal ref byte ResolveNeoNullableAddress(int index, int offset, CLRType type, AutoList refs,
@@ -221,7 +221,7 @@ namespace ILRuntime.Runtime.Intepreter
             ref byte value = ref ResolveNeoValueAddress(index, offset, layout.Size,
                 resolveReferences ? layout.ReferenceCount : 0, refs, out ownerRefs, out referenceBase, anchoredOwner);
             if (Unsafe.IsNullRef(ref value))
-                throw type.UnsupportedNeoNullable("address outside Neo storage");
+                throw type.UnsupportedNeoNullable("address outside the managed storage area");
             return ref value;
         }
 
@@ -267,14 +267,14 @@ namespace ILRuntime.Runtime.Intepreter
                 if (target >= start && target <= start + frame.Method.CompiledFrame.TotalStructSize - size)
                     return ref *target;
             }
-            throw new InvalidProgramException("Neo managed pointer targets an inactive frame.");
+            throw new InvalidProgramException("Managed pointer targets an inactive frame.");
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static ref byte ResolveNeoOwnerBytes(NeoValueOwner owner, int offset, int size)
         {
             if (offset < 0 || offset > owner.Bytes.Length - size)
-                throw new InvalidProgramException("Neo managed pointer exceeds its value storage.");
+                throw new InvalidProgramException("Managed pointer exceeds its value storage.");
             return ref owner.Bytes[offset];
         }
 
@@ -282,7 +282,7 @@ namespace ILRuntime.Runtime.Intepreter
         static ref byte ResolveNeoInstanceBytes(ILTypeInstance instance, int offset, int size)
         {
             if (instance.Primitives == null || offset < 0 || offset > instance.Primitives.Length - size)
-                throw new InvalidProgramException("Neo managed pointer exceeds its IL object storage.");
+                throw new InvalidProgramException("Managed pointer exceeds its IL object storage.");
             return ref ResolveNeoILTarget(instance, offset);
         }
 
@@ -516,7 +516,7 @@ namespace ILRuntime.Runtime.Intepreter
         {
             ref T receiver = ref ResolveReceiver<T>(slot, refs);
             if (Unsafe.IsNullRef(ref receiver))
-                throw new NotSupportedException($"Neo requires an addressable {typeof(T)} receiver.");
+                throw new NotSupportedException($"An addressable receiver of type {typeof(T)} is required.");
             return ref receiver;
         }
 
@@ -545,7 +545,7 @@ namespace ILRuntime.Runtime.Intepreter
                 return ref Unsafe.As<byte, T>(ref ResolveNeoOwnerBytes(storage, offset, size));
             if (owner is ILTypeInstance instance)
                 return ref Unsafe.As<byte, T>(ref ResolveNeoInstanceBytes(instance, offset, size));
-            throw new InvalidProgramException("Invalid Neo receiver index.");
+            throw new InvalidProgramException("Invalid receiver index.");
         }
 
         public T ReadRef<T>(byte* slot, AutoList refs)

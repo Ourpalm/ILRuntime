@@ -61,7 +61,7 @@ namespace ILRuntime.Hybrid
                         else
                             ins.Operand = new FieldReference(field.Name, ResolveType(field.FieldType, domain, declaring), declaring);
                         break;
-                    default: throw new InvalidDataException($"Invalid Neo relocation {fix.Kind}");
+                    default: throw new InvalidDataException($"Invalid relocation {fix.Kind}");
                 }
             }
             Instruction End(int index) => index == instructions.Count ? null : instructions[index];
