@@ -1624,8 +1624,9 @@ namespace ILRuntime.Runtime.Enviorment
                     throw new ArgumentException("The logical Nullable type belongs to another AppDomain.");
                 return reflectionType.CLRType;
             }
-            if (t.IsSZArray && Nullable.GetUnderlyingType(t.GetElementType()) is Type arrayUnderlying)
-                return GetNeoNullable(GetType(arrayUnderlying)).MakeArrayType(1);
+            if (t.IsArray && (t.IsSZArray || t.GetArrayRank() > 1) &&
+                Nullable.GetUnderlyingType(t.GetElementType()) is Type arrayUnderlying)
+                return GetNeoNullable(GetType(arrayUnderlying)).MakeArrayType(t.GetArrayRank());
             if (t.IsByRef && Nullable.GetUnderlyingType(t.GetElementType()) is Type byRefUnderlying)
                 return GetNeoNullable(GetType(byRefUnderlying)).ByRefType;
             if (Nullable.GetUnderlyingType(t) is Type underlying)
@@ -2076,6 +2077,13 @@ namespace ILRuntime.Runtime.Enviorment
                     }
                 }
 #if ENABLE_NEO_MODE
+                if (typeDef is ArrayType rectangular && rectangular.Rank > 1)
+                {
+                    method = ILIntepreter.BindRectangularArray(type, methodname, _ref.Parameters.Count);
+                    invalidToken = typeDef.ContainsGenericParameter;
+                    mapMethod[invalidToken ? method.GetHashCode() : hashCode] = method;
+                    return method;
+                }
                 if (type is CLRType clr && clr.TypeForCLR == typeof(Nullable))
                 {
                     var helper = BindNullableHelper(_ref, genericArguments);

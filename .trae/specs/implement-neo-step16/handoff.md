@@ -32,6 +32,8 @@
 ## ECMA-335 合规状态
 
 - 已闭环：`ldelem/stelem/ldelema` 对 null 抛 `NullReferenceException`，越界抛 `IndexOutOfRangeException`；`ldelema` 实际元素类型不匹配抛 `ArrayTypeMismatchException`；`stelem.ref` 保留 CLR/IL 数组协变存储检查；数组 Ref Slot 使用 `(arrayMStackIndex, elementIndex)`；IL 值类型数组元素独立存储并深拷贝 primitive 与 managed references。
-- `newarr` 仅创建一维 SZArray；jagged 数组由嵌套 SZArray 组成。多维数组继续由 CLR 构造函数和 `Get/Set/Address` 方法处理，不映射为 `newarr`。
+- `newarr` 仅创建一维 SZArray，交错数组由嵌套 SZArray 组成。Neo 在解析多维数组的 `.ctor`、`Get`、`Set`、`Address` 时绑定独立入口。多维数组保留 CLR 存储和对象身份，托管指针使用数组及从零开始的行主序偏移。热更结构体元素持有稳定存储，整项替换时复制内容。
+- `ILIntepreter.RectangularArrays.cs` 覆盖 2 至 32 维。二维和三维基本类型直接索引。动态 CLR 元素类型和高维构造可以使用 `Array.CreateInstance`，通用 CLR 值类型读写仍可能装箱。热更引用类型的协变检查依赖创建时记录的元素类型，CLR 新建的裸数组没有这些信息。
+- 本地复测使用 `NeoRectangularArrayTest`、`ArrayTest06`、`ArrayTest07` 和 `MultiDimensionalArrayTest`。构建 Release_Neo 后，在 `.trae/specs/implement-neo-step20` 运行 `dotnet run -c Release -- arrays` 测量复用二维数组的 32 轮写入、自增和读取。此测试没有加载生成的 CLR 绑定。
 - Step 17 仍需处理数组 Ref Slot 穿过方法边界的 ref/out 封送，以及多层 CLR 值类型字段引用的完整回写链。当前直接的数组元素和直接字段读写已覆盖。
 - IL 数组的精确元素类型依赖 `newarr` 建立的弱引用元数据；若 CLR 代码直接构造或克隆裸 `ILTypeInstance[]` 并返回 Neo，该数组不带 IL 元素类型标签。此类跨边界数组的精确协变写入检查需在后续 CLR 互操作适配中补齐。

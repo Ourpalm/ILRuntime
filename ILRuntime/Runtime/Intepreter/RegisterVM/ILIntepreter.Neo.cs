@@ -46,7 +46,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (owner is Array array)
             {
                 CheckNeoArrayIndex(array, offset);
-                array.SetValue(value, offset);
+                SetArrayValue(array, offset, value);
                 return;
             }
             if (!(owner is CLRFieldAddressFallback address))
@@ -70,7 +70,7 @@ namespace ILRuntime.Runtime.Intepreter
         {
             Array array = GetNeoArray(mStack, objectIndex);
             CheckNeoArrayIndex(array, index);
-            object value = array.GetValue(index);
+            object value = GetArrayValue(array, index);
             if (value is ILTypeInstance enumValue && enumValue.Type.IsEnum)
             {
                 var enumType = enumValue.Type;
@@ -160,7 +160,7 @@ namespace ILRuntime.Runtime.Intepreter
             }
             else
                 value = ReadNeoPrimitive(src, GetClrArrayElementType(array));
-            try { array.SetValue(value, index); }
+            try { SetArrayValue(array, index, value); }
             catch (InvalidCastException) { throw new ArrayTypeMismatchException(); }
         }
 
@@ -1004,7 +1004,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (receiverKind < 0 && owner is Array array)
             {
                 CheckNeoArrayIndex(array, baseOffset);
-                owner = array.GetValue(baseOffset);
+                owner = GetArrayValue(array, baseOffset);
                 if (owner == null)
                     throw new NullReferenceException();
             }
@@ -3298,8 +3298,8 @@ namespace ILRuntime.Runtime.Intepreter
                     Unsafe.ReadUnaligned<sbyte>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
             else if ((array = obj as Array) != null)
             {
-                if (ip->Operand4 == (int)TypeCode.SByte) *(int*)(frameBase + ip->DstOffset) = ((sbyte[])array)[dstIdx];
-                else if (ip->Operand4 == (int)TypeCode.Byte) *(int*)(frameBase + ip->DstOffset) = (sbyte)((byte[])array)[dstIdx];
+                if (ip->Operand4 == (int)TypeCode.SByte) *(int*)(frameBase + ip->DstOffset) = GetArrayItem<sbyte>(array, dstIdx);
+                else if (ip->Operand4 == (int)TypeCode.Byte) *(int*)(frameBase + ip->DstOffset) = (sbyte)GetArrayItem<byte>(array, dstIdx);
                 else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
                         mStack, frameRefBase + ip->Operand);
             }
@@ -3325,9 +3325,9 @@ namespace ILRuntime.Runtime.Intepreter
                     Unsafe.ReadUnaligned<byte>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
             else if ((array = obj as Array) != null)
             {
-                if (ip->Operand4 == (int)TypeCode.Byte) *(int*)(frameBase + ip->DstOffset) = ((byte[])array)[dstIdx];
-                else if (ip->Operand4 == (int)TypeCode.SByte) *(int*)(frameBase + ip->DstOffset) = (byte)((sbyte[])array)[dstIdx];
-                else if (ip->Operand4 == (int)TypeCode.Boolean) *(int*)(frameBase + ip->DstOffset) = ((bool[])array)[dstIdx] ? 1 : 0;
+                if (ip->Operand4 == (int)TypeCode.Byte) *(int*)(frameBase + ip->DstOffset) = GetArrayItem<byte>(array, dstIdx);
+                else if (ip->Operand4 == (int)TypeCode.SByte) *(int*)(frameBase + ip->DstOffset) = (byte)GetArrayItem<sbyte>(array, dstIdx);
+                else if (ip->Operand4 == (int)TypeCode.Boolean) *(int*)(frameBase + ip->DstOffset) = GetArrayItem<bool>(array, dstIdx) ? 1 : 0;
                 else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
                         mStack, frameRefBase + ip->Operand);
             }
@@ -3353,9 +3353,9 @@ namespace ILRuntime.Runtime.Intepreter
                     Unsafe.ReadUnaligned<short>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
             else if ((array = obj as Array) != null)
             {
-                if (ip->Operand4 == (int)TypeCode.Int16) *(int*)(frameBase + ip->DstOffset) = ((short[])array)[dstIdx];
-                else if (ip->Operand4 == (int)TypeCode.UInt16) *(int*)(frameBase + ip->DstOffset) = (short)((ushort[])array)[dstIdx];
-                else if (ip->Operand4 == (int)TypeCode.Char) *(int*)(frameBase + ip->DstOffset) = (short)((char[])array)[dstIdx];
+                if (ip->Operand4 == (int)TypeCode.Int16) *(int*)(frameBase + ip->DstOffset) = GetArrayItem<short>(array, dstIdx);
+                else if (ip->Operand4 == (int)TypeCode.UInt16) *(int*)(frameBase + ip->DstOffset) = (short)GetArrayItem<ushort>(array, dstIdx);
+                else if (ip->Operand4 == (int)TypeCode.Char) *(int*)(frameBase + ip->DstOffset) = (short)GetArrayItem<char>(array, dstIdx);
                 else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
                         mStack, frameRefBase + ip->Operand);
             }
@@ -3383,9 +3383,9 @@ namespace ILRuntime.Runtime.Intepreter
                 *(int*)(frameBase + ip->DstOffset) = text[dstIdx];
             else if ((array = obj as Array) != null)
             {
-                if (ip->Operand4 == (int)TypeCode.UInt16) *(int*)(frameBase + ip->DstOffset) = ((ushort[])array)[dstIdx];
-                else if (ip->Operand4 == (int)TypeCode.Int16) *(int*)(frameBase + ip->DstOffset) = (ushort)((short[])array)[dstIdx];
-                else if (ip->Operand4 == (int)TypeCode.Char) *(int*)(frameBase + ip->DstOffset) = ((char[])array)[dstIdx];
+                if (ip->Operand4 == (int)TypeCode.UInt16) *(int*)(frameBase + ip->DstOffset) = GetArrayItem<ushort>(array, dstIdx);
+                else if (ip->Operand4 == (int)TypeCode.Int16) *(int*)(frameBase + ip->DstOffset) = (ushort)GetArrayItem<short>(array, dstIdx);
+                else if (ip->Operand4 == (int)TypeCode.Char) *(int*)(frameBase + ip->DstOffset) = GetArrayItem<char>(array, dstIdx);
                 else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
                         mStack, frameRefBase + ip->Operand);
             }
@@ -3411,10 +3411,10 @@ namespace ILRuntime.Runtime.Intepreter
                     Unsafe.ReadUnaligned<int>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
             else if ((array = obj as Array) != null)
             {
-                if (ip->Operand4 == (int)TypeCode.Int32) *(int*)(frameBase + ip->DstOffset) = ((int[])array)[dstIdx];
-                else if (ip->Operand4 == (int)TypeCode.UInt32) *(uint*)(frameBase + ip->DstOffset) = ((uint[])array)[dstIdx];
-                else if (ip->Operand4 == NeoArrayKind.IntPtr) { if (IntPtr.Size == 8) *(long*)(frameBase + ip->DstOffset) = ((IntPtr[])array)[dstIdx].ToInt64(); else *(int*)(frameBase + ip->DstOffset) = ((IntPtr[])array)[dstIdx].ToInt32(); }
-                else if (ip->Operand4 == NeoArrayKind.UIntPtr) { if (IntPtr.Size == 8) *(ulong*)(frameBase + ip->DstOffset) = ((UIntPtr[])array)[dstIdx].ToUInt64(); else *(uint*)(frameBase + ip->DstOffset) = ((UIntPtr[])array)[dstIdx].ToUInt32(); }
+                if (ip->Operand4 == (int)TypeCode.Int32) *(int*)(frameBase + ip->DstOffset) = GetArrayItem<int>(array, dstIdx);
+                else if (ip->Operand4 == (int)TypeCode.UInt32) *(uint*)(frameBase + ip->DstOffset) = GetArrayItem<uint>(array, dstIdx);
+                else if (ip->Operand4 == NeoArrayKind.IntPtr) { if (IntPtr.Size == 8) *(long*)(frameBase + ip->DstOffset) = GetArrayItem<IntPtr>(array, dstIdx).ToInt64(); else *(int*)(frameBase + ip->DstOffset) = GetArrayItem<IntPtr>(array, dstIdx).ToInt32(); }
+                else if (ip->Operand4 == NeoArrayKind.UIntPtr) { if (IntPtr.Size == 8) *(ulong*)(frameBase + ip->DstOffset) = GetArrayItem<UIntPtr>(array, dstIdx).ToUInt64(); else *(uint*)(frameBase + ip->DstOffset) = GetArrayItem<UIntPtr>(array, dstIdx).ToUInt32(); }
                 else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
                         mStack, frameRefBase + ip->Operand);
             }
@@ -3440,8 +3440,8 @@ namespace ILRuntime.Runtime.Intepreter
                     Unsafe.ReadUnaligned<uint>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
             else if ((array = obj as Array) != null)
             {
-                if (ip->Operand4 == (int)TypeCode.UInt32) *(uint*)(frameBase + ip->DstOffset) = ((uint[])array)[dstIdx];
-                else if (ip->Operand4 == (int)TypeCode.Int32) *(int*)(frameBase + ip->DstOffset) = ((int[])array)[dstIdx];
+                if (ip->Operand4 == (int)TypeCode.UInt32) *(uint*)(frameBase + ip->DstOffset) = GetArrayItem<uint>(array, dstIdx);
+                else if (ip->Operand4 == (int)TypeCode.Int32) *(int*)(frameBase + ip->DstOffset) = GetArrayItem<int>(array, dstIdx);
                 else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
                         mStack, frameRefBase + ip->Operand);
             }
@@ -3467,8 +3467,8 @@ namespace ILRuntime.Runtime.Intepreter
                     Unsafe.ReadUnaligned<long>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
             else if ((array = obj as Array) != null)
             {
-                if (ip->Operand4 == (int)TypeCode.Int64) *(long*)(frameBase + ip->DstOffset) = ((long[])array)[dstIdx];
-                else if (ip->Operand4 == (int)TypeCode.UInt64) *(ulong*)(frameBase + ip->DstOffset) = ((ulong[])array)[dstIdx];
+                if (ip->Operand4 == (int)TypeCode.Int64) *(long*)(frameBase + ip->DstOffset) = GetArrayItem<long>(array, dstIdx);
+                else if (ip->Operand4 == (int)TypeCode.UInt64) *(ulong*)(frameBase + ip->DstOffset) = GetArrayItem<ulong>(array, dstIdx);
                 else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
                         mStack, frameRefBase + ip->Operand);
             }
@@ -3494,7 +3494,7 @@ namespace ILRuntime.Runtime.Intepreter
                     Unsafe.ReadUnaligned<float>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
             else if ((array = obj as Array) != null)
             {
-                if (ip->Operand4 == (int)TypeCode.Single) *(float*)(frameBase + ip->DstOffset) = ((float[])array)[dstIdx];
+                if (ip->Operand4 == (int)TypeCode.Single) *(float*)(frameBase + ip->DstOffset) = GetArrayItem<float>(array, dstIdx);
                 else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
                         mStack, frameRefBase + ip->Operand);
             }
@@ -3520,7 +3520,7 @@ namespace ILRuntime.Runtime.Intepreter
                     Unsafe.ReadUnaligned<double>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
             else if ((array = obj as Array) != null)
             {
-                if (ip->Operand4 == (int)TypeCode.Double) *(double*)(frameBase + ip->DstOffset) = ((double[])array)[dstIdx];
+                if (ip->Operand4 == (int)TypeCode.Double) *(double*)(frameBase + ip->DstOffset) = GetArrayItem<double>(array, dstIdx);
                 else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
                         mStack, frameRefBase + ip->Operand);
             }
@@ -3559,7 +3559,7 @@ namespace ILRuntime.Runtime.Intepreter
                 obj = owner.References[ReferenceOffset(owner.Type, dstIdx)];
             else if ((array = obj as Array) != null)
             {
-                WriteNeoCLRReference(frameBase + ip->DstOffset, mStack, frameRefBase + ip->Operand, array.GetValue(dstIdx));
+                WriteNeoCLRReference(frameBase + ip->DstOffset, mStack, frameRefBase + ip->Operand, GetArrayValue(array, dstIdx));
                 return;
             }
             else
@@ -3591,9 +3591,9 @@ namespace ILRuntime.Runtime.Intepreter
                     *(sbyte*)(frameBase + ip->SrcOffset));
             else if ((array = obj as Array) != null)
             {
-                if (ip->Operand4 == (int)TypeCode.SByte) ((sbyte[])array)[dstIdx] = *(sbyte*)(frameBase + ip->SrcOffset);
-                else if (ip->Operand4 == (int)TypeCode.Byte) ((byte[])array)[dstIdx] = *(byte*)(frameBase + ip->SrcOffset);
-                else if (ip->Operand4 == (int)TypeCode.Boolean) ((bool[])array)[dstIdx] = *(byte*)(frameBase + ip->SrcOffset) != 0;
+                if (ip->Operand4 == (int)TypeCode.SByte) SetArrayItem<sbyte>(array, dstIdx, *(sbyte*)(frameBase + ip->SrcOffset));
+                else if (ip->Operand4 == (int)TypeCode.Byte) SetArrayItem<byte>(array, dstIdx, *(byte*)(frameBase + ip->SrcOffset));
+                else if (ip->Operand4 == (int)TypeCode.Boolean) SetArrayItem<bool>(array, dstIdx, *(byte*)(frameBase + ip->SrcOffset) != 0);
                 else StoreNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->SrcOffset, mStack);
             }
             else
@@ -3623,9 +3623,9 @@ namespace ILRuntime.Runtime.Intepreter
                     *(short*)(frameBase + ip->SrcOffset));
             else if ((array = obj as Array) != null)
             {
-                if (ip->Operand4 == (int)TypeCode.Int16) ((short[])array)[dstIdx] = *(short*)(frameBase + ip->SrcOffset);
-                else if (ip->Operand4 == (int)TypeCode.UInt16) ((ushort[])array)[dstIdx] = *(ushort*)(frameBase + ip->SrcOffset);
-                else if (ip->Operand4 == (int)TypeCode.Char) ((char[])array)[dstIdx] = *(char*)(frameBase + ip->SrcOffset);
+                if (ip->Operand4 == (int)TypeCode.Int16) SetArrayItem<short>(array, dstIdx, *(short*)(frameBase + ip->SrcOffset));
+                else if (ip->Operand4 == (int)TypeCode.UInt16) SetArrayItem<ushort>(array, dstIdx, *(ushort*)(frameBase + ip->SrcOffset));
+                else if (ip->Operand4 == (int)TypeCode.Char) SetArrayItem<char>(array, dstIdx, *(char*)(frameBase + ip->SrcOffset));
                 else StoreNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->SrcOffset, mStack);
             }
             else
@@ -3655,10 +3655,10 @@ namespace ILRuntime.Runtime.Intepreter
                     *(int*)(frameBase + ip->SrcOffset));
             else if ((array = obj as Array) != null)
             {
-                if (ip->Operand4 == (int)TypeCode.Int32) ((int[])array)[dstIdx] = *(int*)(frameBase + ip->SrcOffset);
-                else if (ip->Operand4 == (int)TypeCode.UInt32) ((uint[])array)[dstIdx] = *(uint*)(frameBase + ip->SrcOffset);
-                else if (ip->Operand4 == NeoArrayKind.IntPtr) ((IntPtr[])array)[dstIdx] = IntPtr.Size == 8 ? new IntPtr(*(long*)(frameBase + ip->SrcOffset)) : new IntPtr(*(int*)(frameBase + ip->SrcOffset));
-                else if (ip->Operand4 == NeoArrayKind.UIntPtr) ((UIntPtr[])array)[dstIdx] = IntPtr.Size == 8 ? new UIntPtr(*(ulong*)(frameBase + ip->SrcOffset)) : new UIntPtr(*(uint*)(frameBase + ip->SrcOffset));
+                if (ip->Operand4 == (int)TypeCode.Int32) SetArrayItem<int>(array, dstIdx, *(int*)(frameBase + ip->SrcOffset));
+                else if (ip->Operand4 == (int)TypeCode.UInt32) SetArrayItem<uint>(array, dstIdx, *(uint*)(frameBase + ip->SrcOffset));
+                else if (ip->Operand4 == NeoArrayKind.IntPtr) SetArrayItem<IntPtr>(array, dstIdx, IntPtr.Size == 8 ? new IntPtr(*(long*)(frameBase + ip->SrcOffset)) : new IntPtr(*(int*)(frameBase + ip->SrcOffset)));
+                else if (ip->Operand4 == NeoArrayKind.UIntPtr) SetArrayItem<UIntPtr>(array, dstIdx, IntPtr.Size == 8 ? new UIntPtr(*(ulong*)(frameBase + ip->SrcOffset)) : new UIntPtr(*(uint*)(frameBase + ip->SrcOffset)));
                 else StoreNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->SrcOffset, mStack);
             }
             else
@@ -3688,8 +3688,8 @@ namespace ILRuntime.Runtime.Intepreter
                     *(long*)(frameBase + ip->SrcOffset));
             else if ((array = obj as Array) != null)
             {
-                if (ip->Operand4 == (int)TypeCode.Int64) ((long[])array)[dstIdx] = *(long*)(frameBase + ip->SrcOffset);
-                else if (ip->Operand4 == (int)TypeCode.UInt64) ((ulong[])array)[dstIdx] = *(ulong*)(frameBase + ip->SrcOffset);
+                if (ip->Operand4 == (int)TypeCode.Int64) SetArrayItem<long>(array, dstIdx, *(long*)(frameBase + ip->SrcOffset));
+                else if (ip->Operand4 == (int)TypeCode.UInt64) SetArrayItem<ulong>(array, dstIdx, *(ulong*)(frameBase + ip->SrcOffset));
                 else StoreNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->SrcOffset, mStack);
             }
             else
@@ -3719,7 +3719,7 @@ namespace ILRuntime.Runtime.Intepreter
                     *(float*)(frameBase + ip->SrcOffset));
             else if ((array = obj as Array) != null)
             {
-                if (ip->Operand4 == (int)TypeCode.Single) ((float[])array)[dstIdx] = *(float*)(frameBase + ip->SrcOffset);
+                if (ip->Operand4 == (int)TypeCode.Single) SetArrayItem<float>(array, dstIdx, *(float*)(frameBase + ip->SrcOffset));
                 else StoreNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->SrcOffset, mStack);
             }
             else
@@ -3749,7 +3749,7 @@ namespace ILRuntime.Runtime.Intepreter
                     *(double*)(frameBase + ip->SrcOffset));
             else if ((array = obj as Array) != null)
             {
-                if (ip->Operand4 == (int)TypeCode.Double) ((double[])array)[dstIdx] = *(double*)(frameBase + ip->SrcOffset);
+                if (ip->Operand4 == (int)TypeCode.Double) SetArrayItem<double>(array, dstIdx, *(double*)(frameBase + ip->SrcOffset));
                 else StoreNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->SrcOffset, mStack);
             }
             else
@@ -4012,7 +4012,7 @@ namespace ILRuntime.Runtime.Intepreter
                 if (layout.Type is CLRType { IsNeoNullable: true } && *(int*)address >= 0 &&
                     mStack[*(int*)address] is Array array)
                 {
-                    Array.Clear(array, *(int*)(address + 4), 1);
+                    Array.Clear(array, array.GetLowerBound(0) + *(int*)(address + 4), 1);
                     return;
                 }
                 ref byte value = ref ResolveNeoValueAddress(*(int*)address, *(int*)(address + 4),

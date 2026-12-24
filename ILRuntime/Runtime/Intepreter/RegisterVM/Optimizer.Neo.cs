@@ -885,6 +885,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             else if (targetMethod is CLRMethod clrMethod)
                             {
                                 clrMethod.ValidateNeoNullableSignature();
+                                var declaringClrType = clrMethod.RectangularArrayType == null ?
+                                    clrMethod.MethodInfo?.DeclaringType : null;
                                 // Generate contiguous paramInfos for CLRMethod
                                 int totalParams = pCnt + (op.Code == OpCodeREnum.Newobj ? 1 : 0);
                                 paramInfos = new StackSlotInfo[totalParams];
@@ -916,9 +918,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                         paramType = targetMethod.Parameters[p - ((targetMethod.HasThis && op.Code != OpCodeREnum.Newobj) ? 1 : 0)];
 
                                     if ((isNewobj && constructedType.IsDelegate && p == 1) ||
-                                        clrMethod.MethodInfo?.DeclaringType == typeof(System.Reflection.MethodBase) &&
+                                        declaringClrType == typeof(System.Reflection.MethodBase) &&
                                         clrMethod.Name == "GetMethodFromHandle" ||
-                                        clrMethod.MethodInfo?.DeclaringType == typeof(System.Runtime.CompilerServices.RuntimeHelpers) &&
+                                        declaringClrType == typeof(System.Runtime.CompilerServices.RuntimeHelpers) &&
                                         clrMethod.Name == "InitializeArray" && p == 1)
                                         paramType = domain.ObjectType;
                                     // CLR generic delegates erase interpreted structs to ILTypeInstance.
@@ -1002,7 +1004,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                     map.DelegateLayout = new NeoDelegateLayout(targetMethod, paramInfos, domain, delegateParameters);
                                 map.ValueArguments = valueArguments?.ToArray();
                                 if (targetMethod.IsDelegateInvoke || needsArgumentRoots ||
-                                    targetMethod is CLRMethod bound && bound.NullableBinding != null)
+                                    targetMethod is CLRMethod bound && (bound.NullableBinding != null ||
+                                        bound.RectangularArrayType != null && managedArgumentCount > 1 && !isNewobj))
                                     map.ManagedArgumentCount = managedArgumentCount;
                                 if (primSrc.Count > 0)
                                 {

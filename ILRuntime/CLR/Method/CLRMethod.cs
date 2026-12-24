@@ -39,6 +39,24 @@ namespace ILRuntime.CLR.Method
 
 #if ENABLE_NEO_MODE
         internal NeoNullableBinding NullableBinding { get; }
+        internal IType RectangularArrayType { get; }
+        readonly string arrayMember;
+
+        // Array pseudo-methods are supplied by the execution engine. AOT runtimes
+        // need not expose them through reflection for normal IL calls.
+        internal CLRMethod(string name, IType array, IType result, List<IType> args, CLRRedirectionDelegateNeo redirect)
+        {
+            arrayMember = name;
+            RectangularArrayType = array;
+            appdomain = array.AppDomain;
+            isConstructor = name == ".ctor";
+            parameters = args;
+            ReturnType = result;
+            redirectNeo = redirect;
+            genericArgumentsCLR = Type.EmptyTypes;
+            isExtend = false;
+            neoSignatureValidated = true;
+        }
         Type deferredNullableReturn;
         bool neoSignatureValidated;
         NeoReflectionLayout callLayout, constructorLayout;
@@ -87,6 +105,7 @@ namespace ILRuntime.CLR.Method
             get
             {
 #if ENABLE_NEO_MODE
+                if (RectangularArrayType != null) return RectangularArrayType;
                 if (NullableBinding != null)
                     return NullableBinding.DeclaringType;
 #endif
@@ -97,6 +116,9 @@ namespace ILRuntime.CLR.Method
         {
             get
             {
+#if ENABLE_NEO_MODE
+                if (arrayMember != null) return arrayMember;
+#endif
                 return def != null ? def.Name : cDef.Name;
             }
         }
@@ -104,7 +126,7 @@ namespace ILRuntime.CLR.Method
         {
             get
             {
-                return isConstructor ? !cDef.IsStatic : !def.IsStatic;
+                return !IsStatic;
             }
         }
 
@@ -152,6 +174,9 @@ namespace ILRuntime.CLR.Method
         {
             get
             {
+#if ENABLE_NEO_MODE
+                if (arrayMember != null) return false;
+#endif
                 if (cDef != null)
                     return cDef.IsStatic;
                 else
@@ -210,9 +235,35 @@ namespace ILRuntime.CLR.Method
             }
         }
 
-        public MethodInfo MethodInfo { get { return def; } }
+        public MethodInfo MethodInfo
+        {
+            get
+            {
+#if ENABLE_NEO_MODE
+                if (arrayMember != null && !isConstructor && def == null)
+                    def = RectangularArrayType.TypeForCLR.GetMethod(arrayMember) ??
+                        throw new MissingMethodException(RectangularArrayType.FullName, arrayMember);
+#endif
+                return def;
+            }
+        }
 
-        public ConstructorInfo ConstructorInfo { get { return cDef; } }
+        public ConstructorInfo ConstructorInfo
+        {
+            get
+            {
+#if ENABLE_NEO_MODE
+                if (arrayMember != null && isConstructor && cDef == null)
+                {
+                    var signature = new Type[parameters.Count];
+                    for (int i = 0; i < signature.Length; i++) signature[i] = typeof(int);
+                    cDef = RectangularArrayType.TypeForCLR.GetConstructor(signature) ??
+                        throw new MissingMethodException(RectangularArrayType.FullName, arrayMember);
+                }
+#endif
+                return cDef;
+            }
+        }
 
         public IType[] GenericArguments { get { return genericArguments; } }
 
@@ -242,7 +293,7 @@ namespace ILRuntime.CLR.Method
                 Type nullableType = FindClrNullable(def.ReturnType);
                 if (nullableType != null)
                 {
-                    if (def.ReturnType.IsGenericType || (def.ReturnType.IsByRef || def.ReturnType.IsSZArray) && def.ReturnType.GetElementType() == nullableType)
+                    if (def.ReturnType.IsGenericType || (def.ReturnType.IsByRef || def.ReturnType.IsArray) && def.ReturnType.GetElementType() == nullableType)
                         ReturnType = domain.GetType(def.ReturnType);
                     else
                         deferredNullableReturn = def.ReturnType;
@@ -276,6 +327,8 @@ namespace ILRuntime.CLR.Method
                 redirectNeo = BindIndexMethod(def);
             else if (def.DeclaringType == typeof(Range))
                 redirectNeo = BindRangeMethod(def);
+            else if (def.DeclaringType == typeof(Array))
+                redirectNeo = BindArrayQuery(def);
 #endif
         }
         internal unsafe CLRMethod(ConstructorInfo def, CLRType type, ILRuntime.Runtime.Enviorment.AppDomain domain)
@@ -301,6 +354,19 @@ namespace ILRuntime.CLR.Method
 #if ENABLE_NEO_MODE
         // Resolve overloads once. The interpreter calls redirectNeo directly for each invocation.
         internal Type SpanArrayType { get; private set; }
+
+        static unsafe CLRRedirectionDelegateNeo BindArrayQuery(MethodInfo method)
+        {
+            string name = method.Name;
+            if (name == "get_" + nameof(Array.Length)) return ILIntepreter.ArrayLength;
+            if (name == "get_" + nameof(Array.LongLength)) return ILIntepreter.ArrayLongLength;
+            if (name == "get_" + nameof(Array.Rank)) return ILIntepreter.ArrayRank;
+            if (name == nameof(Array.GetLength)) return ILIntepreter.ArrayGetLength;
+            if (name == nameof(Array.GetLongLength)) return ILIntepreter.ArrayGetLongLength;
+            if (name == nameof(Array.GetLowerBound)) return ILIntepreter.ArrayGetLowerBound;
+            if (name == nameof(Array.GetUpperBound)) return ILIntepreter.ArrayGetUpperBound;
+            return null;
+        }
 
         static unsafe CLRRedirectionDelegateNeo BindIndexMethod(MethodInfo method)
         {
@@ -412,6 +478,9 @@ namespace ILRuntime.CLR.Method
         {
             get
             {
+#if ENABLE_NEO_MODE
+                if (arrayMember != null) return parameters.Count;
+#endif
                 return ParametersCLR.Length;
             }
         }
@@ -435,10 +504,7 @@ namespace ILRuntime.CLR.Method
             {
                 if (parametersCLR == null)
                 {
-                    if (cDef != null)
-                        parametersCLR = cDef.GetParameters();
-                    else
-                        parametersCLR = def.GetParameters();
+                    parametersCLR = isConstructor ? ConstructorInfo.GetParameters() : MethodInfo.GetParameters();
                 }
                 return parametersCLR;
             }
@@ -530,7 +596,7 @@ namespace ILRuntime.CLR.Method
 #if ENABLE_NEO_MODE
                 if (!i.ParameterType.ContainsGenericParameters && FindClrNullable(i.ParameterType) is Type nullable)
                 {
-                    if (i.ParameterType.IsGenericType || (i.ParameterType.IsByRef || i.ParameterType.IsSZArray) && i.ParameterType.GetElementType() == nullable)
+                    if (i.ParameterType.IsGenericType || (i.ParameterType.IsByRef || i.ParameterType.IsArray) && i.ParameterType.GetElementType() == nullable)
                     {
                         parameters.Add(appdomain.GetType(i.ParameterType));
                         continue;
@@ -900,6 +966,9 @@ namespace ILRuntime.CLR.Method
 
         public override string ToString()
         {
+#if ENABLE_NEO_MODE
+            if (arrayMember != null) return RectangularArrayType.FullName + "." + SignatureString;
+#endif
             if (def != null)
                 return def.ToString();
             else

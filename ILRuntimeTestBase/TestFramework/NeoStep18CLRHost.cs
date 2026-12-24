@@ -38,6 +38,23 @@ namespace ILRuntimeTest.TestFramework
 
         public static int? EchoNullableInt(int? value) => value;
 
+        public static int[,] BoundedMatrix() =>
+            (int[,])Array.CreateInstance(typeof(int), new[] { 2, 2 }, new[] { -1, 3 });
+
+        public static int?[,] NullableMatrix(int?[,] matrix)
+        {
+            if (matrix[1, 0] != 19) throw new InvalidOperationException("Lost nullable matrix element.");
+            matrix[0, 1] = 23;
+            return matrix;
+        }
+
+        public static int[,] CheckMatrix(int[,] values)
+        {
+            if (values[-1, 4] != 13) throw new InvalidOperationException("Matrix writeback failed.");
+            values[0, 3] = 7;
+            return values;
+        }
+
         public static int?[] UpdateNullableItems(int?[] values)
         {
             if (values[1] != 42) throw new InvalidOperationException("Lost array write.");

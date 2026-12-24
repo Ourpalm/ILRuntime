@@ -7,11 +7,17 @@ using ILRuntimeTest.TestFramework;
 
 var domain = new ILRuntime.Runtime.Enviorment.AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
 domain.RegisterCLRInterface(typeof(INeoCursor<int>));
-if (args[0] == "slices")
+if (args[0] == "slices" || args[0] == "arrays")
 {
     domain.RegisterCrossBindingAdaptor(new TestClass3Adaptor());
     using var tests = File.OpenRead("../../../TestCases/bin/Release/netstandard2.1/TestCases.dll");
     domain.LoadAssembly(tests);
+    if (args[0] == "arrays")
+    {
+        var arrayLoop = domain.LoadedTypes["TestCases.NeoRectangularArrayTest"].GetMethod("NeoRectLoop", 0);
+        Measure("NeoRectLoop", () => domain.Invoke(arrayLoop, null, Array.Empty<object>()));
+        return;
+    }
     var slices = domain.LoadedTypes["TestCases.NeoStep18Test"];
     foreach (var name in new[] { "NeoStep18SpanLoop", "NeoStep18IndexLoop" })
     {

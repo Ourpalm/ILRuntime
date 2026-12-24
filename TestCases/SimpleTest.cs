@@ -152,7 +152,6 @@ namespace TestCases
             TestA.Instance.TestCall("error test");
         }
 
-        [ILRuntimeTest(IsToDo = true)]
         public static void MultiDimensionalArrayTest()
         {
             int[,] arr = new int[3, 4];
@@ -163,6 +162,7 @@ namespace TestCases
 
         static void MultiDimensionalArrayTestSub(int[,] arr)
         {
+            if (arr[1, 2] != 3) throw new Exception("Multidimensional array read");
             Console.WriteLine("arr = " + arr[1, 2]);
         }
 

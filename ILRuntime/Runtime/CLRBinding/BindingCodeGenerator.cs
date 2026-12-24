@@ -513,7 +513,7 @@ namespace ILRuntime.Runtime.Generated
                                     if (m != null)
                                     {
 #if ENABLE_NEO_MODE
-                                        if (m.NullableBinding != null)
+                                        if (m.NullableBinding != null || m.RectangularArrayType != null)
                                             continue;
 #endif
                                         if (m.DeclearingType.IsDelegate)
@@ -612,7 +612,7 @@ namespace ILRuntime.Runtime.Generated
                                     if (m != null)
                                     {
 #if ENABLE_NEO_MODE
-                                        if (m.NullableBinding != null)
+                                        if (m.NullableBinding != null || m.RectangularArrayType != null)
                                             continue;
 #endif
                                         //Cannot explicit call base class's constructor directly

@@ -368,7 +368,7 @@ namespace ILRuntime.Runtime.Intepreter
         {
             if (type is CLRType { IsNeoNullable: true } nullableType)
             {
-                if (index >= 0 && (anchoredOwner ?? refs[index]) is Array elements) return elements.GetValue(offset);
+                if (index >= 0 && (anchoredOwner ?? refs[index]) is Array elements) return GetArrayValue(elements, offset);
                 ref byte value = ref ResolveNeoNullableAddress(index, offset, nullableType, refs, out var ownerRefs,
                     out int referenceBase, anchoredOwner: anchoredOwner);
                 fixed (byte* source = &value)
@@ -406,7 +406,7 @@ namespace ILRuntime.Runtime.Intepreter
                 fixed (byte* bytes = il.Primitives)
                     return ReadValue(bytes + offset, type, il.ManagedObjects, referenceBase);
             }
-            if (owner is Array array) { CheckNeoArrayIndex(array, offset); return array.GetValue(offset); }
+            if (owner is Array array) { CheckNeoArrayIndex(array, offset); return GetArrayValue(array, offset); }
             if (owner is CLRFieldAddressFallback address)
                 return ReadCLRFieldAddressFallback(address, offset, refs);
             if (owner == null) throw new NullReferenceException();
@@ -419,7 +419,7 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 if (index >= 0 && (anchoredOwner ?? refs[index]) is Array target)
                 {
-                    target.SetValue(value, offset);
+                    SetArrayValue(target, offset, value);
                     return;
                 }
                 ref byte slot = ref ResolveNeoNullableAddress(index, offset, nullableType, refs, out var ownerRefs,
@@ -474,7 +474,7 @@ namespace ILRuntime.Runtime.Intepreter
                 CheckNeoArrayIndex(array, offset);
                 object stored = type.IsValueType && value is ILTypeInstance ilValue ? ilValue.Clone() :
                     type.IsValueType ? RuntimeHelpers.GetObjectValue(value) : NeoArrayReference(array, value);
-                try { array.SetValue(stored, offset); }
+                try { SetArrayValue(array, offset, stored); }
                 catch (InvalidCastException) { throw new ArrayTypeMismatchException(); }
             }
             else if (owner is CLRFieldAddressFallback address)
@@ -533,7 +533,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (index >= 0)
             {
                 owner = refs[index];
-                if (owner is T[] array) return ref array[offset];
+                if (owner is Array array) return ref ArrayItemRef<T>(array, offset);
                 if (owner is T && offset == 0) return ref Unsafe.Unbox<T>(owner);
                 if (!(owner is ILTypeInstance || owner is NeoValueOwner)) return ref Unsafe.NullRef<T>();
             }

@@ -144,12 +144,11 @@ namespace TestCases
             Console.WriteLine(pos[0, 1, 1]);
         }
 
-        [ILRuntimeTest(IsToDo = true)]
         public static void ArrayTest07()
         {
             int[,] a = new int[2, 3];
-            a[0, 0] = 1; //ios il2cpp ipad test: invocation exception
-            a[0, 0].ToString(); //unityeditor crash on windows pc test
+            a[0, 0] = 1;
+            if (a[0, 0].ToString() != "1") throw new Exception("Multidimensional array receiver");
         }
 
         public static void ArrayTest08()

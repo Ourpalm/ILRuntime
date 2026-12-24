@@ -923,7 +923,7 @@ namespace ILRuntime.CLR.TypeSystem
         {
             get
             {
-                return TypeDefinition.IsInterface;
+                return !IsArray && TypeDefinition.IsInterface;
             }
         }
 
@@ -2484,6 +2484,7 @@ namespace ILRuntime.CLR.TypeSystem
                 var def = new ArrayType ( typeRef, rank );
                 atype = new ILType ( def, appdomain );
                 ( ( ILType ) atype ).IsArray = true;
+                ( ( ILType ) atype ).ArrayRank = rank;
                 ( ( ILType ) atype ).elementType = this;
                 ( ( ILType ) atype ).arrayCLRType = rank > 1 ? this.TypeForCLR.MakeArrayType ( rank ) : this.TypeForCLR.MakeArrayType ();
                 arrayTypes [ rank ] = atype;

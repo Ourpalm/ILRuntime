@@ -40,7 +40,7 @@ namespace ILRuntime.CLR.TypeSystem
 
         internal override bool TryReadPayload(ILIntepreter vm, Array array, int index, byte* result, AutoList refs, int root)
         {
-            T? item = ((T?[])array)[index];
+            T? item = ILIntepreter.GetArrayItem<T?>(array, index);
             if (!item.HasValue) return false;
             if (result != null)
             {
@@ -60,12 +60,12 @@ namespace ILRuntime.CLR.TypeSystem
         }
 
         internal override void SetPayload(ILIntepreter vm, Array array, int index, byte* source, AutoList refs, int root) =>
-            ((T?[])array)[index] = vm.ReadValue<T>(source, underlying, refs, root);
+            ILIntepreter.SetArrayItem<T?>(array, index, vm.ReadValue<T>(source, underlying, refs, root));
 
         internal override void Load(ILIntepreter vm, Array array, int index, byte* destination, AutoList refs, int root)
         {
             ILIntepreter.ClearNullable(destination, nullable, refs, root);
-            T? item = ((T?[])array)[index];
+            T? item = ILIntepreter.GetArrayItem<T?>(array, index);
             if (!item.HasValue) return;
             T payload = item.GetValueOrDefault();
             vm.WriteValue(destination + offset, underlying, ref payload, refs, root);
@@ -74,7 +74,7 @@ namespace ILRuntime.CLR.TypeSystem
 
         internal override void Store(ILIntepreter vm, Array array, int index, byte* source, AutoList refs, int root)
         {
-            if (*source == 0) ((T?[])array)[index] = null;
+            if (*source == 0) ILIntepreter.SetArrayItem<T?>(array, index, null);
             else SetPayload(vm, array, index, source + offset, refs, root);
         }
     }
