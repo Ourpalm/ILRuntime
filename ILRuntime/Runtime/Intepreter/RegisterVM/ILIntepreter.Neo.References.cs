@@ -77,7 +77,7 @@ namespace ILRuntime.Runtime.Intepreter
                 offset = 0;
                 index = anchor;
             }
-            else if (index >= 0 && refs[index] is NeoValueOwner owner)
+            else if (index >= 0 && refs[index] is NeoValueStorage owner)
             {
                 if (receiverType is CLRType { StructStorage: StructStorage.Boxed })
                 {
@@ -238,8 +238,8 @@ namespace ILRuntime.Runtime.Intepreter
                 return ref *((byte*)stack.StackBase + offset);
             }
 
-            var anchor = anchoredOwner ?? refs[index];
-            if (anchor is NeoValueOwner owner)
+            var anchor = ILRuntimeValueTypeArray.ResolveAddress(anchoredOwner ?? refs[index], ref offset);
+            if (anchor is NeoValueStorage owner)
             {
                 ref byte value = ref ResolveNeoOwnerBytes(owner, offset, size);
                 ownerRefs = owner.References;
@@ -271,7 +271,7 @@ namespace ILRuntime.Runtime.Intepreter
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        static ref byte ResolveNeoOwnerBytes(NeoValueOwner owner, int offset, int size)
+        static ref byte ResolveNeoOwnerBytes(NeoValueStorage owner, int offset, int size)
         {
             if (offset < 0 || offset > owner.Bytes.Length - size)
                 throw new InvalidProgramException("Managed pointer exceeds its value storage.");
@@ -386,8 +386,8 @@ namespace ILRuntime.Runtime.Intepreter
                 return ReadValue((byte*)stack.StackBase + offset, type, refs,
                     type.IsPrimitive || type.IsEnum ? 0 : FrameReferenceIndex(offset));
             }
-            object owner = anchoredOwner ?? refs[index];
-            if (owner is NeoValueOwner valueOwner)
+            object owner = ILRuntimeValueTypeArray.ResolveAddress(anchoredOwner ?? refs[index], ref offset);
+            if (owner is NeoValueStorage valueOwner)
             {
                 fixed (byte* bytes = valueOwner.Bytes)
                     return ReadValue(bytes + offset, type, valueOwner.References, valueOwner.Root(offset));
@@ -452,8 +452,8 @@ namespace ILRuntime.Runtime.Intepreter
                 WriteValue((byte*)stack.StackBase + offset, type, value, refs, root);
                 return;
             }
-            object owner = anchoredOwner ?? refs[index];
-            if (owner is NeoValueOwner valueOwner)
+            object owner = ILRuntimeValueTypeArray.ResolveAddress(anchoredOwner ?? refs[index], ref offset);
+            if (owner is NeoValueStorage valueOwner)
             {
                 fixed (byte* bytes = valueOwner.Bytes)
                     WriteValue(bytes + offset, type, value, valueOwner.References, valueOwner.Root(offset));
@@ -532,14 +532,14 @@ namespace ILRuntime.Runtime.Intepreter
             object owner = null;
             if (index >= 0)
             {
-                owner = refs[index];
+                owner = ILRuntimeValueTypeArray.ResolveAddress(refs[index], ref offset);
                 if (owner is Array array) return ref ArrayItemRef<T>(array, offset);
                 if (owner is T && offset == 0) return ref Unsafe.Unbox<T>(owner);
-                if (!(owner is ILTypeInstance || owner is NeoValueOwner)) return ref Unsafe.NullRef<T>();
+                if (!(owner is ILTypeInstance || owner is NeoValueStorage)) return ref Unsafe.NullRef<T>();
             }
             var type = (CLRType)AppDomain.GetType(typeof(T));
             if (!type.IsPrimitive && !type.IsEnum && type.StructStorage == StructStorage.Boxed)
-                return ref Unsafe.Unbox<T>(ReadAddress(index, offset, type, refs));
+                return ref Unsafe.Unbox<T>(ReadAddress(index, offset, type, refs, owner));
             if (!typeof(T).IsLayoutSequential || RuntimeHelpers.IsReferenceOrContainsReferences<T>() ||
                 type.TotalReferenceCount != 0 || type.TotalPrimitiveSize != Unsafe.SizeOf<T>())
                 return ref Unsafe.NullRef<T>();
@@ -547,7 +547,7 @@ namespace ILRuntime.Runtime.Intepreter
             int size = Unsafe.SizeOf<T>();
             if (index == -1)
                 return ref Unsafe.As<byte, T>(ref ResolveNeoFrameBytes(offset, size));
-            if (owner is NeoValueOwner storage)
+            if (owner is NeoValueStorage storage)
                 return ref Unsafe.As<byte, T>(ref ResolveNeoOwnerBytes(storage, offset, size));
             if (owner is ILTypeInstance instance)
                 return ref Unsafe.As<byte, T>(ref ResolveNeoInstanceBytes(instance, offset, size));

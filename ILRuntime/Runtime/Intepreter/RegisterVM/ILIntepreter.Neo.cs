@@ -936,7 +936,7 @@ namespace ILRuntime.Runtime.Intepreter
         {
             if (instance != null)
                 return ref ResolveNeoILTarget(instance, offset);
-            return ref ((NeoValueOwner)owner).Bytes[offset];
+            return ref ((NeoValueStorage)owner).Bytes[offset];
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -994,11 +994,11 @@ namespace ILRuntime.Runtime.Intepreter
             }
             if (objectIndex < 0 || objectIndex >= mStack.Count)
                 throw new NullReferenceException();
-            owner = mStack[objectIndex];
+            owner = ILRuntimeValueTypeArray.ResolveAddress(mStack[objectIndex], ref baseOffset);
             if (owner == null)
                 throw new NullReferenceException();
             ilOwner = owner as ILTypeInstance;
-            if (ilOwner != null || owner is NeoValueOwner)
+            if (ilOwner != null || owner is ILRuntimeValueTypeArray || owner is NeoValueOwner)
                 return;
             if (receiverKind < 0 && owner is ILTypeInstance[] ilArray)
             {
@@ -1056,13 +1056,13 @@ namespace ILRuntime.Runtime.Intepreter
             if (objectIndex < 0 || objectIndex >= mStack.Count)
                 throw new NullReferenceException();
 #endif
-            owner = mStack[objectIndex];
+            owner = ILRuntimeValueTypeArray.ResolveAddress(mStack[objectIndex], ref offset);
 #if DEBUG
             if (owner == null)
                 throw new NullReferenceException();
 #endif
             ilOwner = owner as ILTypeInstance;
-            if (ilOwner != null || owner is NeoValueOwner)
+            if (ilOwner != null || owner is NeoValueStorage)
                 return;
             if (owner is Array array)
             {
@@ -1337,7 +1337,7 @@ namespace ILRuntime.Runtime.Intepreter
                                     if (objIndex == -1)
                                         *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<int>(
                                             ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                                    else if (fieldIns != null || obj is NeoValueOwner)
+                                    else if (clrType == null)
                                         *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<int>(
                                             ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
                                     else
@@ -1365,7 +1365,7 @@ namespace ILRuntime.Runtime.Intepreter
                                         Unsafe.WriteUnaligned(
                                             ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
                                             *(int*)(frameBase + ip->SrcOffset));
-                                    else if (fieldIns != null || obj is NeoValueOwner)
+                                    else if (clrType == null)
                                         Unsafe.WriteUnaligned(
                                             ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
                                             *(int*)(frameBase + ip->SrcOffset));
@@ -3356,7 +3356,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (objIndex == -1)
                 *(int*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<sbyte>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-            else if (fieldIns != null || obj is NeoValueOwner)
+            else if (fieldIns != null || obj is NeoValueStorage)
                 *(int*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<sbyte>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
             else if ((array = obj as Array) != null)
@@ -3383,7 +3383,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (objIndex == -1)
                 *(int*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<byte>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-            else if (fieldIns != null || obj is NeoValueOwner)
+            else if (fieldIns != null || obj is NeoValueStorage)
                 *(int*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<byte>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
             else if ((array = obj as Array) != null)
@@ -3411,7 +3411,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (objIndex == -1)
                 *(int*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<short>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-            else if (fieldIns != null || obj is NeoValueOwner)
+            else if (fieldIns != null || obj is NeoValueStorage)
                 *(int*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<short>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
             else if ((array = obj as Array) != null)
@@ -3439,7 +3439,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (objIndex == -1)
                 *(int*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<ushort>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-            else if (fieldIns != null || obj is NeoValueOwner)
+            else if (fieldIns != null || obj is NeoValueStorage)
                 *(int*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<ushort>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
             else if (obj is string text)
@@ -3469,7 +3469,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (objIndex == -1)
                 *(int*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<int>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-            else if (fieldIns != null || obj is NeoValueOwner)
+            else if (fieldIns != null || obj is NeoValueStorage)
                 *(int*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<int>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
             else if ((array = obj as Array) != null)
@@ -3498,7 +3498,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (objIndex == -1)
                 *(uint*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<uint>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-            else if (fieldIns != null || obj is NeoValueOwner)
+            else if (fieldIns != null || obj is NeoValueStorage)
                 *(uint*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<uint>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
             else if ((array = obj as Array) != null)
@@ -3525,7 +3525,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (objIndex == -1)
                 *(long*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<long>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-            else if (fieldIns != null || obj is NeoValueOwner)
+            else if (fieldIns != null || obj is NeoValueStorage)
                 *(long*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<long>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
             else if ((array = obj as Array) != null)
@@ -3552,7 +3552,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (objIndex == -1)
                 *(float*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<float>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-            else if (fieldIns != null || obj is NeoValueOwner)
+            else if (fieldIns != null || obj is NeoValueStorage)
                 *(float*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<float>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
             else if ((array = obj as Array) != null)
@@ -3578,7 +3578,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (objIndex == -1)
                 *(double*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<double>(ref ResolveNeoFrameTarget(stackBase, dstIdx));
-            else if (fieldIns != null || obj is NeoValueOwner)
+            else if (fieldIns != null || obj is NeoValueStorage)
                 *(double*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<double>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
             else if ((array = obj as Array) != null)
@@ -3598,7 +3598,7 @@ namespace ILRuntime.Runtime.Intepreter
             object obj;
             Array array;
             int srcIdx, dstIdx, objIndex;
-            NeoValueOwner owner;
+            NeoValueStorage owner;
             ResolveIndirectReceiver(
                 frameBase + ip->SrcOffset, mStack,
                 out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
@@ -3618,7 +3618,7 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 obj = fieldIns.ManagedObjects[ReferenceOffset(fieldIns.Type, dstIdx, fieldIns is ILTypeStaticInstance)];
             }
-            else if ((owner = obj as NeoValueOwner) != null)
+            else if ((owner = obj as NeoValueStorage) != null)
                 obj = owner.References[owner.Root(dstIdx)];
             else if ((array = obj as Array) != null)
             {
@@ -3648,7 +3648,7 @@ namespace ILRuntime.Runtime.Intepreter
                 Unsafe.WriteUnaligned(
                     ref ResolveNeoFrameTarget(stackBase, dstIdx),
                     *(sbyte*)(frameBase + ip->SrcOffset));
-            else if (fieldIns != null || obj is NeoValueOwner)
+            else if (fieldIns != null || obj is NeoValueStorage)
                 Unsafe.WriteUnaligned(
                     ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
                     *(sbyte*)(frameBase + ip->SrcOffset));
@@ -3680,7 +3680,7 @@ namespace ILRuntime.Runtime.Intepreter
                 Unsafe.WriteUnaligned(
                     ref ResolveNeoFrameTarget(stackBase, dstIdx),
                     *(short*)(frameBase + ip->SrcOffset));
-            else if (fieldIns != null || obj is NeoValueOwner)
+            else if (fieldIns != null || obj is NeoValueStorage)
                 Unsafe.WriteUnaligned(
                     ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
                     *(short*)(frameBase + ip->SrcOffset));
@@ -3712,7 +3712,7 @@ namespace ILRuntime.Runtime.Intepreter
                 Unsafe.WriteUnaligned(
                     ref ResolveNeoFrameTarget(stackBase, dstIdx),
                     *(int*)(frameBase + ip->SrcOffset));
-            else if (fieldIns != null || obj is NeoValueOwner)
+            else if (fieldIns != null || obj is NeoValueStorage)
                 Unsafe.WriteUnaligned(
                     ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
                     *(int*)(frameBase + ip->SrcOffset));
@@ -3745,7 +3745,7 @@ namespace ILRuntime.Runtime.Intepreter
                 Unsafe.WriteUnaligned(
                     ref ResolveNeoFrameTarget(stackBase, dstIdx),
                     *(long*)(frameBase + ip->SrcOffset));
-            else if (fieldIns != null || obj is NeoValueOwner)
+            else if (fieldIns != null || obj is NeoValueStorage)
                 Unsafe.WriteUnaligned(
                     ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
                     *(long*)(frameBase + ip->SrcOffset));
@@ -3776,7 +3776,7 @@ namespace ILRuntime.Runtime.Intepreter
                 Unsafe.WriteUnaligned(
                     ref ResolveNeoFrameTarget(stackBase, dstIdx),
                     *(float*)(frameBase + ip->SrcOffset));
-            else if (fieldIns != null || obj is NeoValueOwner)
+            else if (fieldIns != null || obj is NeoValueStorage)
                 Unsafe.WriteUnaligned(
                     ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
                     *(float*)(frameBase + ip->SrcOffset));
@@ -3806,7 +3806,7 @@ namespace ILRuntime.Runtime.Intepreter
                 Unsafe.WriteUnaligned(
                     ref ResolveNeoFrameTarget(stackBase, dstIdx),
                     *(double*)(frameBase + ip->SrcOffset));
-            else if (fieldIns != null || obj is NeoValueOwner)
+            else if (fieldIns != null || obj is NeoValueStorage)
                 Unsafe.WriteUnaligned(
                     ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx),
                     *(double*)(frameBase + ip->SrcOffset));
@@ -3829,7 +3829,7 @@ namespace ILRuntime.Runtime.Intepreter
             object obj;
             Array array;
             int srcIdx, dstIdx, targetRef, objIndex;
-            NeoValueOwner owner;
+            NeoValueStorage owner;
             ResolveIndirectReceiver(
                 frameBase + ip->DstOffset, mStack,
                 out objIndex, out dstIdx, out obj, out fieldIns, out clrType);
@@ -3848,7 +3848,7 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 fieldIns.ManagedObjects[ReferenceOffset(fieldIns.Type, dstIdx, fieldIns is ILTypeStaticInstance)] = srcIdx < 0 ? null : mStack[srcIdx];
             }
-            else if ((owner = obj as NeoValueOwner) != null)
+            else if ((owner = obj as NeoValueStorage) != null)
             {
                 int root = owner.Root(dstIdx);
                 owner.References[root] = srcIdx < 0 ? null : mStack[srcIdx];
@@ -3908,9 +3908,11 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 if (values.Layout.Type != layouts[ip->Operand2].Type) throw new ArrayTypeMismatchException();
                 dstIdx = frameRefBase + ip->Operand3;
-                mStack[dstIdx] = new NeoValueOwner(values, *(int*)(frameBase + ip->OperandOffset));
+                sz = *(int*)(frameBase + ip->OperandOffset);
+                values.Check(sz);
+                mStack[dstIdx] = values;
                 *(int*)(frameBase + ip->DstOffset) = dstIdx;
-                *(int*)(frameBase + ip->DstOffset + 4) = 0;
+                *(int*)(frameBase + ip->DstOffset + 4) = sz * values.Layout.Size;
                 return;
             }
             array = GetNeoArray(mStack, objIndex);
@@ -4332,7 +4334,7 @@ namespace ILRuntime.Runtime.Intepreter
                 if (objIndex == -1)
                     *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<sbyte>(
                         ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                else if (fieldIns != null || obj is NeoValueOwner)
+                else if (clrType == null)
                     *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<sbyte>(
                         ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
                 else
@@ -4367,7 +4369,7 @@ namespace ILRuntime.Runtime.Intepreter
                 if (objIndex == -1)
                     *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<byte>(
                         ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                else if (fieldIns != null || obj is NeoValueOwner)
+                else if (clrType == null)
                     *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<byte>(
                         ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
                 else
@@ -4398,7 +4400,7 @@ namespace ILRuntime.Runtime.Intepreter
                 if (objIndex == -1)
                     *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<short>(
                         ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                else if (fieldIns != null || obj is NeoValueOwner)
+                else if (clrType == null)
                     *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<short>(
                         ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
                 else
@@ -4429,7 +4431,7 @@ namespace ILRuntime.Runtime.Intepreter
                 if (objIndex == -1)
                     *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ushort>(
                         ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                else if (fieldIns != null || obj is NeoValueOwner)
+                else if (clrType == null)
                     *(int*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ushort>(
                         ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
                 else
@@ -4460,7 +4462,7 @@ namespace ILRuntime.Runtime.Intepreter
                 if (objIndex == -1)
                     *(uint*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<uint>(
                         ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                else if (fieldIns != null || obj is NeoValueOwner)
+                else if (clrType == null)
                     *(uint*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<uint>(
                         ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
                 else
@@ -4491,7 +4493,7 @@ namespace ILRuntime.Runtime.Intepreter
                 if (objIndex == -1)
                     *(long*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<long>(
                         ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                else if (fieldIns != null || obj is NeoValueOwner)
+                else if (clrType == null)
                     *(long*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<long>(
                         ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
                 else
@@ -4522,7 +4524,7 @@ namespace ILRuntime.Runtime.Intepreter
                 if (objIndex == -1)
                     *(ulong*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ulong>(
                         ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                else if (fieldIns != null || obj is NeoValueOwner)
+                else if (clrType == null)
                     *(ulong*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<ulong>(
                         ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
                 else
@@ -4553,7 +4555,7 @@ namespace ILRuntime.Runtime.Intepreter
                 if (objIndex == -1)
                     *(float*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<float>(
                         ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                else if (fieldIns != null || obj is NeoValueOwner)
+                else if (clrType == null)
                     *(float*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<float>(
                         ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
                 else
@@ -4584,7 +4586,7 @@ namespace ILRuntime.Runtime.Intepreter
                 if (objIndex == -1)
                     *(double*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<double>(
                         ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2));
-                else if (fieldIns != null || obj is NeoValueOwner)
+                else if (clrType == null)
                     *(double*)(frameBase + ip->DstOffset) = Unsafe.ReadUnaligned<double>(
                         ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2));
                 else
@@ -4598,7 +4600,7 @@ namespace ILRuntime.Runtime.Intepreter
             CLRType clrType;
             object obj;
             int srcIdx, dstIdx, srcRefOffset, objIndex;
-            NeoValueOwner owner;
+            NeoValueStorage owner;
             if (ip->Operand4 == OpCodeR.ILHeapReceiver)
                 obj = GetNeoILInstance(mStack, *(int*)(frameBase + ip->SrcOffset)).ManagedObjects[ip->Operand3];
             else if (ip->Operand4 > 0)
@@ -4632,7 +4634,7 @@ namespace ILRuntime.Runtime.Intepreter
                 {
                     obj = fieldIns.ManagedObjects[ReferenceOffset(fieldIns.Type, dstIdx, fieldIns is ILTypeStaticInstance) + ip->Operand3];
                 }
-                else if ((owner = obj as NeoValueOwner) != null)
+                else if ((owner = obj as NeoValueStorage) != null)
                     obj = owner.References[owner.Root(dstIdx) + ip->Operand3];
                 else
                 {
@@ -4690,7 +4692,7 @@ namespace ILRuntime.Runtime.Intepreter
                     Unsafe.WriteUnaligned(
                         ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
                         *(byte*)(frameBase + ip->SrcOffset));
-                else if (fieldIns != null || obj is NeoValueOwner)
+                else if (clrType == null)
                     Unsafe.WriteUnaligned(
                         ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
                         *(byte*)(frameBase + ip->SrcOffset));
@@ -4728,7 +4730,7 @@ namespace ILRuntime.Runtime.Intepreter
                     Unsafe.WriteUnaligned(
                         ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
                         *(short*)(frameBase + ip->SrcOffset));
-                else if (fieldIns != null || obj is NeoValueOwner)
+                else if (clrType == null)
                     Unsafe.WriteUnaligned(
                         ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
                         *(short*)(frameBase + ip->SrcOffset));
@@ -4766,7 +4768,7 @@ namespace ILRuntime.Runtime.Intepreter
                     Unsafe.WriteUnaligned(
                         ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
                         *(ushort*)(frameBase + ip->SrcOffset));
-                else if (fieldIns != null || obj is NeoValueOwner)
+                else if (clrType == null)
                     Unsafe.WriteUnaligned(
                         ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
                         *(ushort*)(frameBase + ip->SrcOffset));
@@ -4804,7 +4806,7 @@ namespace ILRuntime.Runtime.Intepreter
                     Unsafe.WriteUnaligned(
                         ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
                         *(uint*)(frameBase + ip->SrcOffset));
-                else if (fieldIns != null || obj is NeoValueOwner)
+                else if (clrType == null)
                     Unsafe.WriteUnaligned(
                         ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
                         *(uint*)(frameBase + ip->SrcOffset));
@@ -4842,7 +4844,7 @@ namespace ILRuntime.Runtime.Intepreter
                     Unsafe.WriteUnaligned(
                         ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
                         *(long*)(frameBase + ip->SrcOffset));
-                else if (fieldIns != null || obj is NeoValueOwner)
+                else if (clrType == null)
                     Unsafe.WriteUnaligned(
                         ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
                         *(long*)(frameBase + ip->SrcOffset));
@@ -4880,7 +4882,7 @@ namespace ILRuntime.Runtime.Intepreter
                     Unsafe.WriteUnaligned(
                         ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
                         *(ulong*)(frameBase + ip->SrcOffset));
-                else if (fieldIns != null || obj is NeoValueOwner)
+                else if (clrType == null)
                     Unsafe.WriteUnaligned(
                         ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
                         *(ulong*)(frameBase + ip->SrcOffset));
@@ -4918,7 +4920,7 @@ namespace ILRuntime.Runtime.Intepreter
                     Unsafe.WriteUnaligned(
                         ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
                         *(float*)(frameBase + ip->SrcOffset));
-                else if (fieldIns != null || obj is NeoValueOwner)
+                else if (clrType == null)
                     Unsafe.WriteUnaligned(
                         ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
                         *(float*)(frameBase + ip->SrcOffset));
@@ -4956,7 +4958,7 @@ namespace ILRuntime.Runtime.Intepreter
                     Unsafe.WriteUnaligned(
                         ref ResolveNeoFrameTarget(stackBase, dstIdx + ip->Operand2),
                         *(double*)(frameBase + ip->SrcOffset));
-                else if (fieldIns != null || obj is NeoValueOwner)
+                else if (clrType == null)
                     Unsafe.WriteUnaligned(
                         ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx + ip->Operand2),
                         *(double*)(frameBase + ip->SrcOffset));
@@ -4974,7 +4976,7 @@ namespace ILRuntime.Runtime.Intepreter
             CLRType clrType;
             object obj;
             int srcIdx, dstIdx, dstRefOffset, targetRef, objIndex;
-            NeoValueOwner owner;
+            NeoValueStorage owner;
             srcIdx = *(int*)(frameBase + ip->SrcOffset);
             object srcObj;
             if (srcIdx < 0)
@@ -5021,7 +5023,7 @@ namespace ILRuntime.Runtime.Intepreter
                     Unsafe.WriteUnaligned(ref ResolveNeoILTarget(fieldIns, dstIdx + ip->Operand2),
                         srcObj == null ? -1 : targetRef);
                 }
-                else if ((owner = obj as NeoValueOwner) != null)
+                else if ((owner = obj as NeoValueStorage) != null)
                 {
                     targetRef = owner.Root(dstIdx) + ip->Operand3;
                     owner.References[targetRef] = srcObj;
@@ -5056,7 +5058,7 @@ namespace ILRuntime.Runtime.Intepreter
             CLRType clrType;
             object obj;
             int sz, refCnt, srcIdx, dstIdx, srcRefOffset, dstRefOffset, hash, objIndex;
-            NeoValueOwner owner;
+            NeoValueStorage owner;
             sz = ip->Operand;
             srcRefOffset = ip->Operand2 & 0xFFFF;
             srcIdx = (ip->Operand2 >> 16) & 0xFFFF;
@@ -5103,7 +5105,7 @@ namespace ILRuntime.Runtime.Intepreter
                     if (refCnt > 0)
                         fieldIns.ManagedObjects.CopyTo(ReferenceOffset(fieldIns.Type, dstRefOffset, fieldIns is ILTypeStaticInstance) + (ip->Operand3 & 0xFFFF), mStack, frameRefBase + srcIdx, refCnt);
                 }
-                else if ((owner = obj as NeoValueOwner) != null)
+                else if ((owner = obj as NeoValueStorage) != null)
                 {
                     if (sz > 0)
                         Unsafe.CopyBlockUnaligned(ref *(frameBase + ip->DstOffset),
@@ -5139,7 +5141,7 @@ namespace ILRuntime.Runtime.Intepreter
             CLRType clrType;
             object obj;
             int sz, refCnt, srcIdx, dstIdx, srcRefOffset, dstRefOffset, hash, objIndex;
-            NeoValueOwner owner;
+            NeoValueStorage owner;
             sz = ip->Operand;
             srcRefOffset = ip->Operand2 & 0xFFFF;
             srcIdx = (ip->Operand2 >> 16) & 0xFFFF;
@@ -5185,7 +5187,7 @@ namespace ILRuntime.Runtime.Intepreter
                     if (refCnt > 0)
                         mStack.CopyTo(frameRefBase + srcIdx, fieldIns.ManagedObjects, ReferenceOffset(fieldIns.Type, dstRefOffset, fieldIns is ILTypeStaticInstance) + (ip->Operand3 & 0xFFFF), refCnt);
                 }
-                else if ((owner = obj as NeoValueOwner) != null)
+                else if ((owner = obj as NeoValueStorage) != null)
                 {
                     if (sz > 0)
                         Unsafe.CopyBlockUnaligned(ref owner.Bytes[dstRefOffset + srcRefOffset],

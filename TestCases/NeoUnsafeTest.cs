@@ -83,6 +83,27 @@ namespace TestCases
                 throw new Exception("pin unwind");
         }
         struct Root { public int Value; public object Item; }
+        struct NestedRoot { public object Tag; public Root Inner; }
+
+        public static void NeoUnsafeNestedArrayByRef()
+        {
+            var a = new NestedRoot[3];
+            a[0].Inner.Item = "first";
+            a[2].Tag = "tag";
+            ref Root inner = ref a[2].Inner;
+            ref object item = ref inner.Item;
+            ref int number = ref inner.Value;
+            number = 17;
+            item = "before";
+            if (a[2].Inner.Value != 17 || (string)a[2].Inner.Item != "before")
+                throw new Exception("flat element alias");
+            var view = (NestedRoot[])NeoStep18CLRHost.EchoGeneric<Array>(a);
+            number++;
+            item = "after";
+            if (view[2].Inner.Value != 18 || (string)view[2].Inner.Item != "after" ||
+                (string)view[2].Tag != "tag" || (string)view[0].Inner.Item != "first")
+                throw new Exception("published element alias");
+        }
 
         public static void NeoUnsafeLocal()
         {

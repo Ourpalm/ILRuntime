@@ -81,8 +81,8 @@ namespace ILRuntime.Runtime.Intepreter
             if (index == -1) return (IntPtr)((byte*)stack.StackBase + offset);
             object obj = refs[index];
             native ??= new NativeFrame();
-            if (obj is NeoValueOwner cell && cell.ArrayOwner != null)
-                return native.Pin(null, checked(cell.Element * cell.ArrayOwner.Layout.Size + offset), cell.ArrayOwner);
+            if (obj is ILRuntimeValueTypeArray values)
+                return native.Pin(null, offset, values);
             if (obj is ILTypeInstance instance)
                 return native.Pin(instance.Primitives, offset);
             if (obj is ILTypeInstance[]) throw new InvalidOperationException("Cannot pin a CLR-layout IL array.");

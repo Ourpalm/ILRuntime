@@ -54,36 +54,44 @@ namespace ILRuntime.Runtime.Intepreter
             WriteValue(destination, type, value, refs, referenceBase);
         }
 
-        internal sealed class NeoValueOwner
+        internal abstract class NeoValueStorage
         {
             static readonly AutoList EmptyReferences = new AutoList(0);
 
             internal readonly IType Type;
-            readonly byte[] bytes;
-            readonly AutoList references;
-            internal readonly ILRuntimeValueTypeArray ArrayOwner;
-            internal readonly int Element;
-            internal Span<byte> Bytes => ArrayOwner == null ? bytes.AsSpan() : ArrayOwner.Bytes(Element);
-            internal AutoList References => ArrayOwner == null ? references : ArrayOwner.Roots(Element);
-            internal int Root(int offset) => (ArrayOwner == null ? 0 : ArrayOwner.RootBase(Element)) + ReferenceOffset(Type, offset);
+            internal byte[] Bytes { get; private set; }
+            internal AutoList References { get; private set; }
 
-            internal NeoValueOwner(ILRuntimeValueTypeArray array, int element)
-            {
-                array.Check(element);
-                Type = array.Layout.Type;
-                ArrayOwner = array;
-                Element = element;
-            }
-
-            internal NeoValueOwner(IType type, NeoValueLayout layout)
+            protected NeoValueStorage(IType type, NeoValueLayout layout, int length)
             {
                 Type = type;
-                bytes = new byte[layout.Size];
-                int count = layout.ReferenceCount;
-                references = count == 0 ? EmptyReferences : new AutoList(count);
+                Bytes = new byte[checked(length * layout.Size)];
+                int count = checked(length * layout.ReferenceCount);
+                References = count == 0 ? EmptyReferences : new AutoList(count);
                 if (count != 0)
                     References.ExpandBySize(count);
             }
+
+            protected void ReleaseStorage()
+            {
+                Bytes = null;
+                References = null;
+            }
+
+            internal int Root(int offset)
+            {
+                if (this is ILRuntimeValueTypeArray array)
+                {
+                    int element = Math.DivRem(offset, array.Layout.Size, out int field);
+                    return element * array.Layout.ReferenceCount + ReferenceOffset(Type, field);
+                }
+                return ReferenceOffset(Type, offset);
+            }
+        }
+
+        internal sealed class NeoValueOwner : NeoValueStorage
+        {
+            internal NeoValueOwner(IType type, NeoValueLayout layout) : base(type, layout, 1) { }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -1,5 +1,6 @@
 #if ENABLE_NEO_MODE
 using System;
+using System.Runtime.CompilerServices;
 using ILRuntime.CLR.TypeSystem;
 using ILRuntime.Other;
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
@@ -46,13 +47,11 @@ namespace ILRuntime.Runtime.Intepreter
 
     // The wrapper stays stable across publication. A managed address identifies
     // an element and a field offset, never a particular backing buffer.
-    internal sealed unsafe class ILRuntimeValueTypeArray
+    internal sealed unsafe class ILRuntimeValueTypeArray : ILIntepreter.NeoValueStorage
     {
         internal readonly ILType ArrayType;
         internal readonly NeoValueLayout Layout;
         internal readonly int Length;
-        internal byte[] Data { get; private set; }
-        AutoList roots;
         ILTypeInstance[] elements;
         internal static object Identity(object value) =>
             value is ILRuntimeValueTypeArray array && array.elements != null ? array.elements : value;
@@ -68,14 +67,27 @@ namespace ILRuntime.Runtime.Intepreter
         }
 
         ILRuntimeValueTypeArray(ILType type, ILType arrayType, int length)
+            : base(type, type.NeoValueLayout, length)
         {
             ArrayType = arrayType;
             Layout = type.NeoValueLayout;
             Length = length;
-            Data = new byte[checked(length * Layout.Size)];
-            int count = checked(length * Layout.ReferenceCount);
-            roots = new AutoList(count);
-            if (count != 0) roots.ExpandBySize(count);
+        }
+
+        // A live byref keeps its absolute byte offset across publication.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static object ResolveAddress(object owner, ref int offset)
+        {
+            if (owner is ILRuntimeValueTypeArray array && array.elements != null)
+                return array.PublishedElement(ref offset);
+            return owner;
+        }
+
+        ILTypeInstance PublishedElement(ref int offset)
+        {
+            int index = Math.DivRem(offset, Layout.Size, out int field);
+            offset = field;
+            return elements[index];
         }
 
         static ILTypeInstance[] AllocateElements(ILType type, int length)
@@ -97,8 +109,7 @@ namespace ILRuntime.Runtime.Intepreter
                     fixed (byte* dst = target[i].Primitives)
                         Load(i, dst, target[i].ManagedObjects, 0);
                 elements = target;
-                Data = null;
-                roots = null;
+                ReleaseStorage();
                 ArrayType.RecordArray(exposed: true);
                 return elements;
             }
@@ -111,7 +122,7 @@ namespace ILRuntime.Runtime.Intepreter
                 if (elements != null || Layout.ReferenceCount != 0)
                     throw new InvalidOperationException("Array has no pinnable native layout.");
                 pins++;
-                return Data;
+                return Bytes;
             }
         }
 
@@ -125,22 +136,22 @@ namespace ILRuntime.Runtime.Intepreter
             if ((uint)index >= (uint)Length) throw new IndexOutOfRangeException();
         }
 
-        internal Span<byte> Bytes(int i) => elements == null
-            ? Data.AsSpan(checked(i * Layout.Size), Layout.Size) : elements[i].Primitives.AsSpan();
-        internal AutoList Roots(int i) => elements == null ? roots : elements[i].ManagedObjects;
+        Span<byte> ElementBytes(int i) => elements == null
+            ? Bytes.AsSpan(checked(i * Layout.Size), Layout.Size) : elements[i].Primitives.AsSpan();
+        AutoList Roots(int i) => elements == null ? References : elements[i].ManagedObjects;
         internal int RootBase(int i) => elements == null ? i * Layout.ReferenceCount : 0;
 
         internal void Load(int i, byte* dst, AutoList refs, int root)
         {
             Check(i);
-            fixed (byte* src = Bytes(i))
+            fixed (byte* src = ElementBytes(i))
                 ILIntepreter.CopyNeoValue(Layout, src, Roots(i), RootBase(i), dst, refs, root);
         }
 
         internal void Store(int i, byte* src, AutoList refs, int root)
         {
             Check(i);
-            fixed (byte* dst = Bytes(i))
+            fixed (byte* dst = ElementBytes(i))
                 ILIntepreter.CopyNeoValue(Layout, src, refs, root, dst, Roots(i), RootBase(i));
         }
 
@@ -154,7 +165,7 @@ namespace ILRuntime.Runtime.Intepreter
         {
             if (start < 0 || count < 0 || start > Length - count) throw new IndexOutOfRangeException();
             for (int i = start; i < start + count; i++)
-                fixed (byte* dst = Bytes(i))
+                fixed (byte* dst = ElementBytes(i))
                     ILIntepreter.ClearNeoValue(dst, Layout.Size, Roots(i), RootBase(i), Layout.ReferenceCount);
         }
 
@@ -175,8 +186,8 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 int index = backwards ? count - 1 - j : j;
                 int i = start + index, k = offset + index;
-                fixed (byte* input = src != null ? src.Bytes(i) : from[i].Primitives.AsSpan())
-                fixed (byte* output = dst != null ? dst.Bytes(k) : to[k].Primitives.AsSpan())
+                fixed (byte* input = src != null ? src.ElementBytes(i) : from[i].Primitives.AsSpan())
+                fixed (byte* output = dst != null ? dst.ElementBytes(k) : to[k].Primitives.AsSpan())
                     ILIntepreter.CopyNeoValue(layout, input, src != null ? src.Roots(i) : from[i].ManagedObjects,
                         src?.RootBase(i) ?? 0, output, dst != null ? dst.Roots(k) : to[k].ManagedObjects, dst?.RootBase(k) ?? 0);
             }
