@@ -56,6 +56,9 @@ namespace ILRuntime.Runtime.Debugger
 #endif
                 return interpreter.ReadAddress(*(int*)source, *(int*)(source + 4), type, refs);
             }
+            // Byref-like values cannot be boxed, even when formatting exception diagnostics.
+            if (type is ILRuntime.CLR.TypeSystem.CLRType view && (view.IsSpanView || view.IsSpanCursor))
+                return $"{type.FullName} (start={*(int*)(source + 4)}, length={*(int*)(source + 8)})";
             return interpreter.ReadValue(source, type, refs, frame.ManagedStackBase + slot.RefOffset);
         }
 

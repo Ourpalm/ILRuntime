@@ -71,7 +71,8 @@ namespace ILRuntime.Runtime.CLRBinding
         static bool TryGetAsyncBuilder(MethodInfo method, Enviorment.AppDomain domain, out MethodInfo legacy)
         {
             legacy = method;
-            int count = method.Name == "Start" ? 1 :
+            int count = method.Name == "Start" ||
+                (method.Name == "MoveNext" && method.DeclaringType.FullName == "System.Runtime.CompilerServices.AsyncIteratorMethodBuilder") ? 1 :
                 method.Name == "AwaitOnCompleted" || method.Name == "AwaitUnsafeOnCompleted" ? 2 : 0;
             if (count == 0 || !method.IsGenericMethod || method.IsStatic || method.ReturnType != typeof(void))
                 return false;
@@ -355,7 +356,7 @@ namespace ILRuntime.Runtime.CLRBinding
                 sb.AppendLine($"            ref var builder = ref __intp.NeoReceiver<{typeClsName}>(__frameBase, __mStack);");
                 sb.AppendLine($"            var state = ILRuntime.Runtime.Async.AsyncBuilderBinding.GetStateMachine(__intp, __method, __frameBase + {param.Length * 8}, __mStack);");
                 if (param.Length == 1)
-                    sb.AppendLine("            builder.Start(ref state);");
+                    sb.AppendLine($"            builder.{i.Name}(ref state);");
                 else
                 {
                     var awaiter = i.GetGenericArguments()[0];
@@ -367,9 +368,9 @@ namespace ILRuntime.Runtime.CLRBinding
                     }
                     else
                     {
-                        sb.AppendLine($"            var awaiter = __intp.ReadRef<{name}>(__frameBase + 8, __mStack);");
+                        sb.AppendLine($"            var awaiter = ILRuntime.Runtime.Async.AsyncBuilderBinding.ReadAwaiter<{name}>(__intp, __method, __frameBase + 8, __mStack);");
                         sb.AppendLine($"            try {{ builder.{i.Name}(ref awaiter, ref state); }}");
-                        sb.AppendLine("            finally { __intp.WriteRef(__frameBase + 8, __mStack, awaiter); }");
+                        sb.AppendLine("            finally { ILRuntime.Runtime.Async.AsyncBuilderBinding.WriteAwaiter(__intp, __method, __frameBase + 8, __mStack, awaiter); }");
                     }
                 }
                 sb.AppendLine("        }");

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using ILRuntimeTest.TestFramework;
 using System.Threading.Tasks;
 
@@ -6,6 +7,216 @@ namespace TestCases
 {
     public static class NeoStep20Test
     {
+        static int disposed;
+
+        struct Counter : IEnumerator<int>
+        {
+            public int Current { get; private set; }
+            object System.Collections.IEnumerator.Current => Current;
+            public bool MoveNext() => ++Current <= 3;
+            public void Reset() => Current = 0;
+            public void Dispose() => Current = -1;
+        }
+
+        static int ReadCounter<T>(ref T items) where T : struct, IEnumerator<int>
+        {
+            int sum = 0;
+            while (items.MoveNext()) sum += items.Current;
+            items.Dispose();
+            return sum;
+        }
+
+        public static void NeoStep20Enumerator()
+        {
+            var items = new Counter();
+            if (ReadCounter(ref items) != 6 || items.Current != -1) throw new Exception("struct enumerator copy");
+            IEnumerator<int> boxed = new Counter();
+            if (!boxed.MoveNext() || boxed.Current != 1) throw new Exception("boxed counter");
+            boxed.Reset();
+            if (boxed.Current != 0) throw new Exception("reset");
+        }
+
+        static IEnumerable<string> Words()
+        {
+            yield return "one";
+        }
+
+        sealed class Entry { }
+
+        static IEnumerable<Entry> Entries(Entry item)
+        {
+            yield return item;
+        }
+
+        static IEnumerable<decimal> Prices()
+        {
+            yield return 12.5m;
+        }
+
+        public static void NeoStep20HotfixElementBridge()
+        {
+            var entry = new Entry();
+            NeoStep18CLRHost.CheckSequenceBridge(Entries(entry), entry);
+        }
+
+        public static void NeoStep20CovariantBridge()
+        {
+            var words = Words();
+            NeoStep18CLRHost.CheckStringBridge(words, words);
+        }
+
+        public static void NeoStep20DecimalBridge() => NeoStep18CLRHost.CheckDecimalBridge(Prices());
+
+        public static void NeoStep20CovariantYield()
+        {
+            IEnumerable<object> words = Words();
+            int count = 0;
+            foreach (object word in words)
+            {
+                if ((string)word != "one") throw new Exception("covariant Current");
+                count++;
+            }
+            if (count != 1) throw new Exception("covariant enumerator");
+        }
+
+        static IEnumerable<int> BrokenSequence()
+        {
+            try
+            {
+                yield return 1;
+                throw new InvalidOperationException("iterator error");
+            }
+            finally { disposed++; }
+        }
+
+        public static void NeoStep20IteratorFault()
+        {
+            disposed = 0;
+            var cursor = BrokenSequence().GetEnumerator();
+            if (!cursor.MoveNext() || disposed != 0) throw new Exception("premature cleanup");
+            try { cursor.MoveNext(); throw new Exception("missing iterator exception"); }
+            catch (InvalidOperationException) { }
+            if (disposed != 1) throw new Exception("fault cleanup");
+        }
+
+        struct LocalAwaiter : System.Runtime.CompilerServices.INotifyCompletion
+        {
+            public static Action Resume;
+            public bool IsCompleted => false;
+            public LocalAwaiter GetAwaiter() => this;
+            public void OnCompleted(Action continuation) => Resume = continuation;
+            public int GetResult() => 16;
+        }
+
+        static async Task<int> WaitLocally() => await new LocalAwaiter();
+
+        sealed class CriticalAwaiter : System.Runtime.CompilerServices.ICriticalNotifyCompletion
+        {
+            public Action Resume;
+            public bool IsCompleted => false;
+            public CriticalAwaiter GetAwaiter() => this;
+            public void OnCompleted(Action continuation) => throw new Exception("wrong await path");
+            public void UnsafeOnCompleted(Action continuation) => Resume = continuation;
+            public int GetResult() => 18;
+        }
+
+        static async Task<int> WaitCritical(CriticalAwaiter awaiter) => await awaiter;
+
+        public static void NeoStep20CriticalAwaiter()
+        {
+            var awaiter = new CriticalAwaiter();
+            var task = WaitCritical(awaiter);
+            if (task.IsFaulted) task.GetAwaiter().GetResult();
+            if (task.IsCompleted || awaiter.Resume == null) throw new Exception("critical registration");
+            awaiter.Resume();
+            if (!task.IsCompleted || task.GetAwaiter().GetResult() != 18) throw new Exception("critical resume");
+        }
+
+        public static void NeoStep20LocalAwaiter()
+        {
+            var task = WaitLocally();
+            if (task.IsFaulted) task.GetAwaiter().GetResult();
+            if (task.IsCompleted || LocalAwaiter.Resume == null) throw new Exception("local awaiter registration");
+            LocalAwaiter.Resume();
+            LocalAwaiter.Resume = null;
+            if (!task.IsCompleted || task.GetAwaiter().GetResult() != 16) throw new Exception("local awaiter resume");
+        }
+
+        static IEnumerable<int> Numbers()
+        {
+            try
+            {
+                yield return 3;
+                yield return 4;
+            }
+            finally { disposed++; }
+        }
+
+        public static void NeoStep20Yield()
+        {
+            disposed = 0;
+            var values = Numbers();
+            foreach (int value in values)
+                if (value == 3) break;
+            if (disposed != 1) throw new Exception("early exit");
+            int sum = 0;
+            foreach (int value in values) sum += value;
+            if (sum != 7 || disposed != 2) throw new Exception("repeat enumeration");
+        }
+
+        public static void NeoStep20YieldToHost()
+        {
+            disposed = 0;
+            var values = Numbers();
+            if (NeoStep18CLRHost.SumSequence(values, values) != 7 || disposed != 1)
+                throw new Exception("host enumeration");
+        }
+
+        static async IAsyncEnumerable<int> AsyncNumbers(Task gate)
+        {
+            try
+            {
+                yield return 1;
+                await gate;
+                yield return 2;
+            }
+            finally { disposed++; }
+        }
+
+        static async Task<int> Collect(Task gate)
+        {
+            int sum = 0;
+            await foreach (int value in AsyncNumbers(gate)) sum += value;
+            return sum;
+        }
+
+        public static void NeoStep20AsyncYield()
+        {
+            disposed = 0;
+            var probe = AsyncNumbers(Task.CompletedTask).GetAsyncEnumerator();
+            if (!probe.MoveNextAsync().Result || probe.Current != 1) throw new Exception("first yield");
+            probe.DisposeAsync().GetAwaiter().GetResult();
+            if (disposed != 1) throw new Exception("early dispose");
+            disposed = 0;
+            var gate = new TaskCompletionSource<bool>();
+            var result = Collect(gate.Task);
+            if (result.IsFaulted) result.GetAwaiter().GetResult();
+            if (result.IsCompleted) throw new Exception("missing suspension");
+            gate.SetResult(true);
+            if (result.GetAwaiter().GetResult() != 3 || disposed != 1) throw new Exception("async enumeration");
+            var cancel = new TaskCompletionSource<bool>();
+            var cancelled = Collect(cancel.Task);
+            cancel.SetCanceled();
+            try
+            {
+                cancelled.GetAwaiter().GetResult();
+                throw new Exception("missing cancellation");
+            }
+            catch (OperationCanceledException)
+            {
+                if (disposed != 2) throw new Exception("cancellation cleanup");
+            }
+        }
         struct Cursor : INeoCursor<int>
         {
             int index;
@@ -183,6 +394,16 @@ namespace TestCases
         {
             int value = await first;
             return value + await second;
+        }
+
+        public static void NeoStep20OneSuspension()
+        {
+            var first = new TaskCompletionSource<int>();
+            var second = new TaskCompletionSource<int>();
+            second.SetResult(12);
+            var task = Twice(first.Task, second.Task);
+            first.SetResult(30);
+            if (task.GetAwaiter().GetResult() != 42) throw new Exception("one suspension");
         }
 
         public static void NeoStep20Resume()

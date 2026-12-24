@@ -38,6 +38,45 @@ namespace ILRuntimeTest.TestFramework
 
         public static int? EchoNullableInt(int? value) => value;
 
+        public static int?[] UpdateNullableItems(int?[] values)
+        {
+            if (values[1] != 42) throw new InvalidOperationException("Lost array write.");
+            values[1] = 17;
+            return values;
+        }
+
+        public static int SumSequence(IEnumerable<int> values, IEnumerable<int> same)
+        {
+            if (!ReferenceEquals(values, same)) throw new InvalidOperationException("Duplicate iterator bridge.");
+            int total = 0;
+            foreach (int item in values) total += item;
+            return total;
+        }
+
+        public static void CheckSequenceBridge(System.Collections.IEnumerable values, object expected)
+        {
+            if (!(values is IEnumerable<ILRuntime.Runtime.Intepreter.ILTypeInstance> typed))
+                throw new InvalidOperationException("Lost the hotfix element type.");
+            using (var cursor = typed.GetEnumerator())
+            {
+                if (!cursor.MoveNext() || !ReferenceEquals(cursor.Current, expected) || cursor.MoveNext())
+                    throw new InvalidOperationException("Lost the hotfix element identity.");
+            }
+        }
+
+        public static void CheckStringBridge(IEnumerable<object> values, IEnumerable<string> same)
+        {
+            if (!ReferenceEquals(values, same)) throw new InvalidOperationException("Lost the covariant bridge.");
+            using (var cursor = same.GetEnumerator())
+                if (!cursor.MoveNext() || cursor.Current != "one") throw new InvalidOperationException("Lost string.");
+        }
+
+        public static void CheckDecimalBridge(IEnumerable<decimal> values)
+        {
+            using (var cursor = values.GetEnumerator())
+                if (!cursor.MoveNext() || cursor.Current != 12.5m) throw new InvalidOperationException("Lost decimal.");
+        }
+
         public static NeoStep18Payload? EchoNullableStruct(NeoStep18Payload? value) => value;
 
         public static void UnsupportedNullableRef(ref int? value) => value = null;
@@ -53,7 +92,7 @@ namespace ILRuntimeTest.TestFramework
 #if ENABLE_NEO_MODE
             var app = TestBase.TestSession.LastSession.Appdomain;
             var type = app.GetType("TestCases.NeoStep181Test");
-            CheckNullableRejection(app, type, "CreateNullableArray", "array");
+            CheckNullableRejection(app, type, "CreateUnmappableNullableArray", "array");
             CheckNullableRejection(app, type, "InvokeNullableRef", "ref/out");
             CheckNullableRejection(app, type, "MakeUnmappableGeneric", "generic");
 #endif

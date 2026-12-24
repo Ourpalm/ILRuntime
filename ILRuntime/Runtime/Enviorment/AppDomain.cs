@@ -60,20 +60,31 @@ namespace ILRuntime.Runtime.Enviorment
     public class AppDomain
     {
 #if ENABLE_NEO_MODE
-        readonly HashSet<Type> neoInterfaces = new HashSet<Type> { typeof(System.Runtime.CompilerServices.IAsyncStateMachine) };
+        readonly HashSet<Type> interfacesSupportingILDispatch = new HashSet<Type>
+        {
+            typeof(IDisposable), typeof(System.Collections.IEnumerable), typeof(System.Collections.IEnumerator),
+            typeof(IEnumerable<>), typeof(IEnumerator<>), typeof(IAsyncDisposable),
+            typeof(IAsyncEnumerable<>), typeof(IAsyncEnumerator<>),
+            typeof(System.Runtime.CompilerServices.IAsyncStateMachine),
+            typeof(System.Runtime.CompilerServices.INotifyCompletion),
+            typeof(System.Runtime.CompilerServices.ICriticalNotifyCompletion),
+            typeof(System.Threading.Tasks.Sources.IValueTaskSource),
+            typeof(System.Threading.Tasks.Sources.IValueTaskSource<>),
+            typeof(IComparable), typeof(IComparable<>), typeof(IEquatable<>)
+        };
 
         /// <summary>Enable IL-side dispatch before loading implementations. Does not create a CLR proxy.</summary>
         public void RegisterCLRInterface(Type contract)
         {
             if (!contract.IsInterface || contract.ContainsGenericParameters)
                 throw new ArgumentException("Expected a closed CLR interface.", nameof(contract));
-            neoInterfaces.Add(contract);
-            foreach (var parent in contract.GetInterfaces()) neoInterfaces.Add(parent);
+            interfacesSupportingILDispatch.Add(contract);
+            foreach (var parent in contract.GetInterfaces()) interfacesSupportingILDispatch.Add(parent);
         }
 
-        public void RegisterNeoInterface(Type contract) => RegisterCLRInterface(contract);
-
-        internal bool IsNeoInterface(Type type) => neoInterfaces.Contains(type);
+        internal bool SupportsILInterfaceDispatch(Type type) =>
+            interfacesSupportingILDispatch.Contains(type) ||
+            (type.IsConstructedGenericType && interfacesSupportingILDispatch.Contains(type.GetGenericTypeDefinition()));
 #endif
         Queue<ILIntepreter> freeIntepreters = new Queue<ILIntepreter>();
         Dictionary<int, ILIntepreter> intepreters = new Dictionary<int, ILIntepreter>();
@@ -1613,6 +1624,8 @@ namespace ILRuntime.Runtime.Enviorment
                     throw new ArgumentException("The logical Nullable type belongs to another AppDomain.");
                 return reflectionType.CLRType;
             }
+            if (t.IsSZArray && Nullable.GetUnderlyingType(t.GetElementType()) is Type arrayUnderlying)
+                return GetNeoNullable(GetType(arrayUnderlying)).MakeArrayType(1);
             if (t.IsByRef && Nullable.GetUnderlyingType(t.GetElementType()) is Type byRefUnderlying)
                 return GetNeoNullable(GetType(byRefUnderlying)).ByRefType;
             if (Nullable.GetUnderlyingType(t) is Type underlying)

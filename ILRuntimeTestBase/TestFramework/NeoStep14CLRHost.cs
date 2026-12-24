@@ -131,7 +131,7 @@ namespace ILRuntimeTest.TestFramework
                     break;
 
                 case "RejectClauses":
-                    TestRejectedClauses();
+                    TestExceptionClauses();
                     break;
 
                 case "HandlerAtMethodEnd":
@@ -265,7 +265,7 @@ namespace ILRuntimeTest.TestFramework
             }
         }
 
-        private static void TestRejectedClauses()
+        private static void TestExceptionClauses()
         {
             foreach (var kind in new[] { Cil.ExceptionHandlerType.Filter, Cil.ExceptionHandlerType.Fault })
             {
@@ -336,9 +336,10 @@ namespace ILRuntimeTest.TestFramework
                             try
                             {
                                 intp.Run(target, null, null);
-                                throw new Exception("Expected a compilation error");
+                                if (kind == Cil.ExceptionHandlerType.Filter)
+                                    throw new Exception("Expected a compilation error");
                             }
-                            catch (NotSupportedException failure)
+                            catch (NotSupportedException failure) when (kind == Cil.ExceptionHandlerType.Filter)
                             {
                                 if (!failure.Message.Contains(kind.ToString()) || !failure.Message.Contains(method.Name))
                                     throw new Exception("Step14 missing unsupported clause diagnostic", failure);

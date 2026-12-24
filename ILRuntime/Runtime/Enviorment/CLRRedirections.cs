@@ -64,6 +64,11 @@ namespace ILRuntime.Runtime.Enviorment
                 ConstructNullable(result, type, refs, resultRefs, frame, refs, argumentRefs);
                 return;
             }
+            if (*(int*)frame >= 0 && refs[*(int*)frame] is Array array)
+            {
+                type.ArrayAccess.SetPayload(intp, array, *(int*)(frame + 4), frame + binding.FirstArgument.Offset, refs, argumentRefs);
+                return;
+            }
             ref byte receiver = ref intp.ResolveNeoNullableAddress(*(int*)frame, *(int*)(frame + 4), type, refs,
                 out var ownerRefs, out int referenceBase);
             fixed (byte* destination = &receiver)
@@ -73,6 +78,12 @@ namespace ILRuntime.Runtime.Enviorment
         internal static void NullableHasValueNeo(ILIntepreter intp, byte* frame, AutoList refs,
             CLRMethod method, bool newobj, byte* result, int resultRefs)
         {
+            if (*(int*)frame >= 0 && refs[*(int*)frame] is Array array)
+            {
+                bool present = method.NullableBinding.NullableType.ArrayAccess.TryReadPayload(intp, array, *(int*)(frame + 4), null, refs, 0);
+                if (result != null) *(int*)result = present ? 1 : 0;
+                return;
+            }
             byte hasValue = intp.ResolveNeoNullableAddress(*(int*)frame, *(int*)(frame + 4), method.NullableBinding.NullableType,
                 refs, out _, out _, resolveReferences: false);
             if (result != null)
@@ -106,17 +117,9 @@ namespace ILRuntime.Runtime.Enviorment
         {
             var binding = method.NullableBinding;
             var type = binding.NullableType;
-            ref byte receiver = ref intp.ResolveNeoNullableAddress(*(int*)frame, *(int*)(frame + 4), type, refs,
-                out var ownerRefs, out int referenceBase, resolveReferences: result != null);
-            if (result == null)
-                return;
-            if (receiver == 0)
+            if (!CopyNullableReceiverPayload(intp, frame, type, refs, result, resultRefs) && result != null)
                 CopyNullablePayloadToResult(frame + binding.FirstArgument.Offset, type,
                     refs, intp.NeoRedirectArgumentRefBase, result, refs, resultRefs);
-            else
-                fixed (byte* source = &receiver)
-                    CopyNullablePayloadToResult(source + type.NeoNullableLayout.PayloadOffset, type,
-                        ownerRefs, referenceBase, result, refs, resultRefs);
         }
 
         internal static void NullableImplicitNeo(ILIntepreter intp, byte* frame, AutoList refs,
@@ -418,6 +421,8 @@ namespace ILRuntime.Runtime.Enviorment
         static bool CopyNullableReceiverPayload(ILIntepreter intp, byte* frame, CLRType type, AutoList refs,
             byte* result, int resultRefs)
         {
+            if (*(int*)frame >= 0 && refs[*(int*)frame] is Array array)
+                return type.ArrayAccess.TryReadPayload(intp, array, *(int*)(frame + 4), result, refs, resultRefs);
             ref byte receiver = ref intp.ResolveNeoNullableAddress(*(int*)frame, *(int*)(frame + 4), type, refs,
                 out var ownerRefs, out int referenceBase, resolveReferences: result != null);
             if (receiver == 0)
@@ -432,6 +437,12 @@ namespace ILRuntime.Runtime.Enviorment
         static bool TryReadNullablePrimitive<T>(ILIntepreter intp, byte* frame, CLRType type, AutoList refs, out T value)
             where T : struct
         {
+            if (*(int*)frame >= 0 && refs[*(int*)frame] is T?[] array)
+            {
+                T? item = array[*(int*)(frame + 4)];
+                value = item.GetValueOrDefault();
+                return item.HasValue;
+            }
             ref byte receiver = ref intp.ResolveNeoNullableAddress(*(int*)frame, *(int*)(frame + 4), type, refs,
                 out _, out _, resolveReferences: false);
             bool hasValue = receiver != 0;
@@ -458,7 +469,7 @@ namespace ILRuntime.Runtime.Enviorment
             *destination = 1;
         }
 
-        static void CopyNullablePayloadToResult(byte* source, CLRType type, AutoList sourceRefs, int sourceRefBase,
+        internal static void CopyNullablePayloadToResult(byte* source, CLRType type, AutoList sourceRefs, int sourceRefBase,
             byte* destination, AutoList destinationRefs, int destinationRefBase)
         {
             var layout = type.NeoNullableLayout;

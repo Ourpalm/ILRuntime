@@ -24,7 +24,9 @@ namespace ILRuntimeTest.TestFramework
             app.RegisterCrossBindingAdaptor(new TestClass2Adapter());            
             app.RegisterCrossBindingAdaptor(new TestClass3Adaptor());
             app.RegisterCrossBindingAdaptor(new TestClass4Adaptor());
+#if !ENABLE_NEO_MODE
             app.RegisterCrossBindingAdaptor(new IDisposableAdapter());
+#endif
             app.RegisterCrossBindingAdaptor(new ClassInheritanceTest2Adaptor());
 #if ENABLE_NEO_MODE
             app.RegisterCLRInterface(typeof(INeoCursor<int>));

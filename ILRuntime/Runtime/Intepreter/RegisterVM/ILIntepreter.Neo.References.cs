@@ -177,7 +177,7 @@ namespace ILRuntime.Runtime.Intepreter
                 foreach (var field in clr.Fields)
                 {
                     int start = clr.GetFieldPrimitiveOffset(field.Key);
-                    var ft = AppDomain.GetType(field.Value.FieldType);
+                    var ft = clr.GetStorageFieldType(field.Value);
                     if (start >= 0 && start <= offset && offset < start + StorageSize(ft))
                         return clr.GetFieldReferenceOffset(field.Key) + ReferenceOffset(ft, offset - start);
                 }
@@ -368,6 +368,7 @@ namespace ILRuntime.Runtime.Intepreter
         {
             if (type is CLRType { IsNeoNullable: true } nullableType)
             {
+                if (index >= 0 && (anchoredOwner ?? refs[index]) is Array elements) return elements.GetValue(offset);
                 ref byte value = ref ResolveNeoNullableAddress(index, offset, nullableType, refs, out var ownerRefs,
                     out int referenceBase, anchoredOwner: anchoredOwner);
                 fixed (byte* source = &value)
@@ -416,6 +417,11 @@ namespace ILRuntime.Runtime.Intepreter
         {
             if (type is CLRType { IsNeoNullable: true } nullableType)
             {
+                if (index >= 0 && (anchoredOwner ?? refs[index]) is Array target)
+                {
+                    target.SetValue(value, offset);
+                    return;
+                }
                 ref byte slot = ref ResolveNeoNullableAddress(index, offset, nullableType, refs, out var ownerRefs,
                     out int referenceBase, anchoredOwner: anchoredOwner);
                 fixed (byte* destination = &slot)
@@ -593,7 +599,7 @@ namespace ILRuntime.Runtime.Intepreter
                 if (field.IsStatic) continue;
                 int offset = type.GetFieldPrimitiveOffset(entry.Key);
                 int refOffset = Math.Max(0, type.GetFieldReferenceOffset(entry.Key));
-                IType ft = type.AppDomain.GetType(field.FieldType);
+                IType ft = type.GetStorageFieldType(field);
                 if (ft.IsPrimitive || ft.IsEnum)
                 {
                     long temp = 0;
@@ -609,6 +615,19 @@ namespace ILRuntime.Runtime.Intepreter
                         field.SetValue(boxed, ReadNeoPrimitive((byte*)&temp, ft));
                     }
                 }
+                else if (ft is ILType il && il.IsValueType)
+                {
+                    var value = toFrame ? (ILTypeInstance)field.GetValue(boxed) : il.Instantiate(true);
+                    if (value == null)
+                        ClearNeoValue(bytes + offset, il.TotalPrimitiveSize, refs, refBase + refOffset, il.TotalReferenceCount);
+                    else
+                        fixed (byte* data = value.Primitives)
+                        {
+                            if (toFrame) CopyNeoValue(il.NeoValueLayout, data, value.ManagedObjects, 0, bytes + offset, refs, refBase + refOffset);
+                            else CopyNeoValue(il.NeoValueLayout, bytes + offset, refs, refBase + refOffset, data, value.ManagedObjects, 0);
+                        }
+                    if (!toFrame) field.SetValue(boxed, value);
+                }
                 else if (ft is CLRType nested && nested.IsValueType && nested.StructStorage == StructStorage.Inline)
                 {
                     object value = toFrame ? field.GetValue(boxed) : nested.CreateZeroInitializedValue();
@@ -617,10 +636,11 @@ namespace ILRuntime.Runtime.Intepreter
                 }
                 else if (toFrame)
                 {
-                    refs[refBase + refOffset] = field.GetValue(boxed);
+                    object item = field.GetValue(boxed);
+                    refs[refBase + refOffset] = item is Enviorment.CrossBindingAdaptorType bridge ? bridge.ILInstance : item;
                     Unsafe.InitBlockUnaligned(bytes + offset, 0, (uint)IntPtr.Size);
                 }
-                else field.SetValue(boxed, refs[refBase + refOffset]);
+                else field.SetValue(boxed, CLR.Utils.Extensions.ToNeoCLRReference(field.FieldType, refs[refBase + refOffset]));
             }
         }
     }

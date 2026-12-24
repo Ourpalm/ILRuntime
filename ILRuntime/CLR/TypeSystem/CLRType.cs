@@ -77,6 +77,23 @@ namespace ILRuntime.CLR.TypeSystem
         // Per-field setter/getter delegates for reference fields in Inline layout (indexed by ref slot order).
         FieldInfo[] inlineRefFieldInfos;
         int maxAlignment;
+        internal bool IsSpanView { get; }
+        internal bool IsSpanCursor { get; }
+        internal bool IsTupleValue { get; }
+        internal IType GetStorageFieldType(FieldInfo field)
+        {
+            if (IsTupleValue && genericArguments != null && !field.IsStatic)
+            {
+                int index = field.Name switch
+                {
+                    "Item1" => 0, "Item2" => 1, "Item3" => 2, "Item4" => 3,
+                    "Item5" => 4, "Item6" => 5, "Item7" => 6, "Rest" => 7,
+                    _ => throw new MissingFieldException(FullName, field.Name)
+                };
+                return genericArguments[index].Value;
+            }
+            return appdomain.GetType(field.FieldType);
+        }
         internal int MaxAlignment
         {
             get => IsNeoNullable && IsValueType ? NeoNullableLayout.Alignment : maxAlignment;
@@ -240,6 +257,22 @@ namespace ILRuntime.CLR.TypeSystem
             isPrimitive = clrType.IsPrimitive;
             isEnum = clrType.IsEnum;
             isValueType = clrType.IsValueType;
+#if ENABLE_NEO_MODE
+            if (isValueType && clrType.IsConstructedGenericType)
+            {
+                Type definition = clrType.GetGenericTypeDefinition();
+                IsTupleValue = definition == typeof(ValueTuple<>) || definition == typeof(ValueTuple<,>) ||
+                    definition == typeof(ValueTuple<,,>) || definition == typeof(ValueTuple<,,,>) ||
+                    definition == typeof(ValueTuple<,,,,>) || definition == typeof(ValueTuple<,,,,,>) ||
+                    definition == typeof(ValueTuple<,,,,,,>) || definition == typeof(ValueTuple<,,,,,,,>);
+            }
+            if (clrType.IsByRefLike && clrType.IsConstructedGenericType)
+            {
+                Type definition = clrType.GetGenericTypeDefinition();
+                IsSpanView = definition == typeof(Span<>) || definition == typeof(ReadOnlySpan<>);
+                IsSpanCursor = definition == typeof(Span<>.Enumerator) || definition == typeof(ReadOnlySpan<>.Enumerator);
+            }
+#endif
             isDelegate = clrType.BaseType == typeof(MulticastDelegate) || clrType == typeof(Delegate);
             if (isPrimitive)
             {
@@ -1088,6 +1121,14 @@ namespace ILRuntime.CLR.TypeSystem
 #if ENABLE_NEO_MODE
         void ClassifyStructStorageAndBuildLayout()
         {
+            if (IsSpanView || IsSpanCursor)
+            {
+                structStorage = StructStorage.Inline;
+                totalPrimitiveSize = IsSpanCursor ? 16 : 12;
+                totalReferenceCount = 1;
+                MaxAlignment = 4;
+                return;
+            }
             if (!isValueType)
             {
                 structStorage = StructStorage.NotValueType;
@@ -1096,7 +1137,10 @@ namespace ILRuntime.CLR.TypeSystem
                 return;
             }
 
-            bool inline = ValueTypeBinder != null
+            bool inline = ValueTypeBinder != null || clrType == typeof(Index) || clrType == typeof(Range)
+                          || IsTupleValue && clrType.GetGenericArguments().All(t => !t.IsValueType ||
+                              t.IsPrimitive || t.IsEnum || t.IsConstructedGenericType &&
+                              appdomain.GetType(t) is CLRType { IsTupleValue: true, StructStorage: StructStorage.Inline })
                           || clrType.IsDefined(typeof(Other.ILRuntimeBlittableAttribute), false)
                           || (!HasInstanceMethods() && !HasPrivateFields());
 
@@ -1130,12 +1174,12 @@ namespace ILRuntime.CLR.TypeSystem
                 ILType nestedIlType = null;
                 if (!ft.IsPrimitive && !ft.IsEnum && ft != typeof(IntPtr) && ft != typeof(UIntPtr))
                 {
-                    var nestedType = appdomain.GetType(ft);
+                    var nestedType = GetStorageFieldType(fi);
                     if (nestedType is ILType nt && nt.IsValueType)
                     {
                         nestedIlType = nt;
                         fSize = nt.TotalPrimitiveSize;
-                        fAlign = 4;
+                        fAlign = nt.NeoPrimitiveAlignment;
                         nestedInlineStruct = true;
                     }
                     else if (nestedType is CLRType ct && ct.IsValueType)
@@ -1672,7 +1716,7 @@ namespace ILRuntime.CLR.TypeSystem
         {
 #if ENABLE_NEO_MODE
             if (IsNeoNullable)
-                throw UnsupportedNeoNullable("array elements");
+                return Array.CreateInstance(ArrayElementRuntimeType, size);
 #endif
             if (createArrayInstanceDelegate == null)
             {
@@ -1701,10 +1745,6 @@ namespace ILRuntime.CLR.TypeSystem
         }
         public IType MakeArrayType(int rank)
         {
-#if ENABLE_NEO_MODE
-            if (IsNeoNullable)
-                throw UnsupportedNeoNullable("array elements");
-#endif
             if (arrayTypes == null)
             {
                 arrayTypes = new Dictionary<int, IType>();
@@ -1712,7 +1752,11 @@ namespace ILRuntime.CLR.TypeSystem
             IType atype;
             if (!arrayTypes.TryGetValue(rank, out atype))
             {
-                Type t = rank > 1 ? clrType.MakeArrayType(rank) : clrType.MakeArrayType();
+                Type element = clrType;
+#if ENABLE_NEO_MODE
+                if (IsNeoNullable) element = ArrayElementRuntimeType;
+#endif
+                Type t = rank > 1 ? element.MakeArrayType(rank) : element.MakeArrayType();
                 atype = new CLRType(t, appdomain);
                 ((CLRType)atype).elementType = this;
                 ((CLRType)atype).IsArray = true;

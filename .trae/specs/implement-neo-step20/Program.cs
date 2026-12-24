@@ -1,11 +1,25 @@
 using System;
 using System.IO;
 using System.Reflection;
+using System.Threading.Tasks;
 using ILRuntime.Runtime.CLRBinding;
 using ILRuntimeTest.TestFramework;
 
 var domain = new ILRuntime.Runtime.Enviorment.AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
-domain.RegisterNeoInterface(typeof(INeoCursor<int>));
+domain.RegisterCLRInterface(typeof(INeoCursor<int>));
+if (args[0] == "slices")
+{
+    domain.RegisterCrossBindingAdaptor(new TestClass3Adaptor());
+    using var tests = File.OpenRead("../../../TestCases/bin/Release/netstandard2.1/TestCases.dll");
+    domain.LoadAssembly(tests);
+    var slices = domain.LoadedTypes["TestCases.NeoStep18Test"];
+    foreach (var name in new[] { "NeoStep18SpanLoop", "NeoStep18IndexLoop" })
+    {
+        var target = slices.GetMethod(name, 0);
+        Measure(name, () => domain.Invoke(target, null, Array.Empty<object>()));
+    }
+    return;
+}
 if (args[0] == "values")
 {
     using var tests = File.OpenRead("../../../TestCases/bin/Debug/netstandard2.1/TestCases.dll");
@@ -14,6 +28,12 @@ if (args[0] == "values")
     foreach (var name in new[] { "NeoStep182NaturalAlignment", "NeoStep182SharedValueCopy", "NeoStep182BoxedPayloadCopy" })
     {
         var target = values.GetMethod(name, 0);
+        Measure(name, () => domain.Invoke(target, null, Array.Empty<object>()));
+    }
+    var arrays = domain.LoadedTypes["TestCases.NeoStep181Test"];
+    foreach (var name in new[] { "NeoNullableArrayOnce", "NeoNullableArrayLoop" })
+    {
+        var target = arrays.GetMethod(name, 0);
         Measure(name, () => domain.Invoke(target, null, Array.Empty<object>()));
     }
     return;
@@ -37,10 +57,13 @@ foreach (var method in type.GetMethods())
     domain.Invoke(method, null, Array.Empty<object>());
     Console.WriteLine("PASS " + method.Name);
     if (method.Name is "NeoStep20Sync" or "NeoStep20TaskSync" or "NeoStep20Counter" or
-        "NeoStep20LongCounter" or "NeoStep20Constrained" or "NeoStep20ClrConstrained")
+        "NeoStep20LongCounter" or "NeoStep20Constrained" or "NeoStep20ClrConstrained" or
+        "NeoStep20OneSuspension" or "NeoStep20Resume" or "NeoStep20LocalAwaiter")
         allocations[method.Name] = Measure(method.Name, () => domain.Invoke(method, null, Array.Empty<object>()));
 }
 long native = Measure("NativeTask", () => NativeTask(41).GetAwaiter().GetResult());
+Measure("NativeOneSuspension", () => RunNative(false));
+Measure("NativeTwoSuspensions", () => RunNative(true));
 if (allocations["NeoStep20Sync"] != 0 || allocations["NeoStep20Constrained"] != 0 ||
     allocations["NeoStep20Counter"] != allocations["NeoStep20LongCounter"] ||
     allocations["NeoStep20TaskSync"] != native)
@@ -50,7 +73,7 @@ static void CheckIsolation(ILRuntime.Runtime.Enviorment.AppDomain first, MethodI
 {
     var second = new ILRuntime.Runtime.Enviorment.AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
     using var assembly = File.OpenRead("Fixture/bin/Release/netstandard2.1/Fixture.dll");
-    second.RegisterNeoInterface(typeof(INeoCursor<int>));
+    second.RegisterCLRInterface(typeof(INeoCursor<int>));
     second.LoadAssembly(assembly);
     initialize.Invoke(null, new object[] { second });
     CheckLayouts(first.LoadedTypes["TestCases.DomainProbe"], second.LoadedTypes["TestCases.DomainProbe"]);
@@ -75,6 +98,19 @@ static void CheckLayouts(ILRuntime.CLR.TypeSystem.IType left, ILRuntime.CLR.Type
         throw new Exception("Layout must belong to exactly one type instance");
 }
 
+static void RunNative(bool suspendTwice)
+{
+    var first = new TaskCompletionSource<int>();
+    var second = new TaskCompletionSource<int>();
+    if (!suspendTwice) second.SetResult(12);
+    var task = Twice(first.Task, second.Task);
+    first.SetResult(30);
+    if (suspendTwice) second.SetResult(12);
+    if (task.GetAwaiter().GetResult() != 42) throw new Exception("native resume");
+
+    static async Task<int> Twice(Task<int> a, Task<int> b) => await a + await b;
+}
+
 static async System.Threading.Tasks.Task<int> NativeTask(int x)
 {
     await System.Threading.Tasks.Task.CompletedTask;
@@ -84,9 +120,11 @@ static async System.Threading.Tasks.Task<int> NativeTask(int x)
 static long Measure(string name, Action invoke)
 {
     for (int i = 0; i < 1000; i++) invoke();
+    var timer = System.Diagnostics.Stopwatch.StartNew();
     long bytes = GC.GetAllocatedBytesForCurrentThread();
     for (int i = 0; i < 10000; i++) invoke();
     bytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
-    Console.WriteLine($"{name} {bytes / 10000.0} B/invoke");
+    timer.Stop();
+    Console.WriteLine($"{name} {bytes / 10000.0} B/invoke, {timer.Elapsed.TotalNanoseconds / 10000:F1} ns/invoke");
     return bytes;
 }

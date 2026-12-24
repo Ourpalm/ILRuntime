@@ -200,6 +200,11 @@ namespace ILRuntime.CLR.Method
                 if (redirectNeo == null)
                 {
                     TryGetRedirection(appdomain.RedirectMapNeo, out redirectNeo);
+#if ENABLE_NEO_MODE
+                    if (redirectNeo == null && isConstructor && declaringType.IsTupleValue &&
+                        declaringType.StructStorage == StructStorage.Inline && ParameterCount < 8)
+                        redirectNeo = ILIntepreter.BindTupleConstructor(this);
+#endif
                 }
                 return redirectNeo;
             }
@@ -226,7 +231,7 @@ namespace ILRuntime.CLR.Method
             }
         }
 
-        internal CLRMethod(MethodInfo def, CLRType type, ILRuntime.Runtime.Enviorment.AppDomain domain)
+        internal unsafe CLRMethod(MethodInfo def, CLRType type, ILRuntime.Runtime.Enviorment.AppDomain domain)
         {
             this.def = def;
             declaringType = type;
@@ -237,7 +242,7 @@ namespace ILRuntime.CLR.Method
                 Type nullableType = FindClrNullable(def.ReturnType);
                 if (nullableType != null)
                 {
-                    if (def.ReturnType.IsGenericType || def.ReturnType.IsByRef && def.ReturnType.GetElementType() == nullableType)
+                    if (def.ReturnType.IsGenericType || (def.ReturnType.IsByRef || def.ReturnType.IsSZArray) && def.ReturnType.GetElementType() == nullableType)
                         ReturnType = domain.GetType(def.ReturnType);
                     else
                         deferredNullableReturn = def.ReturnType;
@@ -262,10 +267,28 @@ namespace ILRuntime.CLR.Method
 
             }
             isConstructor = false;
+#if ENABLE_NEO_MODE
+            if (type.IsSpanView || type.IsSpanCursor)
+                redirectNeo = BindSpanMethod(type);
+            else if (def.DeclaringType == typeof(MemoryExtensions) && def.Name == nameof(MemoryExtensions.AsSpan))
+                redirectNeo = BindAsSpan();
+            else if (def.DeclaringType == typeof(Index))
+                redirectNeo = BindIndexMethod(def);
+            else if (def.DeclaringType == typeof(Range))
+                redirectNeo = BindRangeMethod(def);
+#endif
         }
-        internal CLRMethod(ConstructorInfo def, CLRType type, ILRuntime.Runtime.Enviorment.AppDomain domain)
+        internal unsafe CLRMethod(ConstructorInfo def, CLRType type, ILRuntime.Runtime.Enviorment.AppDomain domain)
         {
             this.cDef = def;
+#if ENABLE_NEO_MODE
+            if (type.IsSpanView)
+                redirectNeo = BindSpanConstructor(def);
+            else if (def.DeclaringType == typeof(Index))
+                redirectNeo = ILIntepreter.ConstructIndex;
+            else if (def.DeclaringType == typeof(Range))
+                redirectNeo = ILIntepreter.ConstructRange;
+#endif
             declaringType = type;
             this.appdomain = domain;
             if (!def.ContainsGenericParameters)
@@ -274,6 +297,116 @@ namespace ILRuntime.CLR.Method
             }
             isConstructor = true;
         }
+
+#if ENABLE_NEO_MODE
+        // Resolve overloads once. The interpreter calls redirectNeo directly for each invocation.
+        internal Type SpanArrayType { get; private set; }
+
+        static unsafe CLRRedirectionDelegateNeo BindIndexMethod(MethodInfo method)
+        {
+            string name = method.Name;
+            if (name == "get_" + nameof(Index.Start)) return ILIntepreter.IndexStart;
+            if (name == "get_" + nameof(Index.End)) return ILIntepreter.IndexEnd;
+            if (name == "get_" + nameof(Index.Value)) return ILIntepreter.IndexValue;
+            if (name == "get_" + nameof(Index.IsFromEnd)) return ILIntepreter.IndexIsFromEnd;
+            if (name == nameof(Index.FromStart)) return ILIntepreter.IndexFromStart;
+            if (name == nameof(Index.FromEnd)) return ILIntepreter.IndexFromEnd;
+            if (name == nameof(Index.GetOffset)) return ILIntepreter.IndexGetOffset;
+            if (name == "op_Implicit") return ILIntepreter.IndexImplicit;
+            return null;
+        }
+
+        static unsafe CLRRedirectionDelegateNeo BindRangeMethod(MethodInfo method)
+        {
+            string name = method.Name;
+            if (name == "get_" + nameof(Range.Start)) return ILIntepreter.RangeStart;
+            if (name == "get_" + nameof(Range.End)) return ILIntepreter.RangeEnd;
+            if (name == "get_" + nameof(Range.All)) return ILIntepreter.RangeAll;
+            if (name == nameof(Range.StartAt)) return ILIntepreter.RangeStartAt;
+            if (name == nameof(Range.EndAt)) return ILIntepreter.RangeEndAt;
+            if (name == nameof(Range.GetOffsetAndLength)) return ILIntepreter.RangeGetOffsetAndLength;
+            return null;
+        }
+
+        static bool IsArraySlice(ParameterInfo[] parameters)
+        {
+            return parameters.Length > 0 && parameters[0].ParameterType.IsSZArray &&
+                (parameters.Length == 1 || (parameters.Length == 3 &&
+                 parameters[1].ParameterType == typeof(int) && parameters[2].ParameterType == typeof(int)));
+        }
+
+        unsafe CLRRedirectionDelegateNeo BindSpanConstructor(ConstructorInfo constructor)
+        {
+            var parameters = constructor.GetParameters();
+            if (!IsArraySlice(parameters)) return ILIntepreter.UnsupportedSpanMember;
+            if (constructor.DeclaringType.GetGenericTypeDefinition() == typeof(ReadOnlySpan<>))
+            {
+                if (parameters.Length == 1) return ILIntepreter.ConstructReadOnlySpan;
+                return ILIntepreter.ConstructReadOnlySpanSegment;
+            }
+            SpanArrayType = parameters[0].ParameterType;
+            if (parameters.Length == 1) return ILIntepreter.ConstructSpan;
+            return ILIntepreter.ConstructSpanSegment;
+        }
+
+        unsafe CLRRedirectionDelegateNeo BindAsSpan()
+        {
+            var parameters = ParametersCLR;
+            Type source = parameters[0].ParameterType;
+            if (source != typeof(string) && !source.IsSZArray) return null;
+            if (parameters.Length > 3 || (parameters.Length >= 2 && parameters[1].ParameterType != typeof(int)) ||
+                (parameters.Length == 3 && parameters[2].ParameterType != typeof(int)))
+                return ILIntepreter.UnsupportedSpanMember;
+            if (source == typeof(string))
+            {
+                if (parameters.Length == 1) return ILIntepreter.StringAsSpan;
+                if (parameters.Length == 2) return ILIntepreter.StringAsSpanFrom;
+                return ILIntepreter.StringAsSpanSegment;
+            }
+            SpanArrayType = source;
+            if (parameters.Length == 1) return ILIntepreter.ArrayAsSpan;
+            if (parameters.Length == 2) return ILIntepreter.ArrayAsSpanFrom;
+            return ILIntepreter.ArrayAsSpanSegment;
+        }
+
+        unsafe CLRRedirectionDelegateNeo BindSpanMethod(CLRType type)
+        {
+            string name = def.Name;
+            if (type.IsSpanCursor)
+            {
+                if (name == nameof(Span<int>.Enumerator.MoveNext)) return ILIntepreter.SpanMoveNext;
+                if (name == "get_" + nameof(Span<int>.Enumerator.Current)) return ILIntepreter.SpanCurrent;
+                return ILIntepreter.UnsupportedSpanMember;
+            }
+            if (name == "get_Item") return ILIntepreter.SpanItem;
+            if (name == "get_" + nameof(Span<int>.Length)) return ILIntepreter.SpanLength;
+            if (name == "get_" + nameof(Span<int>.IsEmpty)) return ILIntepreter.SpanIsEmpty;
+            if (name == "get_" + nameof(Span<int>.Empty)) return ILIntepreter.SpanEmpty;
+            if (name == nameof(Span<int>.GetEnumerator)) return ILIntepreter.SpanGetEnumerator;
+            if (name == nameof(Span<int>.Clear)) return ILIntepreter.SpanClear;
+            if (name == nameof(Span<int>.CopyTo)) return ILIntepreter.SpanCopyTo;
+            if (name == nameof(Span<int>.TryCopyTo)) return ILIntepreter.SpanTryCopyTo;
+            if (name == nameof(Span<int>.Slice))
+            {
+                if (ParameterCount == 1) return ILIntepreter.SpanSliceFrom;
+                if (ParameterCount == 2) return ILIntepreter.SpanSlice;
+            }
+            if (name == "op_Implicit" && ParameterCount == 1)
+            {
+                var source = ParametersCLR[0].ParameterType;
+                if (source.IsSZArray)
+                {
+                    if (def.DeclaringType.GetGenericTypeDefinition() == typeof(ReadOnlySpan<>))
+                        return ILIntepreter.ArrayToReadOnlySpan;
+                    SpanArrayType = source;
+                    return ILIntepreter.ArrayToSpan;
+                }
+                if (source.IsGenericType && source.GetGenericTypeDefinition() == typeof(Span<>))
+                    return ILIntepreter.SpanToReadOnly;
+            }
+            return ILIntepreter.UnsupportedSpanMember;
+        }
+#endif
 
         public int ParameterCount
         {
@@ -384,12 +517,20 @@ namespace ILRuntime.CLR.Method
         void InitParameters()
         {
             parameters = new List<IType>();
+#if ENABLE_NEO_MODE
+            if (isConstructor && declaringType.IsTupleValue && declaringType.GenericArguments != null &&
+                declaringType.StructStorage == StructStorage.Inline)
+            {
+                foreach (var argument in declaringType.GenericArguments) parameters.Add(argument.Value);
+                return;
+            }
+#endif
             foreach (var i in ParametersCLR)
             {
 #if ENABLE_NEO_MODE
                 if (!i.ParameterType.ContainsGenericParameters && FindClrNullable(i.ParameterType) is Type nullable)
                 {
-                    if (i.ParameterType.IsGenericType || i.ParameterType.IsByRef && i.ParameterType.GetElementType() == nullable)
+                    if (i.ParameterType.IsGenericType || (i.ParameterType.IsByRef || i.ParameterType.IsSZArray) && i.ParameterType.GetElementType() == nullable)
                     {
                         parameters.Add(appdomain.GetType(i.ParameterType));
                         continue;

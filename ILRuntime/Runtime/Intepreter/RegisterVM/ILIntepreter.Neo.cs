@@ -3379,6 +3379,8 @@ namespace ILRuntime.Runtime.Intepreter
             else if (fieldIns != null || obj is NeoValueOwner)
                 *(int*)(frameBase + ip->DstOffset) =
                     Unsafe.ReadUnaligned<ushort>(ref ResolveNeoOwnedTarget(fieldIns, obj, dstIdx));
+            else if (obj is string text)
+                *(int*)(frameBase + ip->DstOffset) = text[dstIdx];
             else if ((array = obj as Array) != null)
             {
                 if (ip->Operand4 == (int)TypeCode.UInt16) *(int*)(frameBase + ip->DstOffset) = ((ushort[])array)[dstIdx];
@@ -3823,7 +3825,7 @@ namespace ILRuntime.Runtime.Intepreter
                 array = elements;
             }
             else
-                array = Array.CreateInstance(t.TypeForCLR, sz);
+                array = Array.CreateInstance(t is CLRType element ? element.ArrayElementRuntimeType : t.TypeForCLR, sz);
             dstIdx = frameRefBase + ip->Operand3;
             mStack[dstIdx] = array;
             *(int*)(frameBase + ip->DstOffset) = dstIdx;
@@ -3855,7 +3857,8 @@ namespace ILRuntime.Runtime.Intepreter
             }
             else
             {
-                if (!(array is ILTypeInstance[]) && array.GetType().GetElementType() != t.TypeForCLR)
+                if (!(array is ILTypeInstance[]) && array.GetType().GetElementType() !=
+                    (t is CLRType element ? element.ArrayElementRuntimeType : t.TypeForCLR))
                     throw new ArrayTypeMismatchException();
                 mStack[dstIdx] = array;
             }
@@ -3886,9 +3889,14 @@ namespace ILRuntime.Runtime.Intepreter
             array = GetNeoArray(mStack, objIndex);
             sz = *(int*)(frameBase + ip->OperandOffset);
             CheckNeoArrayIndex(array, sz);
-            otherObject = array.GetValue(sz);
             var loadLayout = layouts[ip->Operand2];
             t = loadLayout.Type;
+            if (t is CLRType { IsNeoNullable: true } nullable)
+            {
+                nullable.ArrayAccess.Load(this, array, sz, frameBase + ip->DstOffset, mStack, frameRefBase + ip->Operand3);
+                return;
+            }
+            otherObject = array.GetValue(sz);
             if (t is ILType { IsValueType: true, IsEnum: false })
             {
                 ins = (ILTypeInstance)otherObject;
@@ -3947,6 +3955,11 @@ namespace ILRuntime.Runtime.Intepreter
             CheckNeoArrayIndex(array, sz);
             var storeLayout = layouts[ip->Operand2];
             t = storeLayout.Type;
+            if (t is CLRType { IsNeoNullable: true } nullable)
+            {
+                nullable.ArrayAccess.Store(this, array, sz, frameBase + ip->OperandOffset, mStack, frameRefBase + ip->Operand3);
+                return;
+            }
             if (t is ILType { IsValueType: true, IsEnum: false })
             {
                 ins = ((ILTypeInstance[])array)[sz];
@@ -3996,6 +4009,12 @@ namespace ILRuntime.Runtime.Intepreter
                     return;
                 }
                 byte* address = frameBase + ip->DstOffset;
+                if (layout.Type is CLRType { IsNeoNullable: true } && *(int*)address >= 0 &&
+                    mStack[*(int*)address] is Array array)
+                {
+                    Array.Clear(array, *(int*)(address + 4), 1);
+                    return;
+                }
                 ref byte value = ref ResolveNeoValueAddress(*(int*)address, *(int*)(address + 4),
                     layout.Size, layout.ReferenceCount, mStack, out var ownerRefs, out int refBase);
                 if (!Unsafe.IsNullRef(ref value))
@@ -5483,7 +5502,7 @@ namespace ILRuntime.Runtime.Intepreter
         internal static unsafe void CopyFrameToBoxedClrObjectStatic(object boxed, ILRuntime.CLR.TypeSystem.CLRType clrType,
                                                                     byte* frameBase, AutoList mStack, int refBase)
         {
-            if (clrType.TotalReferenceCount > 0) { CopyClrFields(boxed, clrType, frameBase, mStack, refBase, false); return; }
+            if (clrType.IsTupleValue || clrType.TotalReferenceCount > 0) { CopyClrFields(boxed, clrType, frameBase, mStack, refBase, false); return; }
             ref byte payload = ref Unsafe.As<ILRuntime.CLR.TypeSystem.RawObjectPayload>(boxed).Data;
             CopyFrameToClrObjectPayload(ref payload, clrType, frameBase, mStack, refBase);
         }
@@ -5594,7 +5613,7 @@ namespace ILRuntime.Runtime.Intepreter
         internal static unsafe void CopyBoxedClrObjectToFrameStatic(object boxed, ILRuntime.CLR.TypeSystem.CLRType clrType,
                                                                     byte* frameBase, AutoList mStack, int refBase)
         {
-            if (clrType.TotalReferenceCount > 0) { CopyClrFields(boxed, clrType, frameBase, mStack, refBase, true); return; }
+            if (clrType.IsTupleValue || clrType.TotalReferenceCount > 0) { CopyClrFields(boxed, clrType, frameBase, mStack, refBase, true); return; }
             ref byte payload = ref Unsafe.As<ILRuntime.CLR.TypeSystem.RawObjectPayload>(boxed).Data;
             uint size = (uint)clrType.TotalPrimitiveSize;
             if (size == 0)

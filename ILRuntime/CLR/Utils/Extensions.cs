@@ -339,6 +339,11 @@ namespace ILRuntime.CLR.Utils
                 if (!(obj is ILEnumTypeInstance))
                 {
                     var ins = (ILTypeInstance)obj;
+#if ENABLE_NEO_MODE
+                    if (pt.IsInterface && !pt.IsInstanceOfType(ins.CLRInstance) &&
+                        ins.Type.AppDomain.SupportsILInterfaceDispatch(pt))
+                        return Runtime.Adapters.StandardInterfaceBridge.Convert(ins, pt);
+#endif
                     /*if (ins.IsValueType)
                         ins = ins.Clone();*/
                     return ins.CLRInstance;

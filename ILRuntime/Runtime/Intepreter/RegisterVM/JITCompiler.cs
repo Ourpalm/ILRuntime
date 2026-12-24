@@ -238,7 +238,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #if ENABLE_NEO_MODE
             foreach (var clause in def.Body.ExceptionHandlers)
                 if (clause.HandlerType != Mono.Cecil.Cil.ExceptionHandlerType.Catch &&
-                    clause.HandlerType != Mono.Cecil.Cil.ExceptionHandlerType.Finally)
+                    clause.HandlerType != Mono.Cecil.Cil.ExceptionHandlerType.Finally &&
+                    clause.HandlerType != Mono.Cecil.Cil.ExceptionHandlerType.Fault)
                     throw new NotSupportedException($"The {clause.HandlerType} exception clause is not supported in {method}.");
 #endif
 #if DEBUG && !NO_PROFILER
@@ -653,7 +654,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     HandlerStart = addr[clause.HandlerStart],
                     HandlerEnd = (clause.HandlerEnd == null ? frame.CodeBody.Length : addr[clause.HandlerEnd]) - 1,
                     HandlerType = clause.HandlerType == Mono.Cecil.Cil.ExceptionHandlerType.Catch
-                        ? CLR.Method.ExceptionHandlerType.Catch : CLR.Method.ExceptionHandlerType.Finally,
+                        ? CLR.Method.ExceptionHandlerType.Catch :
+                        clause.HandlerType == Mono.Cecil.Cil.ExceptionHandlerType.Fault
+                            ? CLR.Method.ExceptionHandlerType.Fault : CLR.Method.ExceptionHandlerType.Finally,
                     CatchType = clause.CatchType == null ? null : appdomain.GetType(clause.CatchType, declaringType, method)
                 };
             }
@@ -1206,7 +1209,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #if ENABLE_NEO_MODE
                         if (hasConstrained && m is CLRMethod contract && contract.DeclearingType.IsInterface &&
                             appdomain.GetType(lst[constrainIdx].Operand) is IType { IsValueType: true } receiver &&
-                            appdomain.IsNeoInterface(contract.DeclearingType.TypeForCLR))
+                            appdomain.SupportsILInterfaceDispatch(contract.DeclearingType.TypeForCLR))
                         {
                             if (receiver is ILType ilReceiver)
                                 m = ilReceiver.ResolveNeoContract(contract);

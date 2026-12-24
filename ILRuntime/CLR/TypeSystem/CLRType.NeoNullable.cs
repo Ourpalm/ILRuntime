@@ -44,6 +44,17 @@ namespace ILRuntime.CLR.TypeSystem
         }
 
         internal bool IsNeoNullable => NeoNullableUnderlyingType != null;
+        Type closedArrayElement;
+        internal Type ArrayElementRuntimeType
+        {
+            get
+            {
+                if (!IsNeoNullable) return TypeForCLR;
+                if (IsByRef || !(NeoNullableUnderlyingType is CLRType))
+                    throw UnsupportedNeoNullable("array elements");
+                return closedArrayElement ??= GetClrGenericArgument(this);
+            }
+        }
         internal IType NeoNullableUnderlyingType { get; }
         internal NullableLayout NeoNullableLayout => nullableLayout.Value;
 

@@ -22,7 +22,8 @@ namespace ILRuntime.Runtime.Async
             IType[] args, List<IType> signature, out CLRMethod method)
         {
             method = null;
-            int count = call.Name == "Start" ? 1 :
+            int count = call.Name == "Start" ||
+                (call.Name == "MoveNext" && builder.TypeForCLR == typeof(AsyncIteratorMethodBuilder)) ? 1 :
                 call.Name == "AwaitUnsafeOnCompleted" || call.Name == "AwaitOnCompleted" ? 2 : 0;
             if (count == 0 || args.Length != count || signature.Count != count ||
                 !call.HasThis || call.ReturnType.FullName != "System.Void" ||
@@ -43,7 +44,9 @@ namespace ILRuntime.Runtime.Async
                     parameters[0].ParameterType != generic[0].MakeByRefType() ||
                     parameters[count - 1].ParameterType != generic[count - 1].MakeByRefType()) continue;
                 var closed = count == 1 ? definition.MakeGenericMethod(typeof(ILAsyncStateMachine)) :
-                    definition.MakeGenericMethod(args[0].TypeForCLR, typeof(ILAsyncStateMachine));
+                    definition.MakeGenericMethod(args[0] is ILType
+                        ? call.Name == "AwaitUnsafeOnCompleted" ? typeof(ICriticalNotifyCompletion) : typeof(INotifyCompletion)
+                        : args[0].TypeForCLR, typeof(ILAsyncStateMachine));
                 var logical = new List<IType>(count);
                 foreach (var arg in args) logical.Add(arg.MakeByRefType());
                 method = CLRMethod.BindNative(builder, closed, args, logical, BindAsyncBuilder);
@@ -100,10 +103,10 @@ namespace ILRuntime.Runtime.Async
             var args = method.GenericArguments;
             var builder = method.DeclearingType.TypeForCLR;
             string bind = args.Length == 1 ? nameof(BindStart) :
-                args[0].IsValueType ? nameof(BindValueAwait) : nameof(BindAwait);
+                method.MethodInfo.GetGenericArguments()[0].IsValueType ? nameof(BindValueAwait) : nameof(BindAwait);
             var factory = typeof(AsyncBuilderBinding).GetMethod(bind,
                 BindingFlags.Static | BindingFlags.NonPublic);
-            var types = args.Length == 1 ? new[] { builder } : new[] { builder, args[0].TypeForCLR };
+            var types = args.Length == 1 ? new[] { builder } : new[] { builder, method.MethodInfo.GetGenericArguments()[0] };
             return (CLRRedirectionDelegateNeo)factory.MakeGenericMethod(types).Invoke(null, new object[] { method });
         }
 
@@ -116,6 +119,23 @@ namespace ILRuntime.Runtime.Async
                 var machine = GetStateMachine(vm, targets, frame + 8, refs, true);
                 start(ref vm.NeoReceiver<T>(frame, refs), ref machine);
             };
+        }
+
+        public static A ReadAwaiter<A>(ILIntepreter vm, CLRMethod method, byte* slot, AutoList refs)
+        {
+            if (!(method.GenericArguments[0] is ILType type)) return vm.ReadRef<A>(slot, refs);
+            var value = (ILTypeInstance)vm.ReadAddress(*(int*)slot, *(int*)(slot + 4), type, refs);
+            if (type.IsValueType)
+                return (A)Adapters.StandardInterfaceBridge.WrapAwaiterCopy(value, typeof(A));
+            return (A)Adapters.StandardInterfaceBridge.Convert(value, typeof(A));
+        }
+
+        public static void WriteAwaiter<A>(ILIntepreter vm, CLRMethod method, byte* slot, AutoList refs, A awaiter)
+        {
+            if (method.GenericArguments[0] is ILType type)
+                vm.WriteAddress(*(int*)slot, *(int*)(slot + 4), type, ((CrossBindingAdaptorType)awaiter).ILInstance, refs);
+            else
+                vm.WriteRef(slot, refs, awaiter);
         }
 
         static CLRRedirectionDelegateNeo BindValueAwait<T, A>(CLRMethod method) where T : struct where A : struct
@@ -136,9 +156,9 @@ namespace ILRuntime.Runtime.Async
             return (vm, frame, refs, _, create, ret, retBase) =>
             {
                 var machine = GetStateMachine(vm, targets, frame + 16, refs, false);
-                A awaiter = vm.ReadRef<A>(frame + 8, refs);
+                A awaiter = ReadAwaiter<A>(vm, method, frame + 8, refs);
                 try { awaitCall(ref vm.NeoReceiver<T>(frame, refs), ref awaiter, ref machine); }
-                finally { vm.WriteRef(frame + 8, refs, awaiter); }
+                finally { WriteAwaiter(vm, method, frame + 8, refs, awaiter); }
             };
         }
     }

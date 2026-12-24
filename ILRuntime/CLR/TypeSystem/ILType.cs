@@ -387,7 +387,25 @@ namespace ILRuntime.CLR.TypeSystem
         {
             EnsureNeoVTable();
             if (method != null && neoVTableSlots != null)
-                return neoVTableSlots.TryGetValue(method, out slot);
+            {
+                if (neoVTableSlots.TryGetValue(method, out slot)) return true;
+                // A covariant call can name a different constructed interface. Match
+                // the same method definition, never an unrelated same-name method.
+                if (method is CLRMethod contract && contract.DeclearingType.IsInterface &&
+                    contract.DeclearingType.TypeForCLR.IsConstructedGenericType)
+                {
+                    var target = contract.DeclearingType.TypeForCLR;
+                    foreach (var entry in neoVTableSlots)
+                        if (entry.Key is CLRMethod candidate && candidate.DeclearingType.IsInterface &&
+                            candidate.MethodInfo.Module == contract.MethodInfo.Module &&
+                            candidate.MethodInfo.MetadataToken == contract.MethodInfo.MetadataToken &&
+                            target.IsAssignableFrom(candidate.DeclearingType.TypeForCLR))
+                        {
+                            slot = entry.Value;
+                            return true;
+                        }
+                }
+            }
             slot = -1;
             return false;
         }
@@ -624,7 +642,7 @@ namespace ILRuntime.CLR.TypeSystem
                                 slotMap[pair.Key] = pair.Value;
                     if (Implements != null)
                         foreach (var contract in Implements)
-                            if (contract is CLRType clr && appdomain.IsNeoInterface(clr.TypeForCLR))
+                            if (contract is CLRType clr && appdomain.SupportsILInterfaceDispatch(clr.TypeForCLR))
                             {
                                 MapNeoContract(clr, slots, slotMap);
                                 foreach (var inherited in clr.TypeForCLR.GetInterfaces())
@@ -1087,7 +1105,7 @@ namespace ILRuntime.CLR.TypeSystem
                     {
                         CrossBindingAdaptor adaptor;
 #if ENABLE_NEO_MODE
-                        if (appdomain.IsNeoInterface(interfaces[i].TypeForCLR))
+                        if (appdomain.SupportsILInterfaceDispatch(interfaces[i].TypeForCLR))
                             continue;
 #endif
                         if ( appdomain.CrossBindingAdaptors.TryGetValue ( interfaces [ i ].TypeForCLR, out adaptor ) )
@@ -1095,10 +1113,6 @@ namespace ILRuntime.CLR.TypeSystem
                             interfaces [ i ] = adaptor;
                             firstCLRInterface = adaptor;
                         }
-#if ENABLE_NEO_MODE
-                        else if (IsValueType && IsNullableComparerInterface(interfaces[i].TypeForCLR))
-                            continue;
-#endif
                         else
                             throw new TypeLoadException ( "Cannot find Adaptor for:" + interfaces [ i ].TypeForCLR.ToString () );
                     }
@@ -1108,17 +1122,6 @@ namespace ILRuntime.CLR.TypeSystem
                 firstCLRInterface = ( ( ILType ) BaseType ).FirstCLRInterface;
         }
 
-#if ENABLE_NEO_MODE
-        static bool IsNullableComparerInterface(Type type)
-        {
-            if (type == typeof(IComparable))
-                return true;
-            if (!type.IsGenericType)
-                return false;
-            Type definition = type.GetGenericTypeDefinition();
-            return definition == typeof(IComparable<>) || definition == typeof(IEquatable<>);
-        }
-#endif
         void InitializeBaseType ()
         {
             if ( definition != null && definition.BaseType != null )

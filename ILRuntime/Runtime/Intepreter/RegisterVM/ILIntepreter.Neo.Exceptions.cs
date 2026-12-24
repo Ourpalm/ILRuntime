@@ -103,7 +103,9 @@ namespace ILRuntime.Runtime.Intepreter
                     pending.RemoveAt(pending.Count - 1);
                 var finalies = new List<ExceptionHandler>();
                 foreach (var h in handlers)
-                    if (h.HandlerType == ExceptionHandlerType.Finally && InTry(h, address) && !InTry(h, target))
+                    if ((h.HandlerType == ExceptionHandlerType.Finally ||
+                         exception != null && h.HandlerType == ExceptionHandlerType.Fault) &&
+                        InTry(h, address) && !InTry(h, target))
                         finalies.Add(h);
                 finalies.Sort(CompareRegion);
                 var continuation = new Continuation { Target = target, Catch = handler, Exception = exception, Finalies = finalies };

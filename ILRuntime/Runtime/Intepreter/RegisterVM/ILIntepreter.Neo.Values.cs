@@ -142,6 +142,21 @@ namespace ILRuntime.Runtime.Intepreter
             byte* destinationSlot = frame + op->DstOffset;
             AutoList sourceRefs = refs, destinationRefs = refs;
             int sourceRefBase = frameRefBase + op->Operand3, destinationRefBase = sourceRefBase;
+            if (layout.IsNullable)
+            {
+                if (code == OpCodeREnum.Ldobj && *(int*)sourceSlot >= 0 && refs[*(int*)sourceSlot] is Array input)
+                {
+                    ((CLRType)layout.Type).ArrayAccess.Load(this, input, *(int*)(sourceSlot + 4),
+                        destinationSlot, refs, destinationRefBase);
+                    return true;
+                }
+                if (code == OpCodeREnum.Stobj && *(int*)destinationSlot >= 0 && refs[*(int*)destinationSlot] is Array output)
+                {
+                    ((CLRType)layout.Type).ArrayAccess.Store(this, output, *(int*)(destinationSlot + 4),
+                        sourceSlot, refs, sourceRefBase);
+                    return true;
+                }
+            }
             ref byte source = ref (code == OpCodeREnum.Stobj
                 ? ref *sourceSlot
                 : ref ResolveNeoValueAddress(*(int*)sourceSlot, *(int*)(sourceSlot + 4), layout.Size,

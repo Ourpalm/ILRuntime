@@ -993,7 +993,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 map.Destinations = paramInfos;
 #endif
                                 if (op.Code == OpCodeREnum.Callvirt && targetMethod.DeclearingType.IsInterface &&
-                                    (targetMethod is ILMethod || domain.IsNeoInterface(targetMethod.DeclearingType.TypeForCLR)))
+                                    (targetMethod is ILMethod || domain.SupportsILInterfaceDispatch(targetMethod.DeclearingType.TypeForCLR)))
                                 {
                                     map.InterfaceSources = new StackSlotInfo[pCnt];
                                     for (int p = 0; p < pCnt; p++) map.InterfaceSources[p] = localInfos[srcRegs[p]];

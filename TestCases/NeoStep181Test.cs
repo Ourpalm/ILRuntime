@@ -200,7 +200,57 @@ namespace TestCases
         }
 
         [ILRuntime.Runtime.CLRBinding.SkipCLRBindingGeneration]
-        static object CreateNullableArray() => new int?[1];
+        static object CreateUnmappableNullableArray() => new Payload?[1];
+
+        static void SetItem(ref int? value, int? next) => value = next;
+
+        static readonly int?[] buffer = new int?[1];
+
+        static void AccessElements(int iterations)
+        {
+            var items = buffer;
+            for (int i = 0; i < iterations; i++)
+            {
+                items[0] = i;
+                int? item = items[0];
+                if (!items[0].HasValue || item.Value != i) throw new Exception("array loop");
+                items[0] = null;
+            }
+        }
+
+        public static void NeoNullableArrayOnce() => AccessElements(1);
+        public static void NeoNullableArrayLoop() => AccessElements(100);
+
+        public static void NeoNullableArrays()
+        {
+            var values = new int?[3];
+            Check(!values[0].HasValue && values[0].GetValueOrDefault(8) == 8, "empty element");
+            values[1] = 0;
+            Check(values[1].HasValue && values[1].Value == 0, "zero element");
+            ref int? alias = ref values[1];
+            SetItem(ref alias, 42);
+            Check(values[1].Value == 42 && alias.GetValueOrDefault() == 42, "write through ref");
+            Check(ReferenceEquals(values, NeoStep18CLRHost.UpdateNullableItems(values)) && alias.Value == 17, "CLR alias");
+            Check(values.GetType() == typeof(int?[]), "array type");
+            alias = null;
+            Check(!values[1].HasValue, "clear through ref");
+            var payloads = new NeoStep18Payload?[2];
+            payloads[0] = new NeoStep18Payload { Text = "array", Number = 9 };
+            payloads[1] = payloads[0];
+            payloads[0] = null;
+            Check(payloads[1].Value.Text == "array" && payloads[1].Value.Number == 9, "struct element");
+            var days = new DayOfWeek?[1];
+            days[0] = DayOfWeek.Monday;
+            Check(days[0].Value == DayOfWeek.Monday, "enum element");
+            var small = new sbyte?[] { -12, null };
+            Check(small[0].GetValueOrDefault(4) == -12 && small[1].GetValueOrDefault(4) == 4, "signed elements");
+            try
+            {
+                values[values.Length] = 0;
+                throw new Exception("missing bounds check");
+            }
+            catch (IndexOutOfRangeException) { }
+        }
 
         public static void NeoNullableReadonlyField()
         {
