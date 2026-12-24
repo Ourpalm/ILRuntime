@@ -59,15 +59,28 @@ namespace ILRuntime.Runtime.Intepreter
             static readonly AutoList EmptyReferences = new AutoList(0);
 
             internal readonly IType Type;
-            internal readonly byte[] Bytes;
-            internal readonly AutoList References;
+            readonly byte[] bytes;
+            readonly AutoList references;
+            internal readonly ILRuntimeValueTypeArray ArrayOwner;
+            internal readonly int Element;
+            internal Span<byte> Bytes => ArrayOwner == null ? bytes.AsSpan() : ArrayOwner.Bytes(Element);
+            internal AutoList References => ArrayOwner == null ? references : ArrayOwner.Roots(Element);
+            internal int Root(int offset) => (ArrayOwner == null ? 0 : ArrayOwner.RootBase(Element)) + ReferenceOffset(Type, offset);
+
+            internal NeoValueOwner(ILRuntimeValueTypeArray array, int element)
+            {
+                array.Check(element);
+                Type = array.Layout.Type;
+                ArrayOwner = array;
+                Element = element;
+            }
 
             internal NeoValueOwner(IType type, NeoValueLayout layout)
             {
                 Type = type;
-                Bytes = new byte[layout.Size];
+                bytes = new byte[layout.Size];
                 int count = layout.ReferenceCount;
-                References = count == 0 ? EmptyReferences : new AutoList(count);
+                references = count == 0 ? EmptyReferences : new AutoList(count);
                 if (count != 0)
                     References.ExpandBySize(count);
             }

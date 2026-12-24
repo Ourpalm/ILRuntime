@@ -148,6 +148,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     op.OperandDouble = constant.OperandDouble;
                     break;
             }
+#if ENABLE_NEO_MODE
+            // A native-width operation may consume an int32 literal (pointer
+            // stride or difference). Preserve both encodings until specialization.
+            if (constant.Code >= OpCodeREnum.Ldc_I4_M1 && constant.Code <= OpCodeREnum.Ldc_I4)
+                op.OperandLong = op.Operand;
+#endif
         }
 
         public static OpCodeREnum GetIntemediateValueOpcode(OpCodeREnum op)
@@ -1481,6 +1487,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         {
             switch (code)
             {
+                case OpCodeREnum.Localloc: return OpCodeREnum.Conv_U;
+                case OpCodeREnum.PinScope: return OpCodeREnum.Nop;
                 // Three-slot arithmetic _I8 / _R4 / _R8
                 case OpCodeREnum.Add_I8: case OpCodeREnum.Add_R4: case OpCodeREnum.Add_R8: return OpCodeREnum.Add;
                 case OpCodeREnum.Sub_I8: case OpCodeREnum.Sub_R4: case OpCodeREnum.Sub_R8: return OpCodeREnum.Sub;

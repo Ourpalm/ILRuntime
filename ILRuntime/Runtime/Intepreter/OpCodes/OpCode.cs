@@ -230,6 +230,18 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                         param = string.Format("{0}, {1}, vt(sz={2}, refs={3})", Slot(Register1), Slot(Register2), Operand2, Operand);
                     }
                     break;
+                case OpCodeREnum.PinScope:
+                    param = Operand.ToString();
+                    break;
+                case OpCodeREnum.NativeLoad:
+                case OpCodeREnum.NativeStore:
+                case OpCodeREnum.NativeFieldAddress:
+                    param = $"{Slot(Register1)}, {Slot(Register2)}, offset={Operand2}, size={Operand}";
+                    break;
+                case OpCodeREnum.NativeClear:
+                    param = $"{Slot(Register1)}, size={Operand}";
+                    break;
+                case OpCodeREnum.Localloc:
                 case OpCodeREnum.Ldind_I:
                 case OpCodeREnum.Ldind_I1:
                 case OpCodeREnum.Ldind_I2:

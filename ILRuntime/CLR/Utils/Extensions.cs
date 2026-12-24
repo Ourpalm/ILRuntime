@@ -266,6 +266,10 @@ namespace ILRuntime.CLR.Utils
 
         internal static object ToNeoCLRReference(this Type target, object value)
         {
+            if (value is ILRuntime.Runtime.Intepreter.ILRuntimeValueTypeArray array)
+                return array.Publish();
+            if (value is ILRuntime.Runtime.Intepreter.ILRuntimeJaggedArray rows)
+                return rows.Publish();
             if (value is ILTypeInstance && target != typeof(ILTypeInstance))
                 return target.CheckCLRTypes(value);
             return UnwrapNeoType(value);

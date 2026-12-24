@@ -1024,5 +1024,10 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
         // Executable Neo body only. Arguments retain the normal CLR binding ABI.
         Call_CLR_Bound,
         Callvirt_CLR_Bound,
+        PinScope,
+        NativeLoad,
+        NativeStore,
+        NativeFieldAddress,
+        NativeClear,
     }
 }

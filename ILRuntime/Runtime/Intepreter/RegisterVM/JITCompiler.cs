@@ -15,6 +15,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #if ENABLE_NEO_MODE
     internal enum NeoPrimitiveTypeTag : int
     {
+        PinnedString = -2,
+        ManagedAddress = -1,
         I4 = 0,
         U4 = 1,
         I8 = 2,
@@ -1106,6 +1108,19 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case Code.Ldnull:
                     op.Register1 = baseRegIdx++;
                     break;
+#if ENABLE_NEO_MODE
+                case Code.Sizeof:
+                    op.Code = OpCodeREnum.Ldc_I4;
+                    op.Register1 = baseRegIdx++;
+                    var measured = appdomain.GetType(token, declaringType, method);
+                    if (measured.NeoValueLayout.ReferenceCount != 0 || !measured.IsValueType)
+                        throw new NotSupportedException(measured.FullName);
+                    op.Operand = measured.NeoValueLayout.Size;
+                    break;
+                case Code.Localloc:
+                    op.Register1 = op.Register2 = (short)(baseRegIdx - 1);
+                    break;
+#endif
                 case Code.Ldc_I4:
                     op.Register1 = baseRegIdx++;
                     op.Operand = (int)token;
@@ -1562,6 +1577,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     op.Register1 = (short)(locVarRegStart + 3);
                     op.Register2 = --baseRegIdx;
                     break;
+                case Code.Stloc:
                 case Code.Stloc_S:
                     op.Code = OpCodes.OpCodeREnum.Move;
                     op.Register1 = (short)(locVarRegStart + ((VariableDefinition)ins.Operand).Index);
@@ -1951,6 +1967,15 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             block.InstructionMapping.Add(lst.Count, s);
             lst.Add(op);
 #if ENABLE_NEO_MODE
+            if (op.Code == OpCodeREnum.Move && op.Register1 >= locVarRegStart &&
+                op.Register1 < locVarRegStart + def.Body.Variables.Count &&
+                def.Body.Variables[op.Register1 - locVarRegStart].VariableType.IsPinned)
+            {
+                int key = op.Register1 - locVarRegStart + 1;
+                bool clear = ins.Previous.OpCode.Code == Code.Ldnull ||
+                    (ins.Previous.OpCode.Code == Code.Conv_U && ins.Previous.Previous.OpCode.Code == Code.Ldc_I4_0);
+                lst.Add(new OpCodeR { Code = OpCodeREnum.PinScope, Operand = clear ? -key : key });
+            }
             if (unboxResult != null)
                 lst.Add(new OpCodeR { Code = OpCodeREnum.Unbox_Any, Register1 = op.Register1,
                     Register2 = op.Register1, Operand = unboxResult.GetHashCode() });

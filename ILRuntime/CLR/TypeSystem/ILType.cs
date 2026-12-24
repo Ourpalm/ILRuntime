@@ -97,6 +97,19 @@ namespace ILRuntime.CLR.TypeSystem
         KeyValuePair<string, IType> [] genericArguments;
         IType baseType, byRefType, enumType, elementType;
         Dictionary<int, IType> arrayTypes;
+#if ENABLE_NEO_MODE
+        int createdArrays, publishedArrays;
+        internal bool UseClrArrayStorage { get; private set; }
+
+        internal void RecordArray(bool exposed)
+        {
+            if (UseClrArrayStorage) return;
+            if (exposed) System.Threading.Interlocked.Add(ref publishedArrays, 1);
+            else System.Threading.Interlocked.Add(ref createdArrays, 1);
+            if (createdArrays > 10 && publishedArrays > createdArrays / 2)
+                UseClrArrayStorage = true;
+        }
+#endif
         Type arrayCLRType, byRefCLRType;
         IType [] interfaces;
         bool baseTypeInitialized = false;
@@ -2068,7 +2081,7 @@ namespace ILRuntime.CLR.TypeSystem
                 }
                 if (type.IsValueType && type is ILType it)
                 {
-                    return GetStructMaxAlignment(it);
+                    return it.NeoPrimitiveAlignment;
                 }
                 return 4;
             }
@@ -2131,6 +2144,9 @@ namespace ILRuntime.CLR.TypeSystem
             int staticPrimitiveOffset = 0;
             int staticReferenceOffset = 0;
             List<int> refFieldOffsets = new List<int>();
+            bool explicitLayout = definition.IsValueType && definition.IsExplicitLayout;
+            int pack = definition.IsValueType && definition.PackingSize > 0 ? definition.PackingSize : int.MaxValue;
+            int endOffset = primitiveOffset;
             for (int i = 0; i < fields.Count; i++)
             {
                 var field = fields[i];
@@ -2190,14 +2206,26 @@ namespace ILRuntime.CLR.TypeSystem
 
                     int fSize = GetFieldNaturalSize(fieldType);
                     int fAlign = GetFieldNaturalAlignment(fieldType);
-                    primitiveOffset = MemoryLayoutHelpers.AlignUp(primitiveOffset, fAlign);
+                    primitiveOffset = explicitLayout ? field.Offset :
+                        MemoryLayoutHelpers.AlignUp(primitiveOffset, Math.Min(fAlign, pack));
+                    if (primitiveOffset < 0) throw new TypeLoadException(field.FullName);
+                    if (explicitLayout)
+                        for (int j = 0; j < idx - FieldStartIndex; j++)
+                        {
+                            int start = fieldOffsets[j].PrimitiveOffset;
+                            if (primitiveOffset < start + GetFieldNaturalSize(fieldTypes[j]) &&
+                                start < checked(primitiveOffset + fSize) &&
+                                (GetFieldReferenceCount(fieldType) != 0 || GetFieldReferenceCount(fieldTypes[j]) != 0))
+                                throw new TypeLoadException(field.FullName);
+                        }
                     fieldOffsets[idx - FieldStartIndex] = new ILTypeFieldOffset()
                     {
                         PrimitiveOffset = primitiveOffset,
                         ReferenceOffset = referenceOffset
                     };
                     int fieldReferenceCount = GetFieldReferenceCount(fieldType);
-                    primitiveOffset += fSize;
+                    primitiveOffset = checked(primitiveOffset + fSize);
+                    endOffset = Math.Max(endOffset, primitiveOffset);
                     referenceOffset += fieldReferenceCount;
                     bool fieldHasRefs = fieldReferenceCount > 0;
                     if (fieldHasRefs)
@@ -2211,9 +2239,11 @@ namespace ILRuntime.CLR.TypeSystem
             Array.Resize ( ref fieldDefinitions, idx - FieldStartIndex );
             Array.Resize(ref fieldOffsets, idx - FieldStartIndex );
 
-            int maxAlignment = GetStructMaxAlignment(this);
+            int maxAlignment = Math.Min(GetStructMaxAlignment(this), pack);
             totalPrimitiveAlignment = maxAlignment;
-            totalPrimitiveSize = MemoryLayoutHelpers.AlignUp(primitiveOffset, maxAlignment);
+            totalPrimitiveSize = definition.IsValueType && definition.ClassSize > 0
+                ? Math.Max(endOffset, definition.ClassSize)
+                : MemoryLayoutHelpers.AlignUp(endOffset, maxAlignment);
             if (totalPrimitiveSize < 1)
                 totalPrimitiveSize = 1;
             totalReferenceCnt = referenceOffset;

@@ -70,6 +70,14 @@ namespace ILRuntimeTestCLI
 
         static int Run(string[] args, TestSession session)
         {
+#if ENABLE_NEO_MODE
+            if (args.Length == 2 && args[0] == "--neo-array-stress")
+            {
+                session.LoadTestAssembly(args[1], ILRuntime.Runtime.ILRuntimeJITFlags.JITImmediately);
+                NeoArrayStress.Run(session.Appdomain);
+                return 0;
+            }
+#endif
             if (args.Length > 0 && args[0] == "--benchmark")
             {
                 if (args.Length != 2 && !(args.Length == 3 && args[2] == "--no-jit"))

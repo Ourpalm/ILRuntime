@@ -89,6 +89,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             for (int i = 0; i < body.Length; i++)
             {
                 OpCodeR op = body[i];
+                if (LowerNativeAccess(ref op, ref frame, domain))
+                {
+                    body[i] = op;
+                    continue;
+                }
                 bool handled = true;
                 switch (op.Code)
                 {
@@ -112,8 +117,6 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     case OpCodeREnum.Cgt_Un_Ref:
                     case OpCodeREnum.Clt:
                     case OpCodeREnum.Clt_Un:
-                    case OpCodeREnum.Add_I8:
-                    case OpCodeREnum.Sub_I8:
                     case OpCodeREnum.Mul_I8:
                     case OpCodeREnum.Div_I8:
                     case OpCodeREnum.Div_Un_I8:
@@ -127,6 +130,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     case OpCodeREnum.Shr_Un_I8:
                     case OpCodeREnum.Add_R4:
                     case OpCodeREnum.Sub_R4:
+                    case OpCodeREnum.Mul_Ovf_Un:
                     case OpCodeREnum.Mul_R4:
                     case OpCodeREnum.Div_R4:
                     case OpCodeREnum.Rem_R4:
@@ -160,6 +164,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     case OpCodeREnum.Neg_R4:
                     case OpCodeREnum.Neg_R8:
                         LowerR1R2(ref op, localInfos);
+                        break;
+                    case OpCodeREnum.Add_I8:
+                    case OpCodeREnum.Sub_I8:
+                        op.Operand4 = localInfos[op.Register3].Size;
+                        LowerR1R2R3(ref op, localInfos);
                         break;
                     case OpCodeREnum.Move:
                         {
@@ -207,6 +216,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             }
                         }
                         break;
+                    case OpCodeREnum.Localloc:
                     case OpCodeREnum.Conv_I:
                     case OpCodeREnum.Conv_I1:
                     case OpCodeREnum.Conv_I2:
@@ -784,6 +794,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     case OpCodeREnum.Endfinally:
                     case OpCodeREnum.Br:
                     case OpCodeREnum.Br_S:
+                    case OpCodeREnum.PinScope:
                     case OpCodeREnum.Nop:
                         break;
                     case OpCodeREnum.Call:

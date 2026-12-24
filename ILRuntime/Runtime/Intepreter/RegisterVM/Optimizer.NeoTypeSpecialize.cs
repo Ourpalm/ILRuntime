@@ -231,7 +231,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         hasResult = true;
                         break;
                     case OpCodeREnum.Ldstr:
-                        resultType = appdomain.ObjectType;
+                        resultType = appdomain.GetType(typeof(string));
                         hasResult = true;
                         break;
                     case OpCodeREnum.Move:
@@ -380,6 +380,17 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             op.Code = GetTypedImmediateBranchOpcode(op.Code, InferPrimTag(GetRegisterTypeFromList(currentTypes, r1), appdomain));
                         }
                         break;
+                    case OpCodeREnum.Mul_Ovf_Un:
+                        resultType = GetRegisterTypeFromList(currentTypes, op.Register2);
+                        op.Operand2 = (int)InferPrimTag(resultType, appdomain);
+                        op.Operand3 = (int)InferPrimTag(GetRegisterTypeFromList(currentTypes, op.Register3), appdomain);
+                        hasResult = true;
+                        break;
+                    case OpCodeREnum.Localloc:
+                        op.Operand2 = (int)InferPrimTag(GetRegisterTypeFromList(currentTypes, op.Register2), appdomain);
+                        resultType = appdomain.IntPtrType;
+                        hasResult = true;
+                        break;
                     case OpCodeREnum.Conv_I:
                     case OpCodeREnum.Conv_I1:
                     case OpCodeREnum.Conv_I2:
@@ -395,7 +406,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     case OpCodeREnum.Conv_U8:
                         {
                             IType srcType = GetRegisterTypeFromList(currentTypes, op.Register2);
-                            op.Operand2 = (int)InferPrimTag(srcType, appdomain);
+                            if ((op.Code == OpCodeREnum.Conv_U || op.Code == OpCodeREnum.Conv_I) && srcType?.IsByRef == true)
+                                op.Operand2 = (int)NeoPrimitiveTypeTag.ManagedAddress;
+                            else if (op.Code == OpCodeREnum.Conv_U && srcType?.TypeForCLR == typeof(string))
+                                op.Operand2 = (int)NeoPrimitiveTypeTag.PinnedString;
+                            else
+                                op.Operand2 = (int)InferPrimTag(srcType, appdomain);
                             resultType = GetConvResultType(op.Code, appdomain);
                             hasResult = true;
                         }
@@ -615,7 +631,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             var t = appdomain.GetType(op.Operand);
                             if (t != null)
                             {
-                                resultType = t.MakeByRefType();
+                                resultType = GetRegisterTypeFromList(currentTypes, op.Register2) == appdomain.IntPtrType
+                                    ? appdomain.IntPtrType : t.MakeByRefType();
                                 hasResult = true;
                             }
                         }
@@ -947,8 +964,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case OpCodeREnum.Conv_R8:
                 case OpCodeREnum.Conv_R_Un:
                     return appdomain.DoubleType;
-                case OpCodeREnum.Conv_U4:
+                case OpCodeREnum.Conv_I:
                 case OpCodeREnum.Conv_U:
+                    return appdomain.IntPtrType;
+                case OpCodeREnum.Conv_U4:
                     return appdomain.UIntType;
                 default:
                     return appdomain.IntType;

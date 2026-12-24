@@ -155,7 +155,7 @@ namespace ILRuntime.Runtime.Intepreter
             CommitFieldParent(address, parent, refs);
         }
 
-        int ReferenceOffset(IType type, int offset, bool isStatic = false)
+        static int ReferenceOffset(IType type, int offset, bool isStatic = false)
         {
             if (offset == 0 && !isStatic) return 0;
             if (type is CLRType { IsNeoNullable: true } nullable)
@@ -244,7 +244,7 @@ namespace ILRuntime.Runtime.Intepreter
                 ref byte value = ref ResolveNeoOwnerBytes(owner, offset, size);
                 ownerRefs = owner.References;
                 if (refCount != 0)
-                    referenceBase = ReferenceOffset(owner.Type, offset);
+                    referenceBase = owner.Root(offset);
                 return ref value;
             }
             if (anchor is ILTypeInstance instance)
@@ -390,7 +390,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (owner is NeoValueOwner valueOwner)
             {
                 fixed (byte* bytes = valueOwner.Bytes)
-                    return ReadValue(bytes + offset, type, valueOwner.References, ReferenceOffset(valueOwner.Type, offset));
+                    return ReadValue(bytes + offset, type, valueOwner.References, valueOwner.Root(offset));
             }
             if (owner is ILTypeInstance il)
             {
@@ -456,7 +456,7 @@ namespace ILRuntime.Runtime.Intepreter
             if (owner is NeoValueOwner valueOwner)
             {
                 fixed (byte* bytes = valueOwner.Bytes)
-                    WriteValue(bytes + offset, type, value, valueOwner.References, ReferenceOffset(valueOwner.Type, offset));
+                    WriteValue(bytes + offset, type, value, valueOwner.References, valueOwner.Root(offset));
             }
             else if (owner is ILTypeInstance il)
             {

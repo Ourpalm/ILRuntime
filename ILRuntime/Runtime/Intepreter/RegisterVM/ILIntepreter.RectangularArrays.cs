@@ -16,6 +16,52 @@ namespace ILRuntime.Runtime.Intepreter
 {
     public unsafe partial class ILIntepreter
     {
+        internal static void ArrayRangeOperation(ILIntepreter vm, byte* frame, AutoList refs, CLRMethod method,
+            bool newObject, byte* result, int root)
+        {
+            int pos = 0;
+            object source = ReadNeoReference(frame, ref pos, refs) ?? throw new ArgumentNullException("array");
+            if (method.Name == nameof(Array.Clear))
+            {
+                int start = method.ParameterCount == 1 ? 0 : ReadNeoInt32(frame, ref pos);
+                int length = method.ParameterCount == 1
+                    ? source is ILRuntimeValueTypeArray a ? a.Length : ((Array)source).Length
+                    : ReadNeoInt32(frame, ref pos);
+                if (source is ILRuntimeValueTypeArray values) values.Clear(start, length);
+                else if (source is ILTypeInstance[] items && items.Length > 0 && items[0]?.Type.IsValueType == true)
+                {
+                    if (start < 0 || length < 0 || start > items.Length - length) throw new IndexOutOfRangeException();
+                    var layout = items[0].Type.NeoValueLayout;
+                    for (int i = start; i < start + length; i++)
+                        fixed (byte* data = items[i].Primitives)
+                            ClearNeoValue(data, layout.Size, items[i].ManagedObjects, 0, layout.ReferenceCount);
+                }
+                else Array.Clear((Array)source, start, length);
+                return;
+            }
+            bool wide = method.Parameters[method.ParameterCount - 1].TypeForCLR == typeof(long);
+            int Next() => wide ? checked((int)ReadNeoInt64(frame, ref pos)) : ReadNeoInt32(frame, ref pos);
+            int from = method.ParameterCount == 5 ? Next() : 0;
+            object target = ReadNeoReference(frame, ref pos, refs) ?? throw new ArgumentNullException("destinationArray");
+            int to = method.ParameterCount == 5 ? Next() : 0;
+            int count = Next();
+            if (source is ILRuntimeValueTypeArray || target is ILRuntimeValueTypeArray ||
+                source is ILTypeInstance[] elements && elements.Length != 0 && elements[0]?.Type.IsValueType == true)
+                ILRuntimeValueTypeArray.Copy(source, from, target, to, count);
+            else Array.Copy((Array)source, from, (Array)target, to, count);
+        }
+
+        static bool TryVectorLength(byte* frame, AutoList refs, bool dimension, out int length)
+        {
+            int index = *(int*)frame;
+            if (index < 0) throw new NullReferenceException();
+            if (refs[index] is ILRuntimeValueTypeArray values) length = values.Length;
+            else if (refs[index] is ILRuntimeJaggedArray rows) length = rows.Length;
+            else { length = 0; return false; }
+            if (dimension && *(int*)(frame + 4) != 0) throw new IndexOutOfRangeException();
+            return true;
+        }
+
         static Array ArrayReceiver(byte* frame, AutoList refs)
         {
             int index = *(int*)frame;
@@ -26,49 +72,49 @@ namespace ILRuntime.Runtime.Intepreter
         internal static void ArrayLength(ILIntepreter vm, byte* frame, AutoList refs, CLRMethod method,
             bool newObject, byte* result, int root)
         {
-            int value = ArrayReceiver(frame, refs).Length;
+            int value = TryVectorLength(frame, refs, false, out int size) ? size : ArrayReceiver(frame, refs).Length;
             if (result != null) *(int*)result = value;
         }
 
         internal static void ArrayLongLength(ILIntepreter vm, byte* frame, AutoList refs, CLRMethod method,
             bool newObject, byte* result, int root)
         {
-            long value = ArrayReceiver(frame, refs).LongLength;
+            long value = TryVectorLength(frame, refs, false, out int size) ? size : ArrayReceiver(frame, refs).LongLength;
             if (result != null) *(long*)result = value;
         }
 
         internal static void ArrayRank(ILIntepreter vm, byte* frame, AutoList refs, CLRMethod method,
             bool newObject, byte* result, int root)
         {
-            int value = ArrayReceiver(frame, refs).Rank;
+            int value = TryVectorLength(frame, refs, false, out _) ? 1 : ArrayReceiver(frame, refs).Rank;
             if (result != null) *(int*)result = value;
         }
 
         internal static void ArrayGetLength(ILIntepreter vm, byte* frame, AutoList refs, CLRMethod method,
             bool newObject, byte* result, int root)
         {
-            int value = ArrayReceiver(frame, refs).GetLength(*(int*)(frame + 4));
+            int value = TryVectorLength(frame, refs, true, out int size) ? size : ArrayReceiver(frame, refs).GetLength(*(int*)(frame + 4));
             if (result != null) *(int*)result = value;
         }
 
         internal static void ArrayGetLongLength(ILIntepreter vm, byte* frame, AutoList refs, CLRMethod method,
             bool newObject, byte* result, int root)
         {
-            long value = ArrayReceiver(frame, refs).GetLongLength(*(int*)(frame + 4));
+            long value = TryVectorLength(frame, refs, true, out int size) ? size : ArrayReceiver(frame, refs).GetLongLength(*(int*)(frame + 4));
             if (result != null) *(long*)result = value;
         }
 
         internal static void ArrayGetLowerBound(ILIntepreter vm, byte* frame, AutoList refs, CLRMethod method,
             bool newObject, byte* result, int root)
         {
-            int value = ArrayReceiver(frame, refs).GetLowerBound(*(int*)(frame + 4));
+            int value = TryVectorLength(frame, refs, true, out _) ? 0 : ArrayReceiver(frame, refs).GetLowerBound(*(int*)(frame + 4));
             if (result != null) *(int*)result = value;
         }
 
         internal static void ArrayGetUpperBound(ILIntepreter vm, byte* frame, AutoList refs, CLRMethod method,
             bool newObject, byte* result, int root)
         {
-            int value = ArrayReceiver(frame, refs).GetUpperBound(*(int*)(frame + 4));
+            int value = TryVectorLength(frame, refs, true, out int size) ? size - 1 : ArrayReceiver(frame, refs).GetUpperBound(*(int*)(frame + 4));
             if (result != null) *(int*)result = value;
         }
 

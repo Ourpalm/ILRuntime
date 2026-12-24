@@ -98,6 +98,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                         xSrcAliases.Remove(Y.Register1);
                                     }
                                     break;
+#if ENABLE_NEO_MODE
+                                case OpCodeREnum.Conv_I:
+                                case OpCodeREnum.Conv_U:
+#endif
                                 case OpCodeREnum.Ldflda:
                                     if (xSrcAliases != null && xSrcAliases.Contains(Y.Register2))
                                     {

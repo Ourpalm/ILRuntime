@@ -7,6 +7,29 @@ on:
     branches: [ master ]
 
 jobs:
+  neo-pinvoke:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        lfs: true
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: 8.0.x
+    - name: Build Neo P/Invoke tests
+      run: |
+        dotnet build TestCases/ -c Release_Neo
+        dotnet build ILRuntimeTestCLI/ -c Release_Neo -f net8.0 -p:UseAppHost=false
+    - name: Test blittable arguments and fixed pointers against Linux libc
+      shell: bash
+      run: |
+        dotnet ILRuntimeTestCLI/bin/Release_Neo/net8.0/ILRuntimeTestCLI.dll \
+          TestCases/bin/Release/netstandard2.1/TestCases.dll \
+          HotfixAOT/Patched_Neo/HotfixAOT.patch true NeoUnsafePInvoke | tee "$RUNNER_TEMP/neo-pinvoke.log"
+        # The test CLI also exits successfully when the filter matches nothing.
+        grep -Fx 'Invoking TestCases.NeoUnsafeTest.NeoUnsafePInvokeBlittableRef' "$RUNNER_TEMP/neo-pinvoke.log"
+        grep -Fx 'Invoking TestCases.NeoUnsafeTest.NeoUnsafePInvokeFixed' "$RUNNER_TEMP/neo-pinvoke.log"
+
   build:
 
     runs-on: ubuntu-latest
@@ -33,18 +56,18 @@ jobs:
     - name: Build Test Cases(Release)
       run: dotnet build -c Release TestCases/
     - name: Test (I:Debug T:Debug R:false)
-      run: dotnet run --verbosity normal --framework net8.0 --project ILRuntimeTestCLI/ILRuntimeTestCLI.csproj TestCases/bin/Debug/netstandard2.0/TestCases.dll HotfixAOT/Patched/HotfixAOT.patch false
+      run: dotnet run --verbosity normal --framework net8.0 --project ILRuntimeTestCLI/ILRuntimeTestCLI.csproj TestCases/bin/Debug/netstandard2.1/TestCases.dll HotfixAOT/Patched/HotfixAOT.patch false
     - name: Test (I:Debug T:Debug R:true)
-      run: dotnet run --verbosity normal --framework net8.0 --project ILRuntimeTestCLI/ILRuntimeTestCLI.csproj TestCases/bin/Debug/netstandard2.0/TestCases.dll HotfixAOT/Patched/HotfixAOT.patch true
+      run: dotnet run --verbosity normal --framework net8.0 --project ILRuntimeTestCLI/ILRuntimeTestCLI.csproj TestCases/bin/Debug/netstandard2.1/TestCases.dll HotfixAOT/Patched/HotfixAOT.patch true
     - name: Test (I:Debug T:Release R:false)
-      run: dotnet run --verbosity normal --framework net8.0 --project ILRuntimeTestCLI/ILRuntimeTestCLI.csproj TestCases/bin/Release/netstandard2.0/TestCases.dll HotfixAOT/Patched/HotfixAOT.patch false
+      run: dotnet run --verbosity normal --framework net8.0 --project ILRuntimeTestCLI/ILRuntimeTestCLI.csproj TestCases/bin/Release/netstandard2.1/TestCases.dll HotfixAOT/Patched/HotfixAOT.patch false
     - name: Test (I:Debug T:Release R:true)
-      run: dotnet run --verbosity normal --framework net8.0 --project ILRuntimeTestCLI/ILRuntimeTestCLI.csproj TestCases/bin/Release/netstandard2.0/TestCases.dll HotfixAOT/Patched/HotfixAOT.patch true
+      run: dotnet run --verbosity normal --framework net8.0 --project ILRuntimeTestCLI/ILRuntimeTestCLI.csproj TestCases/bin/Release/netstandard2.1/TestCases.dll HotfixAOT/Patched/HotfixAOT.patch true
     - name: Test (I:Release T:Debug R:false)
-      run: dotnet run -c Release --verbosity normal --framework net8.0 --project ILRuntimeTestCLI/ILRuntimeTestCLI.csproj TestCases/bin/Debug/netstandard2.0/TestCases.dll HotfixAOT/Patched/HotfixAOT.patch false
+      run: dotnet run -c Release --verbosity normal --framework net8.0 --project ILRuntimeTestCLI/ILRuntimeTestCLI.csproj TestCases/bin/Debug/netstandard2.1/TestCases.dll HotfixAOT/Patched/HotfixAOT.patch false
     - name: Test (I:Release T:Debug R:true)
-      run: dotnet run -c Release --verbosity normal --framework net8.0 --project ILRuntimeTestCLI/ILRuntimeTestCLI.csproj TestCases/bin/Debug/netstandard2.0/TestCases.dll HotfixAOT/Patched/HotfixAOT.patch true
+      run: dotnet run -c Release --verbosity normal --framework net8.0 --project ILRuntimeTestCLI/ILRuntimeTestCLI.csproj TestCases/bin/Debug/netstandard2.1/TestCases.dll HotfixAOT/Patched/HotfixAOT.patch true
     - name: Test (I:Release T:Release R:false)
-      run: dotnet run -c Release --verbosity normal --framework net8.0 --project ILRuntimeTestCLI/ILRuntimeTestCLI.csproj TestCases/bin/Release/netstandard2.0/TestCases.dll HotfixAOT/Patched/HotfixAOT.patch false
+      run: dotnet run -c Release --verbosity normal --framework net8.0 --project ILRuntimeTestCLI/ILRuntimeTestCLI.csproj TestCases/bin/Release/netstandard2.1/TestCases.dll HotfixAOT/Patched/HotfixAOT.patch false
     - name: Test (I:Release T:Release R:true)
-      run: dotnet run -c Release --verbosity normal --framework net8.0 --project ILRuntimeTestCLI/ILRuntimeTestCLI.csproj TestCases/bin/Release/netstandard2.0/TestCases.dll HotfixAOT/Patched/HotfixAOT.patch true    
+      run: dotnet run -c Release --verbosity normal --framework net8.0 --project ILRuntimeTestCLI/ILRuntimeTestCLI.csproj TestCases/bin/Release/netstandard2.1/TestCases.dll HotfixAOT/Patched/HotfixAOT.patch true

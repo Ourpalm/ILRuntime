@@ -357,6 +357,8 @@ namespace ILRuntime.Runtime.Intepreter
 
                 int refIdx = *(int*)retDst;
                 object refObj = refIdx >= 0 ? mStack[refIdx] : null;
+                if (refObj is ILRuntimeValueTypeArray array) return array.Publish();
+                if (refObj is ILRuntimeJaggedArray rows) return rows.Publish();
                 return retType.TypeForCLR.CheckCLRTypes(refObj);
             }
 

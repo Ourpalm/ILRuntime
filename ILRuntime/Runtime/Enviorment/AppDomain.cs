@@ -1427,6 +1427,12 @@ namespace ILRuntime.Runtime.Enviorment
                     }
                     return t;
                 }
+#if ENABLE_NEO_MODE
+                if (_ref is PinnedType pinned)
+                    return GetType(pinned.ElementType, contextType, contextMethod);
+                if (_ref is PointerType)
+                    return IntPtrType;
+#endif
                 if (_ref.IsByReference)
                 {
                     var et = ((ByReferenceType)_ref).ElementType;

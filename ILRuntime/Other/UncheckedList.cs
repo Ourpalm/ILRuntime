@@ -829,8 +829,10 @@ namespace ILRuntime.Other
                     Array.Copy(_items, index + count, _items, index, _size - index);
                 }
 
-#if DEBUG
-                Array.Clear(_items, _size, count);
+#if DEBUG || ENABLE_NEO_MODE
+                // Recycled Neo frames must not retain discarded managed roots.
+                if (System.Runtime.CompilerServices.RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+                    Array.Clear(_items, _size, count);
 #endif
             }
         }

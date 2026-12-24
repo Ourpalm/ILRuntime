@@ -19,7 +19,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         // consumer moves the result back to an input, write that local directly.
         // Keep the usual read barrier for calls, conversions, references and
         // non-adjacent instructions (including inline boundaries).
-        static bool CanUpdateLocal(OpCodeR producer, short temporary, CodeBasicBlock block, int move, bool hasReturn)
+        static bool CanUpdateLocal(OpCodeR producer, short temporary)
         {
             if (producer.Register1 != temporary)
                 return false;
@@ -44,6 +44,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 default:
                     return false;
             }
+            return true;
+        }
+
+        static bool IsLastUseInBlock(short temporary, CodeBasicBlock block, int move, bool hasReturn)
+        {
             for (int k = move + 1; k < block.FinalInstructions.Count; k++)
             {
                 if (block.CanRemove.Contains(k)) continue;
@@ -91,6 +96,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     }
                     if (X.Code == OpCodeREnum.Move)
                     {
+#if ENABLE_NEO_MODE
+                        // Roslyn can keep a duplicate array on the evaluation stack
+                        // across a fixed block. Clearing the pin must not clear that copy.
+                        if (i + 1 < lst.Count && lst[i + 1].Code == OpCodeREnum.PinScope)
+                            continue;
+#endif
                         short xSrc, xSrc2, xSrc3, xDst;
                         GetOpcodeSourceRegister(ref X, hasReturn, out xSrc, out xSrc2, out xSrc3);
                         GetOpcodeDestRegister(ref X, out xDst);
@@ -102,6 +113,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         //Only deal with stack->local
                         if (xSrc < stackRegisterBegin || xDst >= stackRegisterBegin || isInline)
                             continue;
+#if ENABLE_NEO_MODE
+                        // A duplicated stack value can outlive a store to a local.
+                        // Redirecting its producer would alias a later write through &local.
+                        if (!IsLastUseInBlock(xSrc, b, i, hasReturn)) continue;
+#endif
                         bool ended = false;
                         bool propagationInline = false;
                         for (int j = i - 1; j >= 0; j--)
@@ -118,7 +134,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             if (GetOpcodeSourceRegister(ref Y, hasReturn, out ySrc, out ySrc2, out ySrc3)
 #if ENABLE_NEO_MODE
                                 && !(j == i - 1 && (ySrc == xDst || ySrc2 == xDst || ySrc3 == xDst)
-                                    && CanUpdateLocal(Y, xSrc, b, i, hasReturn))
+                                    && CanUpdateLocal(Y, xSrc))
 #endif
                                 )
                             {

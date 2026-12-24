@@ -358,6 +358,8 @@ namespace ILRuntime.CLR.Method
         static unsafe CLRRedirectionDelegateNeo BindArrayQuery(MethodInfo method)
         {
             string name = method.Name;
+            if (name == nameof(Array.Clear) || name == nameof(Array.Copy))
+                return ILIntepreter.ArrayRangeOperation;
             if (name == "get_" + nameof(Array.Length)) return ILIntepreter.ArrayLength;
             if (name == "get_" + nameof(Array.LongLength)) return ILIntepreter.ArrayLongLength;
             if (name == "get_" + nameof(Array.Rank)) return ILIntepreter.ArrayRank;
@@ -683,6 +685,8 @@ namespace ILRuntime.CLR.Method
                     {
                         int offset = 0;
                         instance = ILIntepreter.ReadNeoReference(targetBase, ref offset, mStack);
+                        if (instance is ILRuntimeValueTypeArray || instance is ILRuntimeJaggedArray)
+                            instance = declaringType.TypeForCLR.ToNeoCLRReference(instance);
                         if (isConstructor && instance is ILTypeInstance)
                             instance = ((ILTypeInstance)instance).CLRInstance;
                     }
