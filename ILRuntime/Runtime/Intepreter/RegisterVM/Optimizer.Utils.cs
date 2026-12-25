@@ -573,6 +573,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case OpCodeREnum.Push:
                 case OpCodeREnum.Initobj:
                 case OpCodeREnum.CheckCallReceiver:
+                case OpCodeREnum.Endfilter:
                 case OpCodeREnum.Throw:
                 case OpCodeREnum.Stsfld:
                 case OpCodeREnum.Switch:
@@ -894,6 +895,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case OpCodeREnum.Stfld_Value:
                 case OpCodeREnum.Stsfld:
                 case OpCodeREnum.CheckCallReceiver:
+                case OpCodeREnum.Endfilter:
                 case OpCodeREnum.Throw:
                 case OpCodeREnum.Readonly:
                 case OpCodeREnum.Leave:
@@ -1217,6 +1219,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case OpCodeREnum.Switch:
                 case OpCodeREnum.Push:
                 case OpCodeREnum.CheckCallReceiver:
+                case OpCodeREnum.Endfilter:
                 case OpCodeREnum.Throw:
                 case OpCodeREnum.Stsfld:
                 case OpCodeREnum.Initobj:

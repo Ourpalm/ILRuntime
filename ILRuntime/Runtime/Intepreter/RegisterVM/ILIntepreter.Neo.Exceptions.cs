@@ -14,6 +14,39 @@ namespace ILRuntime.Runtime.Intepreter
 {
     public unsafe partial class ILIntepreter
     {
+        internal sealed class NeoFilter
+        {
+            public int Start;
+            public byte* Scratch;
+            public bool Accepted;
+        }
+
+        bool EvaluateNeoFilter(Stack.StackFrame frame, int start, Exception original, byte* scratch)
+        {
+            // Borrow the suspended frame so filter writes to locals survive rejection.
+            // Nested calls must sit above every frame awaiting the second pass.
+            var entry = frame.Method.CompiledFrame.NeoExecuteBody[start];
+            if (entry.Code != OpCodes.OpCodeREnum.EnterCatch)
+                throw new InvalidProgramException("Missing filter input.");
+            var refs = stack.ManagedStack;
+            int depth = stack.Frames.Count, count = refs.Count;
+            int index = frame.ManagedStackBase + entry.Operand3;
+            refs[index] = original;
+            byte* address = (byte*)frame.BasePointer;
+            *(int*)(address + entry.DstOffset) = index;
+            var filter = new NeoFilter { Start = start, Scratch = scratch };
+            try
+            {
+                ExecuteNeo(frame.Method, address, null, -1, out _, frame.ManagedStackBase, filter);
+                return filter.Accepted;
+            }
+            finally
+            {
+                while (stack.Frames.Count > depth) stack.Frames.Pop();
+                if (refs.Count > count) refs.RemoveRange(count, refs.Count - count);
+            }
+        }
+
         // Per invocation, allocated only when an EH transfer actually occurs. A finally can
         // execute another try/catch/finally without overwriting its suspended continuation.
         sealed class NeoExceptionState
@@ -68,19 +101,60 @@ namespace ILRuntime.Runtime.Intepreter
                 return start != 0 ? start : a.TryEnd.CompareTo(b.TryEnd);
             }
 
-            public int Raise(Exception exception, ILMethod method, int address, byte* esp)
+            ExceptionHandler Search(ExceptionHandler[] clauses, Stack.StackFrame frame, int address,
+                Exception original, byte* scratch)
+            {
+                // ECMA-335 II.25.4.6 orders nested clauses inner first and siblings
+                // in source order. Stop at the first match: filters have side effects.
+                foreach (var h in clauses)
+                {
+                    if (!InTry(h, address)) continue;
+                    if (h.HandlerType == ExceptionHandlerType.Catch &&
+                        owner.CheckExceptionType(h.CatchType, original, false)) return h;
+                    if (h.HandlerType == ExceptionHandlerType.Filter &&
+                        owner.EvaluateNeoFilter(frame, h.FilterStart, original, scratch)) return h;
+                }
+                return null;
+            }
+
+            public int Raise(Exception exception, ILMethod method, int address, byte* esp, int depth)
             {
                 var original = exception is ILRuntimeException wrapped ? wrapped.GetInnerException() : exception;
-                ExceptionHandler selected = null;
-                foreach (var h in handlers)
-                    if (h.HandlerType == ExceptionHandlerType.Catch && InTry(h, address) &&
-                        owner.CheckExceptionType(h.CatchType, original, false) &&
-                        (selected == null || CompareRegion(h, selected) < 0))
-                        selected = h;
+                var frames = owner.stack.Frames;
+                var prior = exception as ILRuntimeException;
+                bool searched = prior != null && prior.NeoSearchedDepth != 0;
+                var selected = searched
+                    ? (prior.NeoSearchedDepth == depth ? prior.NeoSelectedHandler : null)
+                    : Search(handlers, frames.At(depth - 1), address, original, esp);
                 if (selected != null)
                     exception = owner.PrepareCaughtException(exception, method);
-                else if (CrossesFinally(handlers, address, -1) && !(exception is ILRuntimeException))
-                    exception = new ILRuntimeException(exception.Message, owner, method, (Stack.StackObject*)esp, exception);
+                else if (!searched)
+                {
+                    // Before the first unwind, search suspended callers. Carry the
+                    // decision with this exception so no filter is evaluated twice.
+                    foreach (var h in handlers)
+                    {
+                        if (!InTry(h, address) || (h.HandlerType != ExceptionHandlerType.Finally &&
+                            h.HandlerType != ExceptionHandlerType.Fault)) continue;
+                        var pendingException = prior ?? new ILRuntimeException(exception.Message, owner,
+                            method, (Stack.StackObject*)esp, exception);
+                        pendingException.NeoSearchedDepth = -1;
+                        for (int i = depth - 2; i >= 0; i--)
+                        {
+                            var caller = frames.At(i);
+                            if (caller.IsFilter) break;
+                            if (caller.NeoCallAddress < 0) continue;
+                            var match = Search(caller.Method.ExceptionHandlerRegister, caller,
+                                caller.NeoCallAddress, original, esp);
+                            if (match == null) continue;
+                            pendingException.NeoSelectedHandler = match;
+                            pendingException.NeoSearchedDepth = i + 1;
+                            break;
+                        }
+                        exception = pendingException;
+                        break;
+                    }
+                }
                 return Transfer(address, selected == null ? -1 : selected.HandlerStart, selected, ExceptionDispatchInfo.Capture(exception));
             }
 

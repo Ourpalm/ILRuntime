@@ -26,6 +26,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Remove="NeoStackOverflowTest.cs" Condition="'$(Configuration)' != 'Debug_Neo'" />
+    <Compile Remove="NeoFilterTest.cs" Condition="'$(Configuration)' != 'Debug_Neo' and '$(Configuration)' != 'Release_Neo'" />
     <Compile Remove="NeoUnsafeTest.cs" Condition="'$(Configuration)' != 'Debug_Neo' and '$(Configuration)' != 'Release_Neo'" />
     <ProjectReference Include="..\ILRuntimeTestBase\ILRuntimeTestBase.csproj" />
     <ProjectReference Include="..\LitJson\LitJson.csproj" />

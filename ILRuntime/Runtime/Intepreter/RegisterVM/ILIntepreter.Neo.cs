@@ -485,6 +485,9 @@ namespace ILRuntime.Runtime.Intepreter
                     if (!packed && !CanCopyDelegateArguments(layout, callee.ParamInfos, bound))
                         break; // Marshal only the unexecuted suffix.
                     var next = (DelegateAdapter)adapter.Next;
+#if DEBUG
+                    stack.CheckNeoStack(calleeBase, callee.TotalStructSize);
+#endif
                     if (callee.TotalRefSize != 0)
                         refs.ExpandBySize(callee.TotalRefSize);
                     if (!packed)
@@ -1120,7 +1123,8 @@ namespace ILRuntime.Runtime.Intepreter
             }
         }
 
-        internal unsafe byte* ExecuteNeo(ILMethod method, byte* esp, byte* retDst, int retRefBase, out bool unhandledException, int preAllocatedRefBase = -1)
+        internal byte* ExecuteNeo(ILMethod method, byte* esp, byte* retDst, int retRefBase, out bool unhandledException,
+            int preAllocatedRefBase = -1, NeoFilter filter = null)
         {
 #if DEBUG
             if (method == null)
@@ -1159,40 +1163,45 @@ namespace ILRuntime.Runtime.Intepreter
             var localIsRef = nf.LocalIsReference;
 
             byte* frameBase = esp;
-            byte* newEsp = esp + frameSize;
+            byte* newEsp = filter == null ? esp + frameSize : filter.Scratch;
             // Absolute base of the runtime stack's unmanaged memory. Ref Slots with
             // objectIndex == -1 (FRAME_REF) store an absolute byte offset relative to
             // this base, so cross-frame managed pointers resolve as stackBase + offset
             // regardless of the callee frameBase (design §2.5 / §15.2).
             byte* stackBase = (byte*)stack.StackBase;
-            // TODO: stack overflow check vs stack.StackBase upper bound; will be added in Step 14 / 26
+#if DEBUG
+            stack.CheckNeoStack(newEsp, nf.MaxOutgoingBytes);
+#endif
 
-            // Zero locals primitive region
-            if (nf.LocalsPrimitiveSize > 0)
-                Unsafe.InitBlock(frameBase + nf.ParamPrimitiveSize, 0, (uint)nf.LocalsPrimitiveSize);
-            if (nf.LocalsReferenceCount > 0 && localInfos != null && localIsRef != null)
+            if (filter == null)
             {
-                for (int i = 0; i < localInfos.Length; i++)
+                // Zero locals primitive region
+                if (nf.LocalsPrimitiveSize > 0)
+                    Unsafe.InitBlock(frameBase + nf.ParamPrimitiveSize, 0, (uint)nf.LocalsPrimitiveSize);
+                if (nf.LocalsReferenceCount > 0 && localInfos != null && localIsRef != null)
                 {
-                    if (localIsRef[i] && localInfos[i].Offset >= nf.ParamPrimitiveSize)
+                    for (int i = 0; i < localInfos.Length; i++)
                     {
-                        *(int*)(frameBase + localInfos[i].Offset) = -1;
+                        if (localIsRef[i] && localInfos[i].Offset >= nf.ParamPrimitiveSize)
+                        {
+                            *(int*)(frameBase + localInfos[i].Offset) = -1;
+                        }
                     }
                 }
-            }
 
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
-            // (0, 0) is a valid address into the first object. Distinguish an
-            // unassigned managed pointer before the first stloc at a breakpoint.
-            for (int i = nf.ParamInfos.Length; i < nf.ParamInfos.Length + method.LocalVariableCount; i++)
-            {
-                if (localInfos[i].IsRef)
-                    *(int*)(frameBase + localInfos[i].Offset) = int.MinValue;
-                else if (nf.LocalTypes[i] is CLRType { IsValueType: true, IsPrimitive: false, IsEnum: false,
-                             IsNeoNullable: false, StructStorage: StructStorage.Boxed })
-                    *(int*)(frameBase + localInfos[i].Offset) = -1;
-            }
+                // (0, 0) is a valid address into the first object. Distinguish an
+                // unassigned managed pointer before the first stloc at a breakpoint.
+                for (int i = nf.ParamInfos.Length; i < nf.ParamInfos.Length + method.LocalVariableCount; i++)
+                {
+                    if (localInfos[i].IsRef)
+                        *(int*)(frameBase + localInfos[i].Offset) = int.MinValue;
+                    else if (nf.LocalTypes[i] is CLRType { IsValueType: true, IsPrimitive: false, IsEnum: false,
+                                 IsNeoNullable: false, StructStorage: StructStorage.Boxed })
+                        *(int*)(frameBase + localInfos[i].Offset) = -1;
+                }
 #endif
+            }
             // Managed stack reservation for this frame's reference slots
             int frameRefBase;
             if (preAllocatedRefBase >= 0)
@@ -1212,6 +1221,8 @@ namespace ILRuntime.Runtime.Intepreter
             frame.Method = method;
             frame.IsRegister = true;
             frame.ManagedStackBase = frameRefBase;
+            frame.NeoCallAddress = -1;
+            frame.IsFilter = filter != null;
             frame.ValueTypeBasePointer = stack.ValueTypeStackPointer;
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
             var debugAddress = new IntegerReference();
@@ -1226,7 +1237,7 @@ namespace ILRuntime.Runtime.Intepreter
 
             fixed (OpCodeR* ptr = body)
             {
-                OpCodeR* ip = ptr;
+                OpCodeR* ip = ptr + (filter == null ? 0 : filter.Start);
                 // Shared locals across case blocks. Declared at method scope so
                 // IL2CPP / non-O3 builds reuse the same stack slot for every case.
                 IType t;
@@ -1379,6 +1390,11 @@ namespace ILRuntime.Runtime.Intepreter
                             case OpCodeREnum.EnterCatch:
                                 // The dispatcher has already supplied the implicit catch input.
                                 break;
+                            case OpCodeREnum.Endfilter:
+                                if (filter == null)
+                                    throw new InvalidProgramException("Endfilter outside an exception filter.");
+                                filter.Accepted = *(int*)(frameBase + ip->DstOffset) != 0;
+                                return frameBase;
                             case OpCodeREnum.CheckCallReceiver:
                                 srcIdx = *(int*)(frameBase + ip->DstOffset);
                                 if ((uint)srcIdx >= (uint)mStack.Count || mStack[srcIdx] == null)
@@ -2775,6 +2791,7 @@ namespace ILRuntime.Runtime.Intepreter
                             case OpCodeREnum.Call_CLR_Bound:
                             case OpCodeREnum.Callvirt_CLR_Bound:
                                 {
+                                    if (ehs != null) stack.Frames.At(frameDepth - 1).NeoCallAddress = (int)(ip - ptr);
                                     var clr = (CLRMethod)methods[ip->Operand2];
                                     CopyNeoCallArguments(ref nf.NeoCallParams[ip->Operand], frameBase, newEsp);
                                     if (code == OpCodeREnum.Callvirt_CLR_Bound)
@@ -2788,6 +2805,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                             case OpCodeREnum.Call:
                                 {
+                                    if (ehs != null) stack.Frames.At(frameDepth - 1).NeoCallAddress = (int)(ip - ptr);
                                     targetMethod = methods[ip->Operand2];
                                     if (targetMethod == null)
                                     {
@@ -2824,6 +2842,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                             case OpCodeREnum.Newobj:
                                 {
+                                    if (ehs != null) stack.Frames.At(frameDepth - 1).NeoCallAddress = (int)(ip - ptr);
                                     targetMethod = methods[ip->Operand2];
                                     if (targetMethod == null)
                                     {
@@ -2885,6 +2904,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                             case OpCodeREnum.Callvirt_IL:
                                 {
+                                    if (ehs != null) stack.Frames.At(frameDepth - 1).NeoCallAddress = (int)(ip - ptr);
                                     targetMethod = methods[ip->Operand2];
                                     if (targetMethod == null)
                                     {
@@ -2921,6 +2941,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                             case OpCodeREnum.Callvirt_CLR:
                                 {
+                                    if (ehs != null) stack.Frames.At(frameDepth - 1).NeoCallAddress = (int)(ip - ptr);
                                     targetMethod = methods[ip->Operand2];
                                     if (targetMethod == null)
                                     {
@@ -2942,6 +2963,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                             case OpCodeREnum.Callvirt:
                                 {
+                                    if (ehs != null) stack.Frames.At(frameDepth - 1).NeoCallAddress = (int)(ip - ptr);
                                     targetMethod = methods[ip->Operand2];
                                     if (targetMethod == null)
                                     {
@@ -3143,10 +3165,12 @@ namespace ILRuntime.Runtime.Intepreter
                 }
                 catch (Exception ex)
                 {
+                    // An exception escaping a filter rejects that clause (ECMA-335 I.12.4.2.5).
+                    if (filter != null) return null;
                     // An Endfinally propagation has already exhausted this method's clauses.
                     if (propagatingException) throw;
                     if (exceptionState == null) exceptionState = new NeoExceptionState(this, ehs);
-                    int target = exceptionState.Raise(ex, method, (int)(ip - ptr), newEsp);
+                    int target = exceptionState.Raise(ex, method, (int)(ip - ptr), newEsp, frameDepth);
                     if (target < 0)
                     {
                         if (unhandledException) throw;

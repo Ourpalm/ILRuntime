@@ -15,6 +15,10 @@ namespace ILRuntime.Runtime.Intepreter
         string thisInfo, localInfo;
         Exception innerException;
         internal object[] CliFrames;
+#if ENABLE_NEO_MODE
+        internal int NeoSearchedDepth;
+        internal CLR.Method.ExceptionHandler NeoSelectedHandler;
+#endif
         internal unsafe ILRuntimeException(string message, ILIntepreter intepreter, CLR.Method.ILMethod method, StackObject* esp, Exception innerException = null)
             : base(message)
         
@@ -25,6 +29,10 @@ namespace ILRuntime.Runtime.Intepreter
             if (innerException is ILRuntimeException)
             {
                 ILRuntimeException e = innerException as ILRuntimeException;
+#if ENABLE_NEO_MODE
+                NeoSearchedDepth = e.NeoSearchedDepth;
+                NeoSelectedHandler = e.NeoSelectedHandler;
+#endif
                 stackTrace = e.stackTrace;
                 CliFrames = e.CliFrames;
                 thisInfo = e.thisInfo;

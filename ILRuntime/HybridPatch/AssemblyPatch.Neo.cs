@@ -70,6 +70,8 @@ namespace ILRuntime.Hybrid
                 body.ExceptionHandlers.Add(new ExceptionHandler((ExceptionHandlerType)eh.HandlerType) {
                     CatchType = eh.CatchTypeIndex < 0 ? null : ResolveType(patchInfo.TypeReferences[eh.CatchTypeIndex], domain, owner),
                     TryStart = instructions[eh.TryStart], TryEnd = End(eh.TryEnd),
+                    FilterStart = (ExceptionHandlerType)eh.HandlerType == ExceptionHandlerType.Filter
+                        ? instructions[eh.FilterStart] : null,
                     HandlerStart = instructions[eh.HandlerStart], HandlerEnd = End(eh.HandlerEnd)
                 });
             }

@@ -99,6 +99,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             {
                 branchTargets.Add(clause.TryStart);
                 branchTargets.Add(clause.HandlerStart);
+                if (clause.FilterStart != null) branchTargets.Add(clause.FilterStart);
                 if (clause.TryEnd != null) branchTargets.Add(clause.TryEnd);
                 if (clause.HandlerEnd != null) branchTargets.Add(clause.HandlerEnd);
             }
@@ -120,7 +121,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 cur.AddInstruction(i);
                 if (i.OpCode.Code == Code.Switch || i.OpCode.Code == Code.Throw ||
 #if ENABLE_NEO_MODE
-                    i.OpCode.Code == Code.Rethrow || i.OpCode.Code == Code.Ret ||
+                    i.OpCode.Code == Code.Rethrow || i.OpCode.Code == Code.Ret || i.OpCode.Code == Code.Endfilter ||
 #endif
                     i.OpCode.OperandType == OperandType.InlineBrTarget || i.OpCode.OperandType == OperandType.ShortInlineBrTarget || i.OpCode.Code == Code.Endfinally)
                 {
@@ -227,7 +228,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 if (lastIns.OpCode.FlowControl == FlowControl.Return || lastIns.OpCode.FlowControl == FlowControl.Throw)
                     continue;
                 // Handler entry has an implicit stack input, never a fallthrough predecessor.
-                if (i < res.Count - 1 && body.ExceptionHandlers.Any(e => e.HandlerStart == res[i + 1].entry))
+                if (i < res.Count - 1 && body.ExceptionHandlers.Any(e =>
+                    e.HandlerStart == res[i + 1].entry || e.FilterStart == res[i + 1].entry))
                     continue;
 #endif
                 if (i < res.Count - 1)

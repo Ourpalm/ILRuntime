@@ -54,6 +54,10 @@ namespace ILRuntime.Runtime.Intepreter
                 if (nf.NeoExecuteBody == null)
                     throw new NotSupportedException($"A compiled frame is required for {method}. A legacy opcode body cannot be invoked directly.");
 
+                byte* baseAddr = (byte*)stack.StackBase + MemoryLayoutHelpers.AlignUp(frameStartOffset, 8);
+#if DEBUG
+                stack.CheckNeoStack(baseAddr, nf.TotalStructSize + nf.ReturnPrimitiveSize);
+#endif
                 InvocationFrame f;
                 f.intp = intp;
                 f.method = method;
@@ -74,7 +78,6 @@ namespace ILRuntime.Runtime.Intepreter
                 // storage) before the callee frame begins. The callee's `frameBase` is
                 // shifted forward accordingly so its nested Call opcodes (`newEsp = frameBase
                 // + TotalStructSize`) never overwrite the caller's reserved region.
-                byte* baseAddr = (byte*)stack.StackBase + MemoryLayoutHelpers.AlignUp(frameStartOffset, 8);
                 f.frameBase = baseAddr;
                 f.retDst = nf.ReturnPrimitiveSize > 0 || nf.ReturnRefCount > 0
                     ? baseAddr + nf.TotalStructSize
@@ -96,6 +99,9 @@ namespace ILRuntime.Runtime.Intepreter
             internal void AdvanceDelegate(ILMethod target)
             {
                 ref readonly var nf = ref target.CompiledFrame;
+#if DEBUG
+                intp.Stack.CheckNeoStack(frameBase, nf.TotalStructSize + nf.ReturnPrimitiveSize);
+#endif
                 if (!executed || mStack.Count != calleeRefBase || intp.Stack.Frames.Count != frameDepth)
                     throw new InvalidOperationException("Unbalanced callback frame.");
                 if (calleeRefBase != mStackBase)

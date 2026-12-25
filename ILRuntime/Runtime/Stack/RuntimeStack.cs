@@ -44,6 +44,13 @@ namespace ILRuntime.Runtime.Stack
         }
 
 #if ENABLE_NEO_MODE
+#if DEBUG
+        internal void CheckNeoStack(byte* start, int bytes)
+        {
+            if (start < (byte*)pointer || start + bytes > (byte*)endOfMemory)
+                throw new StackOverflowException("Neo interpreter stack exhausted.");
+        }
+#endif
         // Scratch boxes are private to this interpreter and indexed by the owning managed slot.
         internal (int Destination, int Owner) TemporaryResult = (-1, -1);
         (object Box, Action<object> Clear)[] ResultBoxes;

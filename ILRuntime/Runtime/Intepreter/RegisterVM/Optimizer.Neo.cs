@@ -785,6 +785,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         break;
                     case OpCodeREnum.Switch:
                     case OpCodeREnum.CheckCallReceiver:
+                    case OpCodeREnum.Endfilter:
                     case OpCodeREnum.Throw:
                         LowerR1(ref op, localInfos);
                         break;
@@ -849,6 +850,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                             if (eh.TryStart > scanIdx) eh.TryStart--;
                                             if (eh.TryEnd >= scanIdx) eh.TryEnd--;
                                             if (eh.HandlerStart > scanIdx) eh.HandlerStart--;
+                                            if (eh.FilterStart > scanIdx) eh.FilterStart--;
                                             if (eh.HandlerEnd >= scanIdx) eh.HandlerEnd--;
                                         }
                                     // 因为当前指令(Call)的位置前移了，我们需要更新外层循环的 i 和当前 op
@@ -1058,6 +1060,13 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                     }
                                 }
 
+#if DEBUG
+                                // Arguments are written before the callee can check its own frame.
+                                foreach (var parameter in paramInfos)
+                                    frame.MaxOutgoingBytes = Math.Max(frame.MaxOutgoingBytes, parameter.Offset + parameter.Size);
+                                if (map.RedirectReceiverScratch.Size != 0)
+                                    frame.MaxOutgoingBytes = Math.Max(frame.MaxOutgoingBytes, map.RedirectReceiverOffset + 8);
+#endif
                                 op.Operand = callParams.Count;
                                 callParams.Add(map);
                             }

@@ -441,6 +441,9 @@ namespace ILRuntime.Hybrid
         public int HandlerStart { get; internal set; }
         public int HandlerEnd { get; internal set; }
         public int CatchTypeIndex { get; internal set; }
+#if ENABLE_NEO_MODE
+        public int FilterStart { get; internal set; }
+#endif
 
         public void WriteToStream(BinaryWriter bw)
         {
@@ -450,11 +453,15 @@ namespace ILRuntime.Hybrid
             bw.Write(HandlerStart);
             bw.Write(HandlerEnd);
             bw.Write(CatchTypeIndex);
+#if ENABLE_NEO_MODE
+            if (HandlerType == (byte)Mono.Cecil.Cil.ExceptionHandlerType.Filter)
+                bw.Write(FilterStart);
+#endif
         }
 
         public static ExceptionHandlerPatchInfo FromStream(BinaryReader br)
         {
-            return new ExceptionHandlerPatchInfo
+            var handler = new ExceptionHandlerPatchInfo
             {
                 HandlerType = br.ReadByte(),
                 TryStart = br.ReadInt32(),
@@ -463,6 +470,11 @@ namespace ILRuntime.Hybrid
                 HandlerEnd = br.ReadInt32(),
                 CatchTypeIndex = br.ReadInt32(),
             };
+#if ENABLE_NEO_MODE
+            if (handler.HandlerType == (byte)Mono.Cecil.Cil.ExceptionHandlerType.Filter)
+                handler.FilterStart = br.ReadInt32();
+#endif
+            return handler;
         }
     }
 

@@ -20,5 +20,9 @@ namespace ILRuntime.Runtime.Stack
         public IntegerReference Address;
         public int ManagedStackBase;
         public bool IsRegister;
+#if ENABLE_NEO_MODE
+        public int NeoCallAddress;
+        public bool IsFilter;
+#endif
     }
 }

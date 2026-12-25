@@ -177,9 +177,9 @@ namespace TestCases
             NeoStep14CLRHost.Test(TestSession.LastSession.Appdomain, "ReuseInterpreter");
         }
 
-        public static void NeoStep14RejectClauses()
+        public static void NeoStep14ExceptionClauses()
         {
-            NeoStep14CLRHost.Test(TestSession.LastSession.Appdomain, "RejectClauses");
+            NeoStep14CLRHost.Test(TestSession.LastSession.Appdomain, "ExceptionClauses");
         }
 
         public static void NeoStep14HandlerAtMethodEnd()

@@ -848,6 +848,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                     param = string.Format("{0}, clause={1}, ref={2}", Slot(Register1), Operand, Operand3);
                     break;
                 case OpCodeREnum.CheckCallReceiver:
+                case OpCodeREnum.Endfilter:
                 case OpCodeREnum.Throw:
                     param = string.Format("{0}", Slot(Register1));
                     break;

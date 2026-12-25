@@ -240,6 +240,7 @@ public void TrimExcess()
     }
 
     internal void DropTop() => _size--;
+    internal ref T At(int index) => ref _array[index];
 #endif
 
 	public T Peek()

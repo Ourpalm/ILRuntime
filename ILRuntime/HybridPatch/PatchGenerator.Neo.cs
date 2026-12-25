@@ -100,6 +100,7 @@ namespace ILRuntime.Hybrid
                 info.ExceptionHandlers = body.ExceptionHandlers.Select(e => new ExceptionHandlerPatchInfo {
                     HandlerType = (byte)e.HandlerType, CatchTypeIndex = e.CatchType == null ? -1 : TypeIndex(e.CatchType),
                     TryStart = Address(e.TryStart), TryEnd = Address(e.TryEnd),
+                    FilterStart = e.FilterStart == null ? -1 : Address(e.FilterStart),
                     HandlerStart = Address(e.HandlerStart), HandlerEnd = Address(e.HandlerEnd)
                 }).ToArray();
             }

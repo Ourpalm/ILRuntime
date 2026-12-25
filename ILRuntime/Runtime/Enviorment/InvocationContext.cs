@@ -317,6 +317,9 @@ namespace ILRuntime.Runtime.Enviorment
                 int offset = MemoryLayoutHelpers.AlignUp(refArgCursor, layout.Alignment);
                 if (Unsafe.SizeOf<T>() != layout.Size || RuntimeHelpers.IsReferenceOrContainsReferences<T>())
                     throw new InvalidOperationException("Reference element layout mismatch.");
+#if DEBUG
+                intp.Stack.CheckNeoStack(stackBase + offset, layout.Size);
+#endif
                 Unsafe.WriteUnaligned(stackBase + offset, value);
                 refArgCursor = offset + layout.Size;
                 return new Reference<T>(-1, offset, type);
@@ -358,6 +361,9 @@ namespace ILRuntime.Runtime.Enviorment
         {
             GetReferenceElementType(parameterIndex, storage, allowEnumStorage: true);
             int handle = MemoryLayoutHelpers.AlignUp(refArgCursor, size);
+#if DEBUG
+            intp.Stack.CheckNeoStack(stackBase + handle, size);
+#endif
             refArgCursor = handle + size;
             return handle;
         }

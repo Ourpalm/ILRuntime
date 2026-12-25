@@ -125,6 +125,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         public int TotalRefSize;
 #if ENABLE_NEO_MODE
         public NeoCallParamMap[] NeoCallParams;
+#if DEBUG
+        public int MaxOutgoingBytes;
+#endif
         public NeoValueLayout[] NeoValueLayouts;
         public NeoValueLayout NeoReturnLayout;
         public bool ReturnsByRef;
@@ -223,6 +226,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 var firstIns = block.Instructions[0];
                 foreach(var eh in body.ExceptionHandlers)
                 {
+#if ENABLE_NEO_MODE
+                    if (eh.HandlerType == Mono.Cecil.Cil.ExceptionHandlerType.Filter &&
+                        (eh.FilterStart == firstIns || eh.HandlerStart == firstIns))
+                        return true;
+#endif
                     if(eh.HandlerType == Mono.Cecil.Cil.ExceptionHandlerType.Catch)
                     {
                         if (eh.HandlerStart == firstIns)
@@ -240,6 +248,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #if ENABLE_NEO_MODE
             foreach (var clause in def.Body.ExceptionHandlers)
                 if (clause.HandlerType != Mono.Cecil.Cil.ExceptionHandlerType.Catch &&
+                    clause.HandlerType != Mono.Cecil.Cil.ExceptionHandlerType.Filter &&
                     clause.HandlerType != Mono.Cecil.Cil.ExceptionHandlerType.Finally &&
                     clause.HandlerType != Mono.Cecil.Cil.ExceptionHandlerType.Fault)
                     throw new NotSupportedException($"The {clause.HandlerType} exception clause is not supported in {method}.");
@@ -290,11 +299,15 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 if (IsCatchHandler(i, body))
                 {
 #if ENABLE_NEO_MODE
-                    var clause = body.ExceptionHandlers.First(e => e.HandlerStart == i.Instructions[0]);
+                    var clause = body.ExceptionHandlers.First(e =>
+                        e.HandlerStart == i.Instructions[0] || e.FilterStart == i.Instructions[0]);
+                    if (clause.HandlerType == Mono.Cecil.Cil.ExceptionHandlerType.Filter)
+                        appdomain.CacheType(appdomain.ObjectType);
                     i.FinalInstructions.Add(new OpCodeR {
                         Code = OpCodeREnum.EnterCatch, Register1 = baseRegIdx,
                         Operand = body.ExceptionHandlers.IndexOf(clause),
-                        Operand2 = method.GetTypeTokenHashCode(clause.CatchType)
+                        Operand2 = clause.HandlerType == Mono.Cecil.Cil.ExceptionHandlerType.Filter
+                            ? appdomain.ObjectType.GetHashCode() : method.GetTypeTokenHashCode(clause.CatchType)
                     });
 #endif
                     baseRegIdx++;
@@ -518,6 +531,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 addr[clause.TryStart] = jumpTargets[entryMapping[clause.TryStart]];
                 if (clause.TryEnd != null) addr[clause.TryEnd] = jumpTargets[entryMapping[clause.TryEnd]];
                 addr[clause.HandlerStart] = jumpTargets[entryMapping[clause.HandlerStart]];
+                if (clause.FilterStart != null) addr[clause.FilterStart] = jumpTargets[entryMapping[clause.FilterStart]];
                 if (clause.HandlerEnd != null) addr[clause.HandlerEnd] = jumpTargets[entryMapping[clause.HandlerEnd]];
             }
 #endif
@@ -654,22 +668,29 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     TryStart = addr[clause.TryStart],
                     TryEnd = (clause.TryEnd == null ? frame.CodeBody.Length : addr[clause.TryEnd]) - 1,
                     HandlerStart = addr[clause.HandlerStart],
+                    FilterStart = clause.FilterStart == null ? -1 : addr[clause.FilterStart],
                     HandlerEnd = (clause.HandlerEnd == null ? frame.CodeBody.Length : addr[clause.HandlerEnd]) - 1,
-                    HandlerType = clause.HandlerType == Mono.Cecil.Cil.ExceptionHandlerType.Catch
+                    HandlerType = clause.HandlerType == Mono.Cecil.Cil.ExceptionHandlerType.Filter
+                        ? CLR.Method.ExceptionHandlerType.Filter :
+                        clause.HandlerType == Mono.Cecil.Cil.ExceptionHandlerType.Catch
                         ? CLR.Method.ExceptionHandlerType.Catch :
                         clause.HandlerType == Mono.Cecil.Cil.ExceptionHandlerType.Fault
                             ? CLR.Method.ExceptionHandlerType.Fault : CLR.Method.ExceptionHandlerType.Finally,
                     CatchType = clause.CatchType == null ? null : appdomain.GetType(clause.CatchType, declaringType, method)
                 };
             }
-            foreach (var op in frame.CodeBody)
-                if (op.Code == OpCodeREnum.EnterCatch)
+            foreach (var handler in handlers)
+                if (handler.HandlerType == CLR.Method.ExceptionHandlerType.Catch ||
+                    handler.HandlerType == CLR.Method.ExceptionHandlerType.Filter)
                 {
+                    var op = frame.CodeBody[handler.HandlerStart];
+                    if (op.Code != OpCodeREnum.EnterCatch)
+                        throw new InvalidProgramException($"Missing handler input: {method}");
                     var slot = frame.LocalInfos[op.Register1];
                     if (slot.RefCount != 1 || slot.Size != 4)
                         throw new InvalidProgramException($"Catch input is not a reference slot: {method}");
-                    handlers[op.Operand].ExceptionOffset = slot.Offset;
-                    handlers[op.Operand].ExceptionRefOffset = slot.RefOffset;
+                    handler.ExceptionOffset = slot.Offset;
+                    handler.ExceptionRefOffset = slot.RefOffset;
                 }
             frame.NeoExceptionHandlers = handlers;
         }
@@ -1497,6 +1518,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     if (hasReturn)
                         op.Register1 = --baseRegIdx;
                     break;
+#if ENABLE_NEO_MODE
+                case Code.Endfilter:
+#endif
                 case Code.Throw:
                     op.Register1 = --baseRegIdx;
                     break;

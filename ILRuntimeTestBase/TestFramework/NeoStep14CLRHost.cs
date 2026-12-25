@@ -130,7 +130,7 @@ namespace ILRuntimeTest.TestFramework
                     TestReuse(app, original);
                     break;
 
-                case "RejectClauses":
+                case "ExceptionClauses":
                     TestExceptionClauses();
                     break;
 
@@ -270,29 +270,31 @@ namespace ILRuntimeTest.TestFramework
             foreach (var kind in new[] { Cil.ExceptionHandlerType.Filter, Cil.ExceptionHandlerType.Fault })
             {
                 using (var module = Cecil.ModuleDefinition.CreateModule(
-                    "NeoStep14Unsupported" + kind,
+                    "NeoStep14Clause" + kind,
                     Cecil.ModuleKind.Dll))
                 using (var bytes = new MemoryStream())
                 {
                     var type = new Cecil.TypeDefinition(
                         "Tests",
-                        "Rejected",
+                        "Clauses",
                         Cecil.TypeAttributes.Public | Cecil.TypeAttributes.Class,
                         module.TypeSystem.Object);
                     module.Types.Add(type);
 
                     var method = new Cecil.MethodDefinition(
-                        "Reject" + kind,
+                        "Run" + kind,
                         Cecil.MethodAttributes.Public | Cecil.MethodAttributes.Static,
                         module.TypeSystem.Void);
                     type.Methods.Add(method);
 
                     var il = method.Body.GetILProcessor();
-                    var start = il.Create(Cil.OpCodes.Nop);
+                    var start = il.Create(kind == Cil.ExceptionHandlerType.Filter ? Cil.OpCodes.Ldnull : Cil.OpCodes.Nop);
                     var ret = il.Create(Cil.OpCodes.Ret);
 
                     il.Append(start);
-                    il.Append(il.Create(Cil.OpCodes.Leave, ret));
+                    il.Append(kind == Cil.ExceptionHandlerType.Filter
+                        ? il.Create(Cil.OpCodes.Throw)
+                        : il.Create(Cil.OpCodes.Leave, ret));
 
                     Cil.Instruction filter = null;
                     if (kind == Cil.ExceptionHandlerType.Filter)
@@ -326,24 +328,14 @@ namespace ILRuntimeTest.TestFramework
 
                     var app = new AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
                     app.LoadAssembly(bytes);
-                    var target = (ILMethod)app.LoadedTypes["Tests.Rejected"].GetMethod(method.Name, 0);
+                    var target = (ILMethod)app.LoadedTypes["Tests.Clauses"].GetMethod(method.Name, 0);
                     var intp = new ILIntepreter(app);
                     object stack = StackOf(intp);
                     try
                     {
                         for (int i = 0; i < 2; i++)
                         {
-                            try
-                            {
-                                intp.Run(target, null, null);
-                                if (kind == Cil.ExceptionHandlerType.Filter)
-                                    throw new Exception("Expected a compilation error");
-                            }
-                            catch (NotSupportedException failure) when (kind == Cil.ExceptionHandlerType.Filter)
-                            {
-                                if (!failure.Message.Contains(kind.ToString()) || !failure.Message.Contains(method.Name))
-                                    throw new Exception("Step14 missing unsupported clause diagnostic", failure);
-                            }
+                            intp.Run(target, null, null);
                             Equal(0, Count(stack, "Frames"));
                             Equal(0, Count(stack, "ManagedStack"));
                         }

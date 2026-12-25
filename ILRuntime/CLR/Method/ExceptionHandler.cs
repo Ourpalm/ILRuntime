@@ -12,6 +12,9 @@ namespace ILRuntime.CLR.Method
         Catch,
         Finally,
         Fault,
+#if ENABLE_NEO_MODE
+        Filter,
+#endif
     }
     class ExceptionHandler
     {
@@ -23,6 +26,7 @@ namespace ILRuntime.CLR.Method
         public int HandlerEnd { get; set; }
         public IType CatchType { get; set; }
 #if ENABLE_NEO_MODE
+        public int FilterStart { get; set; }
         public int ExceptionOffset { get; set; }
         public int ExceptionRefOffset { get; set; }
 #endif
