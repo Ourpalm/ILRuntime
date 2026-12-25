@@ -1,9 +1,7 @@
 using System;
 using System.IO;
 using ILRuntime.Runtime.Intepreter.OpCodes;
-#if ENABLE_NEO_MODE
 using ILRuntime.Runtime.Intepreter.RegisterVM;
-#endif
 
 using ILRuntime.Hybrid;
 
@@ -55,31 +53,51 @@ namespace ILRuntime
         {
             foreach (var type in Types)
             {
+                if (HasDefinitionMetadata && type.Layout != null)
+                {
+                    if (type.RequiresVirtualBinding && (type.Layout.VirtualMethods.Length != 0 || type.InterfaceOffsets.Length != 0))
+                        throw new InvalidDataException("Deferred type has fixed dispatch slots");
+                    if (type.StaticPrimitiveBytes < 0 || type.StaticReferenceCount < 0)
+                        throw new InvalidDataException("Invalid static field layout");
+                    foreach (var field in type.Fields)
+                    {
+                        int bytes = field.IsStatic ? type.StaticPrimitiveBytes : type.Layout.PrimitiveBytes;
+                        int refs = field.IsStatic ? type.StaticReferenceCount : type.Layout.ReferenceCount;
+                        if (field.PrimitiveOffset < 0 || field.PrimitiveOffset > bytes ||
+                            field.ReferenceOffset < 0 || field.ReferenceOffset > refs)
+                            throw new InvalidDataException("Invalid field offset for " + field.Name);
+                    }
+                    foreach (var entry in type.InterfaceOffsets)
+                        if (entry.Slot < 0 || entry.Slot > type.Layout.VirtualMethods.Length)
+                            throw new InvalidDataException("Invalid interface slot for " + entry.Name);
+                }
                 if (type.Layout != null)
                     foreach (int method in type.Layout.VirtualMethods)
                         Index(method, MethodReferences.Length, "vtable");
                 foreach (var m in type.Methods)
                 {
-                    if (m.IsRegisterVM != (Mode == 1)) throw new InvalidDataException("Method VM mismatch");
-#if ENABLE_NEO_MODE
-                    int n = m.CodeBodyRegister.Length;
-                    if (m.RegisterCount < m.Parameters.Length + m.LocalVariables.Length + (m.IsStatic ? 0 : 1) ||
-                        m.Relocations.Length != n) throw new InvalidDataException("Invalid template frame");
-                    for (int i = 0; i < n; i++) ValidateOp(m, i);
-#else
-                    int n = m.CodeBody.Length;
-                    foreach (var op in m.CodeBody) ValidateOp(op, n);
-#endif
+                    if (HasDefinitionMetadata)
+                        foreach (var index in m.Overrides) Index(index, MethodReferences.Length, "override");
+                    if (m.IsRegisterVM != (Mode != 0)) throw new InvalidDataException("Method VM mismatch");
+                    int n = m.IsRegisterVM ? m.CodeBodyRegister.Length : m.CodeBody.Length;
+                    if (m.IsRegisterVM)
+                    {
+                        if (m.RegisterCount < m.Parameters.Length + m.LocalVariables.Length + (m.IsStatic ? 0 : 1) ||
+                            m.Relocations.Length != n) throw new InvalidDataException("Invalid template frame");
+                        for (int i = 0; i < n; i++) ValidateOp(m, i);
+                    }
+                    else foreach (var op in m.CodeBody) ValidateOp(op, n);
                     foreach (var e in m.ExceptionHandlers)
                     {
                         if (e.CatchTypeIndex != -1) Index(e.CatchTypeIndex, TypeReferences.Length, "catch");
                         Index(e.TryStart, n, "try start");
                         Index(e.HandlerStart, n, "handler start");
                         if (e.TryEnd < e.TryStart || e.HandlerEnd < e.HandlerStart ||
-                            e.TryEnd >= n + Mode || e.HandlerEnd >= n + Mode)
+                            e.TryEnd > n || e.HandlerEnd > n || (!m.IsRegisterVM && (e.TryEnd == n || e.HandlerEnd == n)))
                             throw new InvalidDataException("Invalid ILRN exception region");
 #if ENABLE_NEO_MODE
-                        if (e.FilterStart != -1) Index(e.FilterStart, n, "filter");
+                        if (e.HandlerType == (byte)Mono.Cecil.Cil.ExceptionHandlerType.Filter)
+                            Index(e.FilterStart, n, "filter");
 #endif
                     }
                 }
@@ -92,10 +110,10 @@ namespace ILRuntime
             foreach (int target in JumpTables[table]) Index(target, length, "switch target");
         }
 
-#if ENABLE_NEO_MODE
         void ValidateOp(MethodPatchInfo method, int pc)
         {
             var op = method.CodeBodyRegister[pc];
+            if (!Enum.IsDefined(typeof(OpCodeREnum), op.Code)) throw new InvalidDataException("Unknown register opcode");
             var entry = method.Relocations[pc];
             int n = method.CodeBodyRegister.Length;
             int id = entry.Index;
@@ -174,7 +192,6 @@ namespace ILRuntime
                 if (c != -1) Index(c, method.RegisterCount, "source 3");
             }
         }
-#else
         void ValidateOp(OpCode op, int length)
         {
             if (!Enum.IsDefined(typeof(OpCodeEnum), op.Code)) throw new InvalidDataException("Unknown stack opcode");
@@ -190,7 +207,7 @@ namespace ILRuntime
                     Index(op.TokenInteger, length, "branch"); break;
                 case OpCodeEnum.Call: case OpCodeEnum.Callvirt: case OpCodeEnum.Newobj:
                 case OpCodeEnum.Ldftn: case OpCodeEnum.Ldvirtftn:
-                    if (op.TokenInteger > 0) Index(op.TokenInteger - 1, MethodReferences.Length, "method");
+                    if (op.TokenInteger != 0 || HasDefinitionMetadata) Index((long)op.TokenInteger - 1, MethodReferences.Length, "method");
                     break;
                 case OpCodeEnum.Constrained:
                     Index(op.TokenLong - 1, MethodReferences.Length, "method");
@@ -199,16 +216,24 @@ namespace ILRuntime
                 case OpCodeEnum.Initobj: case OpCodeEnum.Isinst: case OpCodeEnum.Newarr:
                 case OpCodeEnum.Stobj: case OpCodeEnum.Ldobj: case OpCodeEnum.Castclass:
                     Index(op.TokenInteger, TypeReferences.Length, "type"); break;
+                case OpCodeEnum.Cpobj: case OpCodeEnum.Sizeof: case OpCodeEnum.Ldelem_Any:
+                case OpCodeEnum.Stelem_Any: case OpCodeEnum.Ldelema:
+                    if (HasDefinitionMetadata) Index(op.TokenInteger, TypeReferences.Length, "type");
+                    break;
                 case OpCodeEnum.Ldfld: case OpCodeEnum.Stfld: case OpCodeEnum.Ldflda:
                 case OpCodeEnum.Ldsfld: case OpCodeEnum.Stsfld: case OpCodeEnum.Ldsflda:
                     Index(op.TokenLong, FieldReferences.Length, "field"); break;
                 case OpCodeEnum.Ldstr: Index(op.TokenLong, StringReferences.Length, "string"); break;
                 case OpCodeEnum.Ldtoken:
+                    if (HasDefinitionMetadata && op.TokenInteger == 2)
+                    {
+                        Index(op.TokenLong, MethodReferences.Length, "method token");
+                        break;
+                    }
                     if (op.TokenInteger != 0 && op.TokenInteger != 1) throw new InvalidDataException("Unknown token");
                     Index(op.TokenLong, op.TokenInteger == 0 ? FieldReferences.Length : TypeReferences.Length, "token"); break;
                 case OpCodeEnum.Switch: ValidateSwitch(op.TokenInteger, length); break;
             }
         }
-#endif
     }
 }

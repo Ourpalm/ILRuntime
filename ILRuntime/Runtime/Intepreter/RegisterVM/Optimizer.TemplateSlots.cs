@@ -1,4 +1,3 @@
-#if ENABLE_NEO_MODE
 using System;
 using System.Collections.Generic;
 using ILRuntime.Runtime.Intepreter.OpCodes;
@@ -92,4 +91,3 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         }
     }
 }
-#endif

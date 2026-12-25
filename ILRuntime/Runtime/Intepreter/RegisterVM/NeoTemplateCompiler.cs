@@ -1,4 +1,3 @@
-#if ENABLE_NEO_MODE
 using System;
 using System.Collections.Generic;
 using ILRuntime.Hybrid;
@@ -18,7 +17,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             var compiler = new JITCompiler { def = definition,
                 hasReturn = definition.ReturnType.MetadataType != MetadataType.Void };
             var body = definition.Body;
-            var blocks = CodeBasicBlock.BuildBasicBlocks(body, out compiler.entryMapping);
+            var blocks = CodeBasicBlock.BuildBasicBlocks(body, out compiler.entryMapping, template: true);
             short locals = checked((short)(definition.Parameters.Count + (definition.HasThis ? 1 : 0)));
             short bottom = checked((short)(locals + body.Variables.Count));
             short count = bottom;
@@ -92,10 +91,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         case NeoRelocation.Method when ins.OpCode.Code == Code.Call ||
                             ins.OpCode.Code == Code.Callvirt || ins.OpCode.Code == Code.Newobj:
                             var target = (MethodReference)ins.Operand;
+#if ENABLE_NEO_MODE
                             if (target.FullName == "System.Type System.Type::GetTypeFromHandle(System.RuntimeTypeHandle)" &&
                                 code.Count > 0 && code[code.Count - 1].Code == OpCodeREnum.Ldtoken &&
                                 fixes[fixes.Count - 1].Kind == NeoRelocation.Type)
                                 break;
+#endif
                             if (ins.Previous?.OpCode.Code == Code.Constrained)
                                 op.Operand4 = checked(info.Relocations[pc - 2].Index + 1);
                             bool create = ins.OpCode.Code == Code.Newobj;
@@ -180,4 +181,3 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         }
     }
 }
-#endif

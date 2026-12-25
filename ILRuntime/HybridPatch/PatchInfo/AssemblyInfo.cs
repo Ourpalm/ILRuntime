@@ -43,6 +43,69 @@ namespace ILRuntime.Hybrid
 
         public TypeReferencePatchInfo BaseType { get; internal set; }
         public PrecompiledTypeLayout Layout { get; internal set; }
+        public TypeAttributes Attributes { get; internal set; }
+        public TypeReferencePatchInfo[] Interfaces { get; internal set; }
+        public bool RequiresVirtualBinding { get; internal set; }
+        public (string Name, int Slot)[] InterfaceOffsets { get; internal set; }
+        public int StaticPrimitiveBytes { get; internal set; }
+        public int StaticReferenceCount { get; internal set; }
+
+        // Complete assemblies carry declaration metadata after the shared definitions.
+        internal void WriteMetadata(BinaryWriter writer)
+        {
+            writer.Write((uint)Attributes);
+            writer.Write(RequiresVirtualBinding);
+            writer.Write(Interfaces.Length);
+            foreach (var item in Interfaces) item.WriteToStream(writer);
+            foreach (var method in Methods)
+            {
+                writer.Write((ushort)method.Attributes);
+                writer.Write(method.Overrides.Length);
+                foreach (var index in method.Overrides) writer.Write(index);
+            }
+            foreach (var field in Fields) writer.Write((ushort)field.Attributes);
+            if (Layout == null) return;
+            writer.Write(StaticPrimitiveBytes);
+            writer.Write(StaticReferenceCount);
+            foreach (var field in Fields)
+            {
+                writer.Write(field.PrimitiveOffset);
+                writer.Write(field.ReferenceOffset);
+            }
+            writer.Write(InterfaceOffsets.Length);
+            foreach (var item in InterfaceOffsets)
+            {
+                writer.Write(item.Name);
+                writer.Write(item.Slot);
+            }
+        }
+
+        internal void ReadMetadata(BinaryReader reader)
+        {
+            Attributes = (TypeAttributes)reader.ReadUInt32();
+            RequiresVirtualBinding = reader.ReadBoolean();
+            Interfaces = new TypeReferencePatchInfo[PrecompiledAssembly.Count(reader)];
+            for (int i = 0; i < Interfaces.Length; i++) Interfaces[i] = TypeReferencePatchInfo.FromStream(reader);
+            for (int i = 0; i < Methods.Length; i++)
+            {
+                Methods[i].Attributes = (MethodAttributes)reader.ReadUInt16();
+                var overrides = new int[PrecompiledAssembly.Count(reader)];
+                for (int j = 0; j < overrides.Length; j++) overrides[j] = reader.ReadInt32();
+                Methods[i].Overrides = overrides;
+            }
+            for (int i = 0; i < Fields.Length; i++) Fields[i].Attributes = (FieldAttributes)reader.ReadUInt16();
+            if (Layout == null) return;
+            StaticPrimitiveBytes = reader.ReadInt32();
+            StaticReferenceCount = reader.ReadInt32();
+            for (int i = 0; i < Fields.Length; i++)
+            {
+                Fields[i].PrimitiveOffset = reader.ReadInt32();
+                Fields[i].ReferenceOffset = reader.ReadInt32();
+            }
+            InterfaceOffsets = new (string, int)[PrecompiledAssembly.Count(reader)];
+            for (int i = 0; i < InterfaceOffsets.Length; i++)
+                InterfaceOffsets[i] = (reader.ReadString(), reader.ReadInt32());
+        }
 
         public TypePatchInfo() { }
 
@@ -126,6 +189,9 @@ namespace ILRuntime.Hybrid
     public struct FieldPatchInfo
     {
         internal FieldDefinition Definition { get; set; }
+        public FieldAttributes Attributes { get; internal set; }
+        public int PrimitiveOffset { get; internal set; }
+        public int ReferenceOffset { get; internal set; }
         public string Name { get; internal set; }
         public bool IsStatic {  get; internal set; }
         public TypeReferencePatchInfo FieldType { get; internal set; }
@@ -347,9 +413,7 @@ namespace ILRuntime.Hybrid
         public int HandlerStart { get; internal set; }
         public int HandlerEnd { get; internal set; }
         public int CatchTypeIndex { get; internal set; }
-#if ENABLE_NEO_MODE
         public int FilterStart { get; internal set; }
-#endif
 
         public void WriteToStream(BinaryWriter bw)
         {
@@ -388,6 +452,8 @@ namespace ILRuntime.Hybrid
     public struct MethodPatchInfo
     {
         internal MethodDefinition Definition { get; set; }
+        public MethodAttributes Attributes { get; internal set; }
+        public int[] Overrides { get; internal set; }
         public string Name { get; set; }
         public TypeReferencePatchInfo[] Parameters { get; internal set; }
 
@@ -405,10 +471,8 @@ namespace ILRuntime.Hybrid
         internal OpCode[] CodeBody { get; set; }
 
         internal OpCodeR[] CodeBodyRegister { get; set; }
-#if ENABLE_NEO_MODE
         internal short RegisterCount { get; set; }
         internal NeoPatchOperand[] Relocations { get; set; }
-#endif
         public void WriteToStream(BinaryWriter bw, BinaryWriter bodies)
         {
             bw.Write(Name);
@@ -430,40 +494,53 @@ namespace ILRuntime.Hybrid
             {
                 LocalVariables[i].WriteToStream(bw);
             }
-#if ENABLE_NEO_MODE
-            bodies.Write(RegisterCount);
-            bodies.Write(CodeBodyRegister.Length);
-            for (int i = 0; i < CodeBodyRegister.Length; i++)
+            if (IsRegisterVM)
             {
-                var op = CodeBodyRegister[i];
-                bodies.Write((ushort)op.Code);
-                bodies.Write(op.Register1);
-                bodies.Write(op.Register2);
-                bodies.Write(op.Operand);
-                bodies.Write(op.OperandLong);
-                bodies.Write(op.Operand4);
+                bodies.Write(RegisterCount);
+                bodies.Write(CodeBodyRegister.Length);
+                for (int i = 0; i < CodeBodyRegister.Length; i++)
+                {
+                    var op = CodeBodyRegister[i];
+                    if (bw is PooledMetadataWriter)
+                    {
+                        CompactInstructions.Write(bodies, op);
+                        continue;
+                    }
+                    bodies.Write((ushort)op.Code);
+                    bodies.Write(op.Register1);
+                    bodies.Write(op.Register2);
+                    bodies.Write(op.Operand);
+                    bodies.Write(op.OperandLong);
+                    bodies.Write(op.Operand4);
+                }
+                // Keep binding records separate from the instruction encoding.
+                int fixCount = 0;
+                foreach (var fix in Relocations)
+                    if (fix.Kind != NeoRelocation.Registers) fixCount++;
+                bw.Write(fixCount);
+                for (int i = 0; i < Relocations.Length; i++)
+                {
+                    if (Relocations[i].Kind == NeoRelocation.Registers) continue;
+                    bw.Write(i);
+                    Relocations[i].Write(bw);
+                }
             }
-            // Keep binding records separate from the instruction encoding.
-            int fixCount = 0;
-            foreach (var fix in Relocations)
-                if (fix.Kind != NeoRelocation.Registers) fixCount++;
-            bw.Write(fixCount);
-            for (int i = 0; i < Relocations.Length; i++)
+            else
             {
-                if (Relocations[i].Kind == NeoRelocation.Registers) continue;
-                bw.Write(i);
-                Relocations[i].Write(bw);
+                bodies.Write(CodeBody.Length);
+                for (int i = 0; i < CodeBody.Length; i++)
+                {
+                    var opcode = CodeBody[i];
+                    if (bw is PooledMetadataWriter)
+                    {
+                        CompactInstructions.Write(bodies, opcode);
+                        continue;
+                    }
+                    bodies.Write((short)opcode.Code);
+                    bodies.Write(opcode.TokenInteger);
+                    bodies.Write(opcode.TokenLong);
+                }
             }
-#else
-            bodies.Write(CodeBody.Length);
-            for (int i = 0; i < CodeBody.Length; i++)
-            {
-                var opcode = CodeBody[i];
-                bodies.Write((short)opcode.Code);
-                bodies.Write(opcode.TokenInteger);
-                bodies.Write(opcode.TokenLong);
-            }
-#endif
             bw.Write(ExceptionHandlers != null ? ExceptionHandlers.Length : 0);
             if (ExceptionHandlers != null)
             {
@@ -499,46 +576,47 @@ namespace ILRuntime.Hybrid
             {
                 info.LocalVariables[i] = TypeReferencePatchInfo.FromStream(br);
             }
-#if ENABLE_NEO_MODE
-            info.RegisterCount = bodies.ReadInt16();
-#endif
+            if (info.IsRegisterVM) info.RegisterCount = bodies.ReadInt16();
             cnt = PrecompiledAssembly.Count(bodies);
-#if ENABLE_NEO_MODE
-            info.CodeBodyRegister = new OpCodeR[cnt];
-            info.Relocations = new NeoPatchOperand[cnt];
-            for (int i = 0; i < cnt; i++)
+            if (info.IsRegisterVM)
             {
-                info.CodeBodyRegister[i] = new OpCodeR
+                info.CodeBodyRegister = new OpCodeR[cnt];
+                info.Relocations = new NeoPatchOperand[cnt];
+                for (int i = 0; i < cnt; i++)
                 {
-                    Code = (OpCodeREnum)bodies.ReadUInt16(),
-                    Register1 = bodies.ReadInt16(), Register2 = bodies.ReadInt16(),
-                    Operand = bodies.ReadInt32(), OperandLong = bodies.ReadInt64(), Operand4 = bodies.ReadInt32()
-                };
-            }
-            int fixCount = PrecompiledAssembly.Count(br);
-            int previous = -1;
-            for (int i = 0; i < fixCount; i++)
-            {
-                int pc = br.ReadInt32();
-                if (pc <= previous || pc >= cnt) throw new InvalidDataException("Invalid template fixup index");
-                var fix = new NeoPatchOperand(br);
-                if (fix.Kind == NeoRelocation.Registers) throw new InvalidDataException("Empty fixup");
-                info.Relocations[pc] = fix;
-                previous = pc;
-            }
-#else
-            info.CodeBody = new OpCode[cnt];
-            for (int i = 0; i < cnt; i++)
-            {
-                OpCode opcode = new OpCode()
+                    info.CodeBodyRegister[i] = br is PooledMetadataReader ? CompactInstructions.ReadRegister(bodies) : new OpCodeR
+                    {
+                        Code = (OpCodeREnum)bodies.ReadUInt16(),
+                        Register1 = bodies.ReadInt16(), Register2 = bodies.ReadInt16(),
+                        Operand = bodies.ReadInt32(), OperandLong = bodies.ReadInt64(), Operand4 = bodies.ReadInt32()
+                    };
+                }
+                int fixCount = PrecompiledAssembly.Count(br);
+                int previous = -1;
+                for (int i = 0; i < fixCount; i++)
                 {
-                    Code = (OpCodeEnum)bodies.ReadInt16(),
-                    TokenInteger = bodies.ReadInt32(),
-                    TokenLong = bodies.ReadInt64(),
-                };
-                info.CodeBody[i] = opcode;
+                    int pc = br.ReadInt32();
+                    if (pc <= previous || pc >= cnt) throw new InvalidDataException("Invalid template fixup index");
+                    var fix = new NeoPatchOperand(br);
+                    if (fix.Kind == NeoRelocation.Registers) throw new InvalidDataException("Empty fixup");
+                    info.Relocations[pc] = fix;
+                    previous = pc;
+                }
             }
-#endif
+            else
+            {
+                info.CodeBody = new OpCode[cnt];
+                for (int i = 0; i < cnt; i++)
+                {
+                    OpCode opcode = br is PooledMetadataReader ? CompactInstructions.ReadStack(bodies) : new OpCode()
+                    {
+                        Code = (OpCodeEnum)bodies.ReadInt16(),
+                        TokenInteger = bodies.ReadInt32(),
+                        TokenLong = bodies.ReadInt64(),
+                    };
+                    info.CodeBody[i] = opcode;
+                }
+            }
             cnt = PrecompiledAssembly.Count(br);
             info.ExceptionHandlers = new ExceptionHandlerPatchInfo[cnt];
             for (int i = 0; i < cnt; i++)
@@ -554,7 +632,9 @@ namespace ILRuntime.Hybrid
         public string Name { get; internal set; }
         public TypeReferencePatchInfo ElementType { get; internal set; }
         public KeyValuePair<string, TypeReferencePatchInfo>[] GenericArguments { get; internal set; }
-        public bool IsArray { get; internal set; }
+        public bool IsArray => ArrayRank != 0;
+        public byte ArrayRank { get; internal set; }
+        public bool IsPointer { get; internal set; }
         public bool IsByReference { get; internal set; }
         public bool IsGenericParameter { get; internal set; }
         public bool IsGenericInstance { get; internal set; }
@@ -603,19 +683,17 @@ namespace ILRuntime.Hybrid
         static TypeReferencePatchInfo Create(TypeReference def, HashSet<MemberReference> internalRefs, bool resolveNames)
         {
             TypeReferencePatchInfo result = new TypeReferencePatchInfo();
-            if (def.IsByReference)
+            if (def.IsByReference || def.IsPointer)
             {
-                result.IsByReference = true;
-#if ENABLE_NEO_MODE
-                result.ElementType = Create(((ByReferenceType)def).ElementType, internalRefs, resolveNames);
-#else
-                result.ElementType = Create(def.GetElementType(), internalRefs, resolveNames);
-#endif
+                result.IsByReference = def.IsByReference;
+                result.IsPointer = def.IsPointer;
+                result.ElementType = Create(((TypeSpecification)def).ElementType, internalRefs, resolveNames);
             }
             else if (def.IsArray)
             {
-                result.IsArray = true;
-                result.ElementType = Create(def.GetElementType(), internalRefs, resolveNames);
+                var array = (ArrayType)def;
+                result.ArrayRank = checked((byte)array.Rank);
+                result.ElementType = Create(array.ElementType, internalRefs, resolveNames);
             }
             else if (def.IsGenericParameter)
             {
@@ -656,16 +734,14 @@ namespace ILRuntime.Hybrid
         }
         public void WriteToStream(BinaryWriter bw)
         {
-            bw.Write(IsByReference);
-            bw.Write(IsArray);
+            if (bw is PooledMetadataWriter pool && !pool.BeginSignature(this)) return;
+            // Preserve the original 0/1 bytes for ordinary, by-ref and vector types.
+            bw.Write((byte)(IsPointer ? 2 : IsByReference ? 1 : 0));
+            bw.Write(ArrayRank);
             bw.Write(IsGenericParameter);
             bw.Write(IsGenericInstance);
             bw.Write(IsInternal);
-            if (IsByReference)
-            {
-                ElementType.WriteToStream(bw);
-            }
-            else if (IsArray)
+            if (IsByReference || IsPointer || IsArray)
             {
                 ElementType.WriteToStream(bw);
             }
@@ -691,18 +767,21 @@ namespace ILRuntime.Hybrid
         }
 
         public static TypeReferencePatchInfo FromStream(BinaryReader br)
+            => br is PooledMetadataReader pool ? pool.ReadSignature() : ReadRecord(br);
+
+        internal static TypeReferencePatchInfo ReadRecord(BinaryReader br)
         {
             TypeReferencePatchInfo info = new TypeReferencePatchInfo();
-            info.IsByReference = br.ReadBoolean();
-            info.IsArray = br.ReadBoolean();
+            byte indirection = br.ReadByte();
+            info.IsByReference = indirection == 1;
+            info.IsPointer = indirection == 2;
+            info.ArrayRank = br.ReadByte();
+            if (indirection > 2 || (indirection != 0 && info.IsArray))
+                throw new InvalidDataException("Invalid ILRN type indirection");
             info.IsGenericParameter = br.ReadBoolean();
             info.IsGenericInstance = br.ReadBoolean();
             info.IsInternal = br.ReadBoolean();
-            if (info.IsByReference)
-            {
-                info.ElementType = FromStream(br);
-            }
-            else if (info.IsArray)
+            if (info.IsByReference || info.IsPointer || info.IsArray)
             {
                 info.ElementType = FromStream(br);
             }

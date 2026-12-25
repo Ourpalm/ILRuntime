@@ -12,9 +12,9 @@ namespace ILRuntime
         const uint Magic = 0x4e524c49;
         const ushort Version = 1;
 #if ENABLE_NEO_MODE
-        const byte Mode = 1;
+        public byte Mode { get; private set; } = 2;
 #else
-        const byte Mode = 0;
+        public byte Mode { get; internal set; }
 #endif
         enum Section : byte { Identity, Types, Methods, Fields, Strings, Branches, Definitions, Instructions, Patch }
         const int HeaderSize = 16, EntrySize = 20;
@@ -40,6 +40,9 @@ namespace ILRuntime
         public FieldReferencePatchInfo[] FieldReferences { get; internal set; }
         public string[] StringReferences { get; internal set; }
         public int[][] JumpTables { get; internal set; }
+        internal bool HasDefinitionMetadata { get; set; }
+        internal bool UsesMetadataPools { get; set; }
+        enum FileKind : byte { Assembly, Patch, PooledAssembly }
 
         static void WriteTable<T>(BinaryWriter writer, T[] items, Action<T> write)
         {
@@ -68,12 +71,12 @@ namespace ILRuntime
             var patch = this as AssemblyPatchInfo;
             int count = (int)Section.Patch + (patch == null ? 0 : 1);
             using var data = new MemoryStream();
-            using var w = new BinaryWriter(data, Encoding.UTF8, true);
+            using BinaryWriter w = UsesMetadataPools ? new PooledMetadataWriter(data) : new BinaryWriter(data, Encoding.UTF8, true);
             w.Write(Magic);
             w.Write(Version);
             w.Write(Mode);
-            w.Write(patch != null);
-            w.Write(0u); // instruction set ID, including opcode permutation
+            w.Write((byte)(patch != null ? FileKind.Patch : UsesMetadataPools ? FileKind.PooledAssembly : FileKind.Assembly));
+            w.Write(Mode == 1 ? 1u : 0u); // old Neo used (1, 0)
             w.Write(count);
             data.Position = HeaderSize + count * EntrySize;
             void Emit(Section kind, Action write)
@@ -97,7 +100,12 @@ namespace ILRuntime
             Emit(Section.Branches, () => WriteTable(w, JumpTables, x => WriteTable(w, x, w.Write)));
             using var code = new MemoryStream();
             using var bodies = new BinaryWriter(code);
-            Emit(Section.Definitions, () => WriteTable(w, Types, x => x.WriteToStream(w, bodies)));
+            Emit(Section.Definitions, () =>
+            {
+                WriteTable(w, Types, x => x.WriteToStream(w, bodies));
+                if (HasDefinitionMetadata)
+                    foreach (var type in Types) type.WriteMetadata(w);
+            });
             Emit(Section.Instructions, () => code.WriteTo(data));
             if (patch != null)
                 Emit(Section.Patch, () =>
@@ -123,11 +131,20 @@ namespace ILRuntime
         {
             if (input.ReadUInt32() != Magic || input.ReadUInt16() != Version)
                 throw new NotSupportedException("Expected ILRN v1");
-            if (input.ReadByte() != Mode) throw new NotSupportedException("Wrong ILRN VM");
-            byte patch = input.ReadByte();
-            if (input.ReadUInt32() != 0) throw new NotSupportedException("Unknown instruction set");
+            byte mode = input.ReadByte();
+#if ENABLE_NEO_MODE
+            if (mode != 2) throw new NotSupportedException("Expected Neo ILRN");
+#else
+            if (mode > 1) throw new NotSupportedException("Expected Legacy ILRN");
+#endif
+            var kind = (FileKind)input.ReadByte();
+            if (kind > FileKind.PooledAssembly) throw new InvalidDataException("Invalid ILRN file kind");
+            bool patch = kind == FileKind.Patch;
+            var pools = kind == FileKind.PooledAssembly ? new MetadataPools() : null;
+            if (input.ReadUInt32() != (mode == 1 ? 1u : 0u)) throw new NotSupportedException("Unknown instruction set");
+            if (patch && mode == 1) throw new NotSupportedException("Legacy RegisterVM patches are not supported");
             int count = input.ReadInt32();
-            if (patch > 1 || count != (int)Section.Patch + patch)
+            if (count != (int)Section.Patch + (patch ? 1 : 0))
                 throw new InvalidDataException("Invalid ILRN directory");
             int offset = HeaderSize + count * EntrySize;
             var lengths = new int[count];
@@ -149,7 +166,9 @@ namespace ILRuntime
                     throw new EndOfStreamException();
                 var bytes = input.ReadBytes(length);
                 if (bytes.Length != length) throw new EndOfStreamException();
-                return new BinaryReader(new MemoryStream(bytes, false));
+                var section = new MemoryStream(bytes, false);
+                return pools != null && kind != Section.Instructions
+                    ? new PooledMetadataReader(section, pools) : new BinaryReader(section);
             }
             void Finish(BinaryReader reader)
             {
@@ -163,7 +182,9 @@ namespace ILRuntime
                 Finish(reader);
                 return value;
             }
-            PrecompiledAssembly result = patch == 1 ? new AssemblyPatchInfo() : new PrecompiledAssembly();
+            PrecompiledAssembly result = patch ? new AssemblyPatchInfo() : new PrecompiledAssembly();
+            result.UsesMetadataPools = pools != null;
+            result.Mode = mode;
             result.Name = Read(Section.Identity, r => r.ReadString());
             result.TypeReferences = Read(Section.Types, r => ReadTable(r, TypeReferencePatchInfo.FromStream));
             result.MethodReferences = Read(Section.Methods, r => ReadTable(r, MethodReferencePatchInfo.FromStream));
@@ -173,6 +194,11 @@ namespace ILRuntime
             using var defs = Open(Section.Definitions);
             using var code = Open(Section.Instructions);
             result.Types = ReadTable(defs, r => TypePatchInfo.FromStream(r, code));
+            if (pools != null || (!patch && defs.BaseStream.Position != defs.BaseStream.Length))
+            {
+                result.HasDefinitionMetadata = true;
+                foreach (var type in result.Types) type.ReadMetadata(defs);
+            }
             Finish(defs);
             Finish(code);
             if (result is AssemblyPatchInfo info)

@@ -1,4 +1,3 @@
-#if ENABLE_NEO_MODE
 using System.IO;
 using System.Runtime.CompilerServices;
 using ILRuntime.Mono.Cecil;
@@ -28,6 +27,7 @@ namespace ILRuntime.Hybrid
         }
     }
 
+#if ENABLE_NEO_MODE
     internal sealed class NeoPatchBody
     {
         internal static readonly ConditionalWeakTable<MethodDefinition, NeoPatchBody> Bodies =
@@ -37,6 +37,5 @@ namespace ILRuntime.Hybrid
         internal TypeReference[] Constraints;
         internal TypeReference[] CatchTypes;
     }
-}
-
 #endif
+}

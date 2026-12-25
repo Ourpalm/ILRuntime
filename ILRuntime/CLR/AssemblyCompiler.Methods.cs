@@ -1,0 +1,131 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using ILRuntime.Mono.Cecil;
+using ILRuntime.Mono.Cecil.Cil;
+using ILRuntime.Runtime.Intepreter.OpCodes;
+using ILRuntime.Runtime.Intepreter.RegisterVM;
+
+namespace ILRuntime
+{
+    using Hybrid;
+    public static partial class AssemblyCompiler
+    {
+        internal static void BuildMethods(PrecompiledAssembly output, IEnumerable<TypePatchInfo> owners,
+            HashSet<MemberReference> internalRefs, Dictionary<FieldDefinition, int> fieldIndices,
+            Func<FieldReference, FieldReferencePatchInfo> patchData, ReferenceTable<MethodReferencePatchInfo> methods)
+        {
+            bool pool = output.HasDefinitionMetadata;
+            using var types = new ReferenceTable<TypeReferencePatchInfo>(pool, (w, x) => x.WriteToStream(w));
+            using var fields = new ReferenceTable<FieldReferencePatchInfo>(pool, (w, x) => x.WriteToStream(w));
+            using var strings = new ReferenceTable<string>(pool, (w, x) => w.Write(x));
+            var tables = new List<int[]>();
+            int TypeIndex(TypeReference type) => types.Add(TypeReferencePatchInfo.Create(type, internalRefs));
+            int MethodIndex(MethodReference method) => methods.Add(MethodReferencePatchInfo.Create(method, internalRefs));
+            foreach (var owner in owners)
+            for (int m = 0; m < owner.Methods.Length; m++)
+            {
+                ref var info = ref owner.Methods[m];
+                var definition = info.Definition;
+                if (output.HasDefinitionMetadata)
+                    info.Overrides = definition.Overrides.Select(MethodIndex).ToArray();
+                info.IsRegisterVM = output.Mode != 0;
+                if (!definition.HasBody)
+                {
+                    info.ExceptionHandlers = Array.Empty<ExceptionHandlerPatchInfo>();
+                    info.RegisterCount = checked((short)(definition.Parameters.Count + (definition.HasThis ? 1 : 0)));
+                    info.CodeBodyRegister = Array.Empty<OpCodeR>();
+                    info.Relocations = Array.Empty<NeoPatchOperand>();
+                    info.CodeBody = Array.Empty<Runtime.Intepreter.OpCodes.OpCode>();
+                    continue;
+                }
+                var body = definition.Body;
+#if !ENABLE_NEO_MODE
+                if (body.ExceptionHandlers.Any(e => e.HandlerType == ExceptionHandlerType.Filter))
+                    throw new NotSupportedException("Legacy exception filter in " + definition.FullName);
+#endif
+                var instructions = body.Instructions;
+                var indices = instructions.Select((ins, index) => (ins, index)).ToDictionary(x => x.ins, x => x.index);
+                int Address(Instruction ins) => ins == null ? instructions.Count : indices[ins];
+                info.CodeBodyRegister = new OpCodeR[instructions.Count];
+                info.Relocations = new NeoPatchOperand[instructions.Count];
+                for (int i = 0; i < instructions.Count; i++)
+                {
+                    var ins = instructions[i];
+                    ref var op = ref info.CodeBodyRegister[i];
+                    ref var fix = ref info.Relocations[i];
+                    op.Code = (OpCodeREnum)ins.OpCode.Code;
+                    switch (ins.Operand)
+                    {
+                        case MethodReference target:
+                            if (output is AssemblyPatchInfo && !owner.IsNew && definition.IsConstructor && ins.OpCode.Code == Code.Call &&
+                                target.Name == ".ctor" && (target.DeclaringType.GetElementType().FullName == owner.Definition.FullName ||
+                                target.DeclaringType.FullName == owner.Definition.BaseType?.FullName))
+                            {
+                                fix.Kind = NeoRelocation.Constructor;
+                                fix.Index = target.Parameters.Count + 1;
+                                break;
+                            }
+                            fix.Kind = NeoRelocation.Method;
+                            fix.Index = MethodIndex(target);
+                            break;
+                        case FieldReference field:
+                            fix.Kind = NeoRelocation.Field;
+                            fix.Index = fields.Add(output is AssemblyPatchInfo && field.DeclaringType.Name.Contains("<PrivateImplementationDetails>")
+                                ? patchData(field) : FieldReferencePatchInfo.Create(field, internalRefs, fieldIndices));
+                            break;
+                        case TypeReference type:
+                            fix.Kind = NeoRelocation.Type;
+                            fix.Index = TypeIndex(type);
+                            break;
+                        case string value:
+                            fix.Kind = NeoRelocation.String;
+                            fix.Index = strings.Add(value);
+                            break;
+                        case Instruction branch:
+                            fix.Kind = NeoRelocation.Branch;
+                            fix.Index = Address(branch);
+                            break;
+                        case Instruction[] targets:
+                            fix.Kind = NeoRelocation.Switch;
+                            fix.Index = tables.Count;
+                            tables.Add(targets.Select(Address).ToArray());
+                            break;
+                        default:
+                            fix.Kind = NeoRelocation.Registers;
+                            break;
+                    }
+                }
+                info.ExceptionHandlers = body.ExceptionHandlers.Select(e => new ExceptionHandlerPatchInfo {
+                    HandlerType = (byte)e.HandlerType, CatchTypeIndex = e.CatchType == null ? -1 : TypeIndex(e.CatchType),
+                    TryStart = Address(e.TryStart), TryEnd = Address(e.TryEnd),
+                    FilterStart = e.FilterStart == null ? -1 : Address(e.FilterStart),
+                    HandlerStart = Address(e.HandlerStart), HandlerEnd = Address(e.HandlerEnd)
+                }).ToArray();
+                try
+                {
+                    if (info.IsRegisterVM) JITCompiler.CompileTemplate(ref info, tables);
+                    else CompileStack(ref info);
+                }
+                catch (Exception error)
+                {
+                    throw new InvalidProgramException("Cannot compile " + definition.FullName, error);
+                }
+#if !ENABLE_NEO_MODE
+                foreach (ref var handler in info.ExceptionHandlers.AsSpan())
+                    handler.HandlerType = (byte)((ExceptionHandlerType)handler.HandlerType switch
+                    {
+                        ExceptionHandlerType.Catch => CLR.Method.ExceptionHandlerType.Catch,
+                        ExceptionHandlerType.Finally => CLR.Method.ExceptionHandlerType.Finally,
+                        ExceptionHandlerType.Fault => CLR.Method.ExceptionHandlerType.Fault,
+                        _ => throw new NotSupportedException("Legacy exception handler in " + definition.FullName)
+                    });
+#endif
+            }
+            output.TypeReferences = types.ToArray();
+            output.FieldReferences = fields.ToArray();
+            output.StringReferences = strings.ToArray();
+            output.JumpTables = tables.ToArray();
+        }
+    }
+}

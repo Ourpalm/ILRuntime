@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Configurations>Debug;Release;Debug_Neo;Release_Neo</Configurations>
+    <AssemblyName>ilrtc</AssemblyName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug_Neo' Or '$(Configuration)' == 'Release_Neo'">
+    <AssemblyName>ilrtc-neo</AssemblyName>
+    <DefineConstants>$(DefineConstants);ENABLE_NEO_MODE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ILRuntime/ILRuntime.csproj" />
+    <Reference Include="ILRuntime.Mono.Cecil">
+      <HintPath>../Dependencies/netstandard2.0/ILRuntime.Mono.Cecil.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

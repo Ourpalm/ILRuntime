@@ -386,6 +386,13 @@ namespace ILRuntime.CLR.TypeSystem
         }
 
 #if ENABLE_NEO_MODE
+        internal IEnumerable<KeyValuePair<IType, int>> GetNeoInterfaceOffsets()
+        {
+            EnsureNeoVTable();
+            if (neoInterfaceOffsets != null)
+                foreach (var item in neoInterfaceOffsets) yield return item;
+        }
+
         public IMethod[] NeoVTable
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1118,7 +1125,7 @@ namespace ILRuntime.CLR.TypeSystem
                     {
                         CrossBindingAdaptor adaptor;
 #if ENABLE_NEO_MODE
-                        if (appdomain.SupportsILInterfaceDispatch(interfaces[i].TypeForCLR))
+                        if (appdomain.ComputingPrecompiledLayout || appdomain.SupportsILInterfaceDispatch(interfaces[i].TypeForCLR))
                             continue;
 #endif
                         if ( appdomain.CrossBindingAdaptors.TryGetValue ( interfaces [ i ].TypeForCLR, out adaptor ) )
@@ -1137,6 +1144,17 @@ namespace ILRuntime.CLR.TypeSystem
 
         void InitializeBaseType ()
         {
+#if ENABLE_NEO_MODE
+            // CLR storage belongs to the host adaptor, outside the IL field block.
+            // Do not construct a CLR generic base with the IL type as its own argument.
+            if (appdomain.ComputingPrecompiledLayout && definition?.BaseType != null &&
+                definition.BaseType.Resolve().Module != definition.Module)
+            {
+                isDelegate = definition.BaseType.FullName == "System.MulticastDelegate";
+                baseTypeInitialized = true;
+                return;
+            }
+#endif
             if ( definition != null && definition.BaseType != null )
             {
                 bool specialProcess = false;

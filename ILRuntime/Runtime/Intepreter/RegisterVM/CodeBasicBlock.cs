@@ -72,8 +72,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             instructions.Add(op);
         }
 
-        public static List<CodeBasicBlock> BuildBasicBlocks(MethodBody body, out Dictionary<Instruction, int> entryMapping)
+        public static List<CodeBasicBlock> BuildBasicBlocks(MethodBody body, out Dictionary<Instruction, int> entryMapping,
+            bool template = false)
         {
+#if ENABLE_NEO_MODE
+            template = true;
+#endif
             entryMapping = new Dictionary<Instruction, int>();
             HashSet<Instruction> branchTargets = new HashSet<Instruction>();
             foreach (var i in body.Instructions)
@@ -94,16 +98,17 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 }
             }
 
-#if ENABLE_NEO_MODE
-            foreach (var clause in body.ExceptionHandlers)
+            if (template)
             {
-                branchTargets.Add(clause.TryStart);
-                branchTargets.Add(clause.HandlerStart);
-                if (clause.FilterStart != null) branchTargets.Add(clause.FilterStart);
-                if (clause.TryEnd != null) branchTargets.Add(clause.TryEnd);
-                if (clause.HandlerEnd != null) branchTargets.Add(clause.HandlerEnd);
+                foreach (var clause in body.ExceptionHandlers)
+                {
+                    branchTargets.Add(clause.TryStart);
+                    branchTargets.Add(clause.HandlerStart);
+                    if (clause.FilterStart != null) branchTargets.Add(clause.FilterStart);
+                    if (clause.TryEnd != null) branchTargets.Add(clause.TryEnd);
+                    if (clause.HandlerEnd != null) branchTargets.Add(clause.HandlerEnd);
+                }
             }
-#endif
             List<CodeBasicBlock> res = new List<CodeBasicBlock>();
             CodeBasicBlock cur = new CodeBasicBlock();
             res.Add(cur);
@@ -120,9 +125,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 }
                 cur.AddInstruction(i);
                 if (i.OpCode.Code == Code.Switch || i.OpCode.Code == Code.Throw ||
-#if ENABLE_NEO_MODE
-                    i.OpCode.Code == Code.Rethrow || i.OpCode.Code == Code.Ret || i.OpCode.Code == Code.Endfilter ||
-#endif
+                    template && (i.OpCode.Code == Code.Rethrow || i.OpCode.Code == Code.Ret || i.OpCode.Code == Code.Endfilter) ||
                     i.OpCode.OperandType == OperandType.InlineBrTarget || i.OpCode.OperandType == OperandType.ShortInlineBrTarget || i.OpCode.Code == Code.Endfinally)
                 {
                     if (cur.entry != null)
@@ -224,14 +227,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         }
                         break;
                 }
-#if ENABLE_NEO_MODE
-                if (lastIns.OpCode.FlowControl == FlowControl.Return || lastIns.OpCode.FlowControl == FlowControl.Throw)
+                if (template && (lastIns.OpCode.FlowControl == FlowControl.Return || lastIns.OpCode.FlowControl == FlowControl.Throw))
                     continue;
                 // Handler entry has an implicit stack input, never a fallthrough predecessor.
-                if (i < res.Count - 1 && body.ExceptionHandlers.Any(e =>
+                if (template && i < res.Count - 1 && body.ExceptionHandlers.Any(e =>
                     e.HandlerStart == res[i + 1].entry || e.FilterStart == res[i + 1].entry))
                     continue;
-#endif
                 if (i < res.Count - 1)
                 {
                     var next = res[i + 1];

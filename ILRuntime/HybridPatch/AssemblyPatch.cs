@@ -73,6 +73,8 @@ namespace ILRuntime.Hybrid
 
         TypeReference ResolveType(TypeReferencePatchInfo info, Runtime.Enviorment.AppDomain domain, TypeReference ctxType, bool preferInternal = false)
         {
+            if (info.IsPointer)
+                return new PointerType(ResolveType(info.ElementType, domain, ctxType, preferInternal));
             if (info.IsByReference)
             {
                 var et = ResolveType(info.ElementType, domain, ctxType, preferInternal);
@@ -81,7 +83,7 @@ namespace ILRuntime.Hybrid
             else if (info.IsArray)
             {
                 var et = ResolveType(info.ElementType, domain, ctxType, preferInternal);
-                return new ArrayType(et);
+                return new ArrayType(et, info.ArrayRank);
             }
             else if (info.IsGenericInstance)
             {

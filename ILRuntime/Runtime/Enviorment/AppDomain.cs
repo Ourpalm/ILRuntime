@@ -156,6 +156,9 @@ namespace ILRuntime.Runtime.Enviorment
 #endif
 
         internal bool SuppressStaticConstructor { get; set; }
+#if ENABLE_NEO_MODE
+        internal bool ComputingPrecompiledLayout { get; set; }
+#endif
 
         internal List<ModuleDefinition> LoadedModules { get { return loadedModules; } }
         // Cecil already requires the backing stream to remain readable for deferred bodies.
