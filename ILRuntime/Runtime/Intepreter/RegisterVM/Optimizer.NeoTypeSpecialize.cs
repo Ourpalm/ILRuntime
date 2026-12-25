@@ -181,468 +181,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     }
                 }
 
-                IType resultType = null;
-                bool hasResult = false;
-
-                TagNeoArrayAccess(ref op, currentTypes);
-
-                switch (op.Code)
-                {
-                    case OpCodeREnum.Initobj:
-                        if (initializesLocal)
-                        {
-                            resultType = appdomain.GetType(op.Operand);
-                            hasResult = true;
-                        }
-                        break;
-                    case OpCodeREnum.Ldc_I4_M1:
-                    case OpCodeREnum.Ldc_I4_0:
-                    case OpCodeREnum.Ldc_I4_1:
-                    case OpCodeREnum.Ldc_I4_2:
-                    case OpCodeREnum.Ldc_I4_3:
-                    case OpCodeREnum.Ldc_I4_4:
-                    case OpCodeREnum.Ldc_I4_5:
-                    case OpCodeREnum.Ldc_I4_6:
-                    case OpCodeREnum.Ldc_I4_7:
-                    case OpCodeREnum.Ldc_I4_8:
-                    case OpCodeREnum.Ldc_I4:
-                    case OpCodeREnum.Ldc_I4_S:
-                        resultType = appdomain.IntType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldc_I8:
-                        resultType = appdomain.LongType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldc_R4:
-                        resultType = appdomain.FloatType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldc_R8:
-                        resultType = appdomain.DoubleType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.EnterCatch:
-                        resultType = appdomain.GetType(op.Operand2);
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldnull:
-                        resultType = appdomain.ObjectType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldstr:
-                        resultType = appdomain.GetType(typeof(string));
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Move:
-                        {
-                            IType srcType = GetRegisterTypeFromList(currentTypes, op.Register2);
-                            resultType = srcType;
-                            hasResult = true;
-                        }
-                        break;
-                    case OpCodeREnum.Neg:
-                    case OpCodeREnum.Not:
-                        {
-                            IType srcType = GetRegisterTypeFromList(currentTypes, op.Register2);
-                            op.Code = GetTypedUnaryOpcode(op.Code, InferPrimTag(srcType, appdomain));
-                            resultType = srcType;
-                            hasResult = true;
-                        }
-                        break;
-                    case OpCodeREnum.Add:
-                    case OpCodeREnum.Sub:
-                    case OpCodeREnum.Mul:
-                    case OpCodeREnum.Div:
-                    case OpCodeREnum.Div_Un:
-                    case OpCodeREnum.Rem:
-                    case OpCodeREnum.Rem_Un:
-                    case OpCodeREnum.And:
-                    case OpCodeREnum.Or:
-                    case OpCodeREnum.Xor:
-                    case OpCodeREnum.Shl:
-                    case OpCodeREnum.Shr:
-                    case OpCodeREnum.Shr_Un:
-                        {
-                            IType srcType = GetRegisterTypeFromList(currentTypes, op.Register2);
-                            op.Code = GetTypedBinaryOpcode(op.Code, InferPrimTag(srcType, appdomain));
-                            resultType = srcType;
-                            hasResult = true;
-                        }
-                        break;
-                    case OpCodeREnum.Ceq:
-                    case OpCodeREnum.Cgt:
-                    case OpCodeREnum.Cgt_Un:
-                    case OpCodeREnum.Clt:
-                    case OpCodeREnum.Clt_Un:
-                        {
-                            IType srcType = GetRegisterTypeFromList(currentTypes, op.Register2);
-                            IType otherType = GetRegisterTypeFromList(currentTypes, op.Register3);
-                            if (IsNeoReferenceType(srcType) || IsNeoReferenceType(otherType))
-                            {
-                                if (op.Code == OpCodeREnum.Ceq)
-                                    op.Code = OpCodeREnum.Ceq_Ref;
-                                else if (op.Code == OpCodeREnum.Cgt_Un)
-                                    op.Code = OpCodeREnum.Cgt_Un_Ref;
-                                else
-                                    throw new InvalidProgramException("Only ceq and cgt.un are valid managed-reference comparisons.");
-                            }
-                            else
-                                op.Code = GetTypedCompareOpcode(op.Code, InferPrimTag(srcType, appdomain));
-                            resultType = appdomain.IntType;
-                            hasResult = true;
-                        }
-                        break;
-                    case OpCodeREnum.Ceq_Ref:
-                    case OpCodeREnum.Cgt_Un_Ref:
-                        // Inlining runs before this pass and can import an already-specialized
-                        // callee body. Preserve the opcode while still teaching SSA rename that
-                        // its result is a 4-byte Boolean/int32 slot.
-                        resultType = appdomain.IntType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Beq:
-                    case OpCodeREnum.Beq_S:
-                    case OpCodeREnum.Bne_Un:
-                    case OpCodeREnum.Bne_Un_S:
-                    case OpCodeREnum.Blt:
-                    case OpCodeREnum.Blt_S:
-                    case OpCodeREnum.Blt_Un:
-                    case OpCodeREnum.Blt_Un_S:
-                    case OpCodeREnum.Bgt:
-                    case OpCodeREnum.Bgt_S:
-                    case OpCodeREnum.Bgt_Un:
-                    case OpCodeREnum.Bgt_Un_S:
-                    case OpCodeREnum.Ble:
-                    case OpCodeREnum.Ble_S:
-                    case OpCodeREnum.Ble_Un:
-                    case OpCodeREnum.Ble_Un_S:
-                    case OpCodeREnum.Bge:
-                    case OpCodeREnum.Bge_S:
-                    case OpCodeREnum.Bge_Un:
-                    case OpCodeREnum.Bge_Un_S:
-                        {
-                            // Register1 is a source for these branches; already remapped by the loop
-                            // prologue via GetOpcodeSourceRegister/ReplaceOpcodeSource.
-                            var branch = NormalizeBranchOpcode(op.Code);
-                            var left = GetRegisterTypeFromList(currentTypes, op.Register1);
-                            if ((branch == OpCodeREnum.Beq || branch == OpCodeREnum.Bne_Un) &&
-                                (IsNeoReferenceType(left) || IsNeoReferenceType(GetRegisterTypeFromList(currentTypes, op.Register2))))
-                                op.Code = branch == OpCodeREnum.Beq ? OpCodeREnum.Beq_Ref : OpCodeREnum.Bne_Un_Ref;
-                            else
-                                op.Code = GetTypedBranchOpcode(branch, InferPrimTag(left, appdomain));
-                        }
-                        break;
-                    case OpCodeREnum.Addi:
-                    case OpCodeREnum.Subi:
-                    case OpCodeREnum.Muli:
-                    case OpCodeREnum.Divi:
-                    case OpCodeREnum.Divi_Un:
-                    case OpCodeREnum.Remi:
-                    case OpCodeREnum.Remi_Un:
-                    case OpCodeREnum.Andi:
-                    case OpCodeREnum.Ori:
-                    case OpCodeREnum.Xori:
-                    case OpCodeREnum.Shli:
-                    case OpCodeREnum.Shri:
-                    case OpCodeREnum.Shri_Un:
-                        {
-                            IType srcType = GetRegisterTypeFromList(currentTypes, op.Register2);
-                            op.Code = GetTypedImmediateBinaryOpcode(op.Code, InferPrimTag(srcType, appdomain));
-                            resultType = srcType;
-                            hasResult = true;
-                        }
-                        break;
-                    case OpCodeREnum.Ceqi:
-                    case OpCodeREnum.Cgti:
-                    case OpCodeREnum.Cgti_Un:
-                    case OpCodeREnum.Clti:
-                    case OpCodeREnum.Clti_Un:
-                        {
-                            IType srcType = GetRegisterTypeFromList(currentTypes, op.Register2);
-                            op.Code = GetTypedImmediateCompareOpcode(op.Code, InferPrimTag(srcType, appdomain));
-                            resultType = appdomain.IntType;
-                            hasResult = true;
-                        }
-                        break;
-                    case OpCodeREnum.Beqi:
-                    case OpCodeREnum.Bnei_Un:
-                    case OpCodeREnum.Blti:
-                    case OpCodeREnum.Blti_Un:
-                    case OpCodeREnum.Bgti:
-                    case OpCodeREnum.Bgti_Un:
-                    case OpCodeREnum.Blei:
-                    case OpCodeREnum.Blei_Un:
-                    case OpCodeREnum.Bgei:
-                    case OpCodeREnum.Bgei_Un:
-                        {
-                            short r1 = op.Register1;
-                            op.Code = GetTypedImmediateBranchOpcode(op.Code, InferPrimTag(GetRegisterTypeFromList(currentTypes, r1), appdomain));
-                        }
-                        break;
-                    case OpCodeREnum.Mul_Ovf_Un:
-                        resultType = GetRegisterTypeFromList(currentTypes, op.Register2);
-                        op.Operand2 = (int)InferPrimTag(resultType, appdomain);
-                        op.Operand3 = (int)InferPrimTag(GetRegisterTypeFromList(currentTypes, op.Register3), appdomain);
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Localloc:
-                        op.Operand2 = (int)InferPrimTag(GetRegisterTypeFromList(currentTypes, op.Register2), appdomain);
-                        resultType = appdomain.IntPtrType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Conv_I:
-                    case OpCodeREnum.Conv_I1:
-                    case OpCodeREnum.Conv_I2:
-                    case OpCodeREnum.Conv_I4:
-                    case OpCodeREnum.Conv_I8:
-                    case OpCodeREnum.Conv_R4:
-                    case OpCodeREnum.Conv_R8:
-                    case OpCodeREnum.Conv_R_Un:
-                    case OpCodeREnum.Conv_U:
-                    case OpCodeREnum.Conv_U1:
-                    case OpCodeREnum.Conv_U2:
-                    case OpCodeREnum.Conv_U4:
-                    case OpCodeREnum.Conv_U8:
-                        {
-                            IType srcType = GetRegisterTypeFromList(currentTypes, op.Register2);
-                            if ((op.Code == OpCodeREnum.Conv_U || op.Code == OpCodeREnum.Conv_I) && srcType?.IsByRef == true)
-                                op.Operand2 = (int)NeoPrimitiveTypeTag.ManagedAddress;
-                            else if (op.Code == OpCodeREnum.Conv_U && srcType?.TypeForCLR == typeof(string))
-                                op.Operand2 = (int)NeoPrimitiveTypeTag.PinnedString;
-                            else
-                                op.Operand2 = (int)InferPrimTag(srcType, appdomain);
-                            resultType = GetConvResultType(op.Code, appdomain);
-                            hasResult = true;
-                        }
-                        break;
-                    case OpCodeREnum.Ldfld_I1:
-                    case OpCodeREnum.Ldfld_I2:
-                    case OpCodeREnum.Ldfld_I4:
-                    case OpCodeREnum.Ldfld_U1:
-                    case OpCodeREnum.Ldfld_U2:
-                    case OpCodeREnum.Ldfld_U4:
-                    case OpCodeREnum.Ldlen:
-                        resultType = appdomain.IntType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldfld_I8:
-                    case OpCodeREnum.Ldfld_U8:
-                        resultType = appdomain.LongType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldfld_R4:
-                        resultType = appdomain.FloatType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldfld_R8:
-                        resultType = appdomain.DoubleType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldfld_Ref:
-                        resultType = op.Operand == 0 ? appdomain.ObjectType : appdomain.GetType(op.Operand);
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldind_I:
-                        resultType = appdomain.IntPtrType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldind_I1:
-                    case OpCodeREnum.Ldind_I2:
-                    case OpCodeREnum.Ldind_I4:
-                    case OpCodeREnum.Ldind_U1:
-                    case OpCodeREnum.Ldind_U2:
-                    case OpCodeREnum.Ldind_U4:
-                        resultType = appdomain.IntType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldind_I8:
-                        resultType = appdomain.LongType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldind_R4:
-                        resultType = appdomain.FloatType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldind_R8:
-                        resultType = appdomain.DoubleType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldind_Ref:
-                        resultType = appdomain.ObjectType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldfld_Value:
-                        {
-                            var t = appdomain.GetType(op.Operand);
-                            if (t != null)
-                            {
-                                resultType = t;
-                                hasResult = true;
-                            }
-                        }
-                        break;
-                    case OpCodeREnum.Call:
-                    case OpCodeREnum.Callvirt:
-                    case OpCodeREnum.Callvirt_IL:
-                    case OpCodeREnum.Callvirt_CLR:
-                    case OpCodeREnum.Call_Redirect:
-                        if (op.Register1 >= 0)
-                        {
-                            var callee = appdomain.GetMethod(op.Operand2);
-                            if (callee != null && callee.ReturnType != null && callee.ReturnType != appdomain.VoidType)
-                            {
-                                resultType = callee.ReturnType;
-                                hasResult = true;
-                            }
-                        }
-                        break;
-                    case OpCodeREnum.Newobj:
-                        {
-                            var ctor = appdomain.GetMethod(op.Operand2);
-                            if (ctor != null && ctor.DeclearingType != null)
-                            {
-                                resultType = ctor.DeclearingType;
-                                hasResult = true;
-                            }
-                        }
-                        break;
-                    case OpCodeREnum.Box:
-                        resultType = appdomain.ObjectType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Unbox:
-                    case OpCodeREnum.Unbox_Any:
-                        {
-                            var t = appdomain.GetType(op.Operand);
-                            if (t != null)
-                            {
-                                resultType = op.Code == OpCodeREnum.Unbox && t is CLRType { IsNeoNullable: true } ? t.MakeByRefType() : t;
-                                hasResult = true;
-                            }
-                        }
-                        break;
-                    case OpCodeREnum.Isinst:
-                    case OpCodeREnum.Castclass:
-                        // Both instructions produce an O (managed-reference) stack value,
-                        // including `isinst` whose metadata target is a boxed value type.
-                        // The target token controls the check, not the destination layout.
-                        resultType = appdomain.ObjectType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldfld:
-                        {
-                            var owner = (CLRType)appdomain.GetType(op.Operand3);
-                            resultType = appdomain.GetType(owner.Fields[op.Operand2].FieldType);
-                            hasResult = true;
-                        }
-                        break;
-                    case OpCodeREnum.Ldobj:
-                    case OpCodeREnum.Ldsfld:
-                        {
-                            var t = appdomain.GetType(op.Operand);
-                            if (t != null)
-                            {
-                                resultType = t;
-                                hasResult = true;
-                            }
-                        }
-                        break;
-                    case OpCodeREnum.Ldsflda:
-                        {
-                            var t = appdomain.GetType(op.Operand);
-                            if (t != null)
-                            {
-                                resultType = t.MakeByRefType();
-                                hasResult = true;
-                            }
-                        }
-                        break;
-                    case OpCodeREnum.Ldtoken:
-                        resultType = appdomain.ObjectType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Newarr:
-                        resultType = appdomain.GetType(op.Operand)?.MakeArrayType(1);
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldftn:
-                    case OpCodeREnum.Ldvirtftn:
-                        resultType = appdomain.ObjectType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldelem_I1:
-                    case OpCodeREnum.Ldelem_U1:
-                    case OpCodeREnum.Ldelem_I2:
-                    case OpCodeREnum.Ldelem_U2:
-                    case OpCodeREnum.Ldelem_I4:
-                    case OpCodeREnum.Ldelem_U4:
-                        resultType = appdomain.IntType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldelem_I:
-                        resultType = op.Operand4 == NeoArrayKind.UIntPtr ? appdomain.UIntPtrType : appdomain.IntPtrType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldelem_I8:
-                        resultType = appdomain.LongType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldelem_R4:
-                        resultType = appdomain.FloatType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldelem_R8:
-                        resultType = appdomain.DoubleType;
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldelem_Ref:
-                        {
-                            IType arrayType = GetRegisterTypeFromList(currentTypes, op.Register2);
-                            IType elementType = arrayType != null && arrayType.IsArray ? arrayType.ElementType : null;
-                            resultType = elementType != null && !elementType.IsValueType
-                                ? elementType : appdomain.ObjectType;
-                        }
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldelem_Any:
-                        {
-                            var t = appdomain.GetType(op.Operand2);
-                            resultType = t ?? appdomain.ObjectType;
-                            hasResult = true;
-                        }
-                        break;
-                    case OpCodeREnum.Ldloca:
-                    case OpCodeREnum.Ldloca_S:
-                    case OpCodeREnum.Ldarga:
-                    case OpCodeREnum.Ldarga_S:
-                        {
-                            IType srcType = GetRegisterTypeFromList(currentTypes, op.Register2);
-                            resultType = srcType.MakeByRefType();
-                            hasResult = true;
-                        }
-                        break;
-                    case OpCodeREnum.Ldelema:
-                        resultType = appdomain.GetType(op.Operand2)?.MakeByRefType();
-                        hasResult = true;
-                        break;
-                    case OpCodeREnum.Ldflda:
-                        {
-                            var t = appdomain.GetType(op.Operand);
-                            if (t != null)
-                            {
-                                resultType = GetRegisterTypeFromList(currentTypes, op.Register2) == appdomain.IntPtrType
-                                    ? appdomain.IntPtrType : t.MakeByRefType();
-                                hasResult = true;
-                            }
-                        }
-                        break;
-                    case OpCodeREnum.Dup:
-                        resultType = GetRegisterTypeFromList(currentTypes, op.Register2);
-                        hasResult = true;
-                        break;
-                }
-
+                bool hasResult = BindSlotType(ref op, currentTypes, appdomain, initializesLocal, out var resultType);
                 if (hasResult && op.Register1 >= 0)
                 {
                     short dstOrig = op.Register1;
@@ -698,6 +237,475 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
             newTotalRegCnt = currentTypes.Count;
             return currentTypes.ToArray();
+        }
+
+        // Shared by the online compiler and the preallocated ILRN frame binder.
+        internal static bool BindSlotType(ref OpCodeR op, List<IType> currentTypes,
+            Enviorment.AppDomain appdomain, bool initializesLocal, out IType resultType)
+        {
+            resultType = null;
+            bool hasResult = false;
+
+            TagNeoArrayAccess(ref op, currentTypes);
+
+            switch (op.Code)
+            {
+                case OpCodeREnum.Initobj:
+                    if (initializesLocal)
+                    {
+                        resultType = appdomain.GetType(op.Operand);
+                        hasResult = true;
+                    }
+                    break;
+                case OpCodeREnum.Ldc_I4_M1:
+                case OpCodeREnum.Ldc_I4_0:
+                case OpCodeREnum.Ldc_I4_1:
+                case OpCodeREnum.Ldc_I4_2:
+                case OpCodeREnum.Ldc_I4_3:
+                case OpCodeREnum.Ldc_I4_4:
+                case OpCodeREnum.Ldc_I4_5:
+                case OpCodeREnum.Ldc_I4_6:
+                case OpCodeREnum.Ldc_I4_7:
+                case OpCodeREnum.Ldc_I4_8:
+                case OpCodeREnum.Ldc_I4:
+                case OpCodeREnum.Ldc_I4_S:
+                    resultType = appdomain.IntType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldc_I8:
+                    resultType = appdomain.LongType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldc_R4:
+                    resultType = appdomain.FloatType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldc_R8:
+                    resultType = appdomain.DoubleType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.EnterCatch:
+                    resultType = appdomain.GetType(op.Operand2);
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldnull:
+                    resultType = appdomain.ObjectType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldstr:
+                    resultType = appdomain.GetType(typeof(string));
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Move:
+                    {
+                        IType srcType = GetRegisterTypeFromList(currentTypes, op.Register2);
+                        resultType = srcType;
+                        hasResult = true;
+                    }
+                    break;
+                case OpCodeREnum.Neg:
+                case OpCodeREnum.Not:
+                    {
+                        IType srcType = GetRegisterTypeFromList(currentTypes, op.Register2);
+                        op.Code = GetTypedUnaryOpcode(op.Code, InferPrimTag(srcType, appdomain));
+                        resultType = srcType;
+                        hasResult = true;
+                    }
+                    break;
+                case OpCodeREnum.Add:
+                case OpCodeREnum.Sub:
+                case OpCodeREnum.Mul:
+                case OpCodeREnum.Div:
+                case OpCodeREnum.Div_Un:
+                case OpCodeREnum.Rem:
+                case OpCodeREnum.Rem_Un:
+                case OpCodeREnum.And:
+                case OpCodeREnum.Or:
+                case OpCodeREnum.Xor:
+                case OpCodeREnum.Shl:
+                case OpCodeREnum.Shr:
+                case OpCodeREnum.Shr_Un:
+                    {
+                        IType srcType = GetRegisterTypeFromList(currentTypes, op.Register2);
+                        op.Code = GetTypedBinaryOpcode(op.Code, InferPrimTag(srcType, appdomain));
+                        resultType = srcType;
+                        hasResult = true;
+                    }
+                    break;
+                case OpCodeREnum.Ceq:
+                case OpCodeREnum.Cgt:
+                case OpCodeREnum.Cgt_Un:
+                case OpCodeREnum.Clt:
+                case OpCodeREnum.Clt_Un:
+                    {
+                        IType srcType = GetRegisterTypeFromList(currentTypes, op.Register2);
+                        IType otherType = GetRegisterTypeFromList(currentTypes, op.Register3);
+                        if (IsNeoReferenceType(srcType) || IsNeoReferenceType(otherType))
+                        {
+                            if (op.Code == OpCodeREnum.Ceq)
+                                op.Code = OpCodeREnum.Ceq_Ref;
+                            else if (op.Code == OpCodeREnum.Cgt_Un)
+                                op.Code = OpCodeREnum.Cgt_Un_Ref;
+                            else
+                                throw new InvalidProgramException("Only ceq and cgt.un are valid managed-reference comparisons.");
+                        }
+                        else
+                            op.Code = GetTypedCompareOpcode(op.Code, InferPrimTag(srcType, appdomain));
+                        resultType = appdomain.IntType;
+                        hasResult = true;
+                    }
+                    break;
+                case OpCodeREnum.Ceq_Ref:
+                case OpCodeREnum.Cgt_Un_Ref:
+                    // Inlining runs before this pass and can import an already-specialized
+                    // callee body. Preserve the opcode while still teaching SSA rename that
+                    // its result is a 4-byte Boolean/int32 slot.
+                    resultType = appdomain.IntType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Beq:
+                case OpCodeREnum.Beq_S:
+                case OpCodeREnum.Bne_Un:
+                case OpCodeREnum.Bne_Un_S:
+                case OpCodeREnum.Blt:
+                case OpCodeREnum.Blt_S:
+                case OpCodeREnum.Blt_Un:
+                case OpCodeREnum.Blt_Un_S:
+                case OpCodeREnum.Bgt:
+                case OpCodeREnum.Bgt_S:
+                case OpCodeREnum.Bgt_Un:
+                case OpCodeREnum.Bgt_Un_S:
+                case OpCodeREnum.Ble:
+                case OpCodeREnum.Ble_S:
+                case OpCodeREnum.Ble_Un:
+                case OpCodeREnum.Ble_Un_S:
+                case OpCodeREnum.Bge:
+                case OpCodeREnum.Bge_S:
+                case OpCodeREnum.Bge_Un:
+                case OpCodeREnum.Bge_Un_S:
+                    {
+                        // Register1 is a source for these branches; already remapped by the loop
+                        // prologue via GetOpcodeSourceRegister/ReplaceOpcodeSource.
+                        var branch = NormalizeBranchOpcode(op.Code);
+                        var left = GetRegisterTypeFromList(currentTypes, op.Register1);
+                        if ((branch == OpCodeREnum.Beq || branch == OpCodeREnum.Bne_Un) &&
+                            (IsNeoReferenceType(left) || IsNeoReferenceType(GetRegisterTypeFromList(currentTypes, op.Register2))))
+                            op.Code = branch == OpCodeREnum.Beq ? OpCodeREnum.Beq_Ref : OpCodeREnum.Bne_Un_Ref;
+                        else
+                            op.Code = GetTypedBranchOpcode(branch, InferPrimTag(left, appdomain));
+                    }
+                    break;
+                case OpCodeREnum.Addi:
+                case OpCodeREnum.Subi:
+                case OpCodeREnum.Muli:
+                case OpCodeREnum.Divi:
+                case OpCodeREnum.Divi_Un:
+                case OpCodeREnum.Remi:
+                case OpCodeREnum.Remi_Un:
+                case OpCodeREnum.Andi:
+                case OpCodeREnum.Ori:
+                case OpCodeREnum.Xori:
+                case OpCodeREnum.Shli:
+                case OpCodeREnum.Shri:
+                case OpCodeREnum.Shri_Un:
+                    {
+                        IType srcType = GetRegisterTypeFromList(currentTypes, op.Register2);
+                        op.Code = GetTypedImmediateBinaryOpcode(op.Code, InferPrimTag(srcType, appdomain));
+                        resultType = srcType;
+                        hasResult = true;
+                    }
+                    break;
+                case OpCodeREnum.Ceqi:
+                case OpCodeREnum.Cgti:
+                case OpCodeREnum.Cgti_Un:
+                case OpCodeREnum.Clti:
+                case OpCodeREnum.Clti_Un:
+                    {
+                        IType srcType = GetRegisterTypeFromList(currentTypes, op.Register2);
+                        op.Code = GetTypedImmediateCompareOpcode(op.Code, InferPrimTag(srcType, appdomain));
+                        resultType = appdomain.IntType;
+                        hasResult = true;
+                    }
+                    break;
+                case OpCodeREnum.Beqi:
+                case OpCodeREnum.Bnei_Un:
+                case OpCodeREnum.Blti:
+                case OpCodeREnum.Blti_Un:
+                case OpCodeREnum.Bgti:
+                case OpCodeREnum.Bgti_Un:
+                case OpCodeREnum.Blei:
+                case OpCodeREnum.Blei_Un:
+                case OpCodeREnum.Bgei:
+                case OpCodeREnum.Bgei_Un:
+                    {
+                        short r1 = op.Register1;
+                        op.Code = GetTypedImmediateBranchOpcode(op.Code, InferPrimTag(GetRegisterTypeFromList(currentTypes, r1), appdomain));
+                    }
+                    break;
+                case OpCodeREnum.Mul_Ovf_Un:
+                    resultType = GetRegisterTypeFromList(currentTypes, op.Register2);
+                    op.Operand2 = (int)InferPrimTag(resultType, appdomain);
+                    op.Operand3 = (int)InferPrimTag(GetRegisterTypeFromList(currentTypes, op.Register3), appdomain);
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Localloc:
+                    op.Operand2 = (int)InferPrimTag(GetRegisterTypeFromList(currentTypes, op.Register2), appdomain);
+                    resultType = appdomain.IntPtrType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Conv_I:
+                case OpCodeREnum.Conv_I1:
+                case OpCodeREnum.Conv_I2:
+                case OpCodeREnum.Conv_I4:
+                case OpCodeREnum.Conv_I8:
+                case OpCodeREnum.Conv_R4:
+                case OpCodeREnum.Conv_R8:
+                case OpCodeREnum.Conv_R_Un:
+                case OpCodeREnum.Conv_U:
+                case OpCodeREnum.Conv_U1:
+                case OpCodeREnum.Conv_U2:
+                case OpCodeREnum.Conv_U4:
+                case OpCodeREnum.Conv_U8:
+                    {
+                        IType srcType = GetRegisterTypeFromList(currentTypes, op.Register2);
+                        if ((op.Code == OpCodeREnum.Conv_U || op.Code == OpCodeREnum.Conv_I) && srcType?.IsByRef == true)
+                            op.Operand2 = (int)NeoPrimitiveTypeTag.ManagedAddress;
+                        else if (op.Code == OpCodeREnum.Conv_U && srcType?.TypeForCLR == typeof(string))
+                            op.Operand2 = (int)NeoPrimitiveTypeTag.PinnedString;
+                        else
+                            op.Operand2 = (int)InferPrimTag(srcType, appdomain);
+                        resultType = GetConvResultType(op.Code, appdomain);
+                        hasResult = true;
+                    }
+                    break;
+                case OpCodeREnum.Ldfld_I1:
+                case OpCodeREnum.Ldfld_I2:
+                case OpCodeREnum.Ldfld_I4:
+                case OpCodeREnum.Ldfld_U1:
+                case OpCodeREnum.Ldfld_U2:
+                case OpCodeREnum.Ldfld_U4:
+                case OpCodeREnum.Ldlen:
+                    resultType = appdomain.IntType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldfld_I8:
+                case OpCodeREnum.Ldfld_U8:
+                    resultType = appdomain.LongType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldfld_R4:
+                    resultType = appdomain.FloatType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldfld_R8:
+                    resultType = appdomain.DoubleType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldfld_Ref:
+                    resultType = op.Operand == 0 ? appdomain.ObjectType : appdomain.GetType(op.Operand);
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldind_I:
+                    resultType = appdomain.IntPtrType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldind_I1:
+                case OpCodeREnum.Ldind_I2:
+                case OpCodeREnum.Ldind_I4:
+                case OpCodeREnum.Ldind_U1:
+                case OpCodeREnum.Ldind_U2:
+                case OpCodeREnum.Ldind_U4:
+                    resultType = appdomain.IntType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldind_I8:
+                    resultType = appdomain.LongType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldind_R4:
+                    resultType = appdomain.FloatType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldind_R8:
+                    resultType = appdomain.DoubleType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldind_Ref:
+                    resultType = appdomain.ObjectType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldfld_Value:
+                    {
+                        var t = appdomain.GetType(op.Operand);
+                        if (t != null)
+                        {
+                            resultType = t;
+                            hasResult = true;
+                        }
+                    }
+                    break;
+                case OpCodeREnum.Call:
+                case OpCodeREnum.Callvirt:
+                case OpCodeREnum.Callvirt_IL:
+                case OpCodeREnum.Callvirt_CLR:
+                case OpCodeREnum.Call_Redirect:
+                    if (op.Register1 >= 0)
+                    {
+                        var callee = appdomain.GetMethod(op.Operand2);
+                        if (callee != null && callee.ReturnType != null && callee.ReturnType != appdomain.VoidType)
+                        {
+                            resultType = callee.ReturnType;
+                            hasResult = true;
+                        }
+                    }
+                    break;
+                case OpCodeREnum.Newobj:
+                    {
+                        var ctor = appdomain.GetMethod(op.Operand2);
+                        if (ctor != null && ctor.DeclearingType != null)
+                        {
+                            resultType = ctor.DeclearingType;
+                            hasResult = true;
+                        }
+                    }
+                    break;
+                case OpCodeREnum.Box:
+                    resultType = appdomain.ObjectType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Unbox:
+                case OpCodeREnum.Unbox_Any:
+                    {
+                        var t = appdomain.GetType(op.Operand);
+                        if (t != null)
+                        {
+                            resultType = op.Code == OpCodeREnum.Unbox && t is CLRType { IsNeoNullable: true } ? t.MakeByRefType() : t;
+                            hasResult = true;
+                        }
+                    }
+                    break;
+                case OpCodeREnum.Isinst:
+                case OpCodeREnum.Castclass:
+                    // Both instructions produce an O (managed-reference) stack value,
+                    // including `isinst` whose metadata target is a boxed value type.
+                    // The target token controls the check, not the destination layout.
+                    resultType = appdomain.ObjectType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldfld:
+                    {
+                        var owner = (CLRType)appdomain.GetType(op.Operand3);
+                        resultType = appdomain.GetType(owner.Fields[op.Operand2].FieldType);
+                        hasResult = true;
+                    }
+                    break;
+                case OpCodeREnum.Ldobj:
+                case OpCodeREnum.Ldsfld:
+                    {
+                        var t = appdomain.GetType(op.Operand);
+                        if (t != null)
+                        {
+                            resultType = t;
+                            hasResult = true;
+                        }
+                    }
+                    break;
+                case OpCodeREnum.Ldsflda:
+                    {
+                        var t = appdomain.GetType(op.Operand);
+                        if (t != null)
+                        {
+                            resultType = t.MakeByRefType();
+                            hasResult = true;
+                        }
+                    }
+                    break;
+                case OpCodeREnum.Ldtoken:
+                    resultType = appdomain.ObjectType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Newarr:
+                    resultType = appdomain.GetType(op.Operand)?.MakeArrayType(1);
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldftn:
+                case OpCodeREnum.Ldvirtftn:
+                    resultType = appdomain.ObjectType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldelem_I1:
+                case OpCodeREnum.Ldelem_U1:
+                case OpCodeREnum.Ldelem_I2:
+                case OpCodeREnum.Ldelem_U2:
+                case OpCodeREnum.Ldelem_I4:
+                case OpCodeREnum.Ldelem_U4:
+                    resultType = appdomain.IntType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldelem_I:
+                    resultType = op.Operand4 == NeoArrayKind.UIntPtr ? appdomain.UIntPtrType : appdomain.IntPtrType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldelem_I8:
+                    resultType = appdomain.LongType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldelem_R4:
+                    resultType = appdomain.FloatType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldelem_R8:
+                    resultType = appdomain.DoubleType;
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldelem_Ref:
+                    {
+                        IType arrayType = GetRegisterTypeFromList(currentTypes, op.Register2);
+                        IType elementType = arrayType != null && arrayType.IsArray ? arrayType.ElementType : null;
+                        resultType = elementType != null && !elementType.IsValueType
+                            ? elementType : appdomain.ObjectType;
+                    }
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldelem_Any:
+                    {
+                        var t = appdomain.GetType(op.Operand2);
+                        resultType = t ?? appdomain.ObjectType;
+                        hasResult = true;
+                    }
+                    break;
+                case OpCodeREnum.Ldloca:
+                case OpCodeREnum.Ldloca_S:
+                case OpCodeREnum.Ldarga:
+                case OpCodeREnum.Ldarga_S:
+                    {
+                        IType srcType = GetRegisterTypeFromList(currentTypes, op.Register2);
+                        resultType = srcType.MakeByRefType();
+                        hasResult = true;
+                    }
+                    break;
+                case OpCodeREnum.Ldelema:
+                    resultType = appdomain.GetType(op.Operand2)?.MakeByRefType();
+                    hasResult = true;
+                    break;
+                case OpCodeREnum.Ldflda:
+                    {
+                        var t = appdomain.GetType(op.Operand);
+                        if (t != null)
+                        {
+                            resultType = GetRegisterTypeFromList(currentTypes, op.Register2) == appdomain.IntPtrType
+                                ? appdomain.IntPtrType : t.MakeByRefType();
+                            hasResult = true;
+                        }
+                    }
+                    break;
+                case OpCodeREnum.Dup:
+                    resultType = GetRegisterTypeFromList(currentTypes, op.Register2);
+                    hasResult = true;
+                    break;
+            }
+
+            return hasResult;
         }
 
         // Tag CLR array storage for the existing typed element opcodes. Indirect
@@ -870,6 +878,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             if (ReferenceEquals(a, b)) return true;
             if (a.IsByRef || b.IsByRef)
                 return a.IsByRef && b.IsByRef;
+            // LowerNativeAccess uses the final type of a slot for every use.
+            // A later integer result must not erase an earlier native address.
+            if (IsNativeInteger(a) != IsNativeInteger(b)) return false;
             a = NeoEnumStorage(a);
             b = NeoEnumStorage(b);
             int aSize, aRef, bSize, bRef;
@@ -881,6 +892,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             if (aStruct || bStruct) return ReferenceEquals(a, b);
             return true;
         }
+
+        static bool IsNativeInteger(IType type) =>
+            type is CLRType clr && (clr.TypeForCLR == typeof(IntPtr) || clr.TypeForCLR == typeof(UIntPtr));
 
         static bool IsNeoReferenceType(IType type)
         {

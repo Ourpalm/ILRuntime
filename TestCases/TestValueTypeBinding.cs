@@ -20,7 +20,9 @@ namespace TestCases
             Console.WriteLine(a.ToString());
         }
 
+#if !ENABLE_NEO_MODE
         [ILRuntimeTest(IsToDo = true)]
+#endif
         public static void Test01()
         {
             var original = TestVector3.One;

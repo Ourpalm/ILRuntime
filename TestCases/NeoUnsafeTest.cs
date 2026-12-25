@@ -143,6 +143,17 @@ namespace TestCases
             if (a[2] != 11) throw new Exception("primitive fixed");
         }
 
+        public static void NeoUnsafePointerAndIntSlots()
+        {
+            // On x86 the address and the result of ldind.i4 both occupy four bytes.
+            var data = new[] { 13, 29, 47 };
+            fixed (int* p = data)
+            {
+                int sum = p[1] + p[2];
+                if (sum != 76) throw new Exception("native pointer load");
+            }
+        }
+
         public static void NeoUnsafeClrStruct()
         {
             var data = new BlittableBenchmarkVector[3];

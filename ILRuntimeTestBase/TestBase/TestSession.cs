@@ -32,6 +32,10 @@ namespace ILRuntimeTest.TestBase
             {
                 domain.LoadAssembly(stream);
                 ILRuntimeHelper.Init(domain);
+#if ENABLE_NEO_MODE
+                // The generator needs both state machine types to emit the Legacy branch.
+                domain.RegisterCrossBindingAdaptor(new IAsyncStateMachineClassInheritanceAdaptor());
+#endif
                 var output = Path.Combine("..", "..", "..", "..", "ILRuntimeTestBase", "AutoGenerate");
                 ILRuntime.Runtime.CLRBinding.BindingCodeGenerator.GenerateBindingCode(domain, output);
             }
@@ -76,6 +80,9 @@ namespace ILRuntimeTest.TestBase
 
                 ILRuntimeHelper.Init(_app);
                 ILRuntime.Runtime.Generated.CLRBindings.Initialize(_app);
+#if !ENABLE_NEO_MODE
+                ILRuntime.Runtime.Generated.System_Nullable_1_Int32_Binding.Register(_app);
+#endif
                 _app.InitializeBindings(true);
                 LoadTest();
             }
@@ -88,6 +95,7 @@ namespace ILRuntimeTest.TestBase
             {
                 var patch = AssemblyPatch.LoadFromStream(fs);
                 patch.PatchAssembly(typeof(HotfixClass).Assembly, _app);
+                _testUnitList.Add(new HotfixTestUnit(new PrecompiledAssemblyTests(patchPath), true));
                 foreach (var i in HotfixAOT.AllTestCases.GetAllTestCases())
                 {
                     _testUnitList.Add(new HotfixTestUnit(i, true));
@@ -105,6 +113,11 @@ namespace ILRuntimeTest.TestBase
                 var ilType = type as ILType;
                 if (ilType == null)
                     continue;
+#if !ENABLE_NEO_MODE
+                // TestCases can be shared by both runners. Neo fixtures require ExecuteNeo.
+                if (ilType.FullName.StartsWith("TestCases.Neo", StringComparison.Ordinal))
+                    continue;
+#endif
                 var methods = ilType.GetMethods();
                 foreach (var methodInfo in methods)
                 {

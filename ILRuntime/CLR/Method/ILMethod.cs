@@ -203,9 +203,9 @@ namespace ILRuntime.CLR.Method
             get
             {
 #if ENABLE_NEO_MODE
-                // Neo mode always uses the register interpreter (ExecuteNeo). Trigger lazy JIT
-                // on the first probe so InvocationFrame can rely on CompiledFrame being ready.
-                if (compiledFrame.NeoExecuteBody == null && def.HasBody && def.Body.Instructions.Count > 0)
+                // Bind a precompiled template or compile ordinary IL before the first invocation.
+                if (compiledFrame.NeoExecuteBody == null && def.HasBody &&
+                    (Hybrid.NeoPatchBody.Bodies.TryGetValue(def, out _) || def.Body.Instructions.Count > 0))
                     InitCodeBody(true);
                 body = null;
                 exceptionHandler = null;
@@ -756,6 +756,18 @@ namespace ILRuntime.CLR.Method
 
                 bool noRelease = false;
                 bool hasInstruction = def.Body.Instructions.Count > 0;
+#if ENABLE_NEO_MODE
+                if (Hybrid.NeoPatchBody.Bodies.TryGetValue(def, out var template))
+                {
+                    if (!register) throw new InvalidOperationException("Neo template requires the register VM");
+                    new JITCompiler(appdomain, declaringType, this).BindTemplate(template, ref compiledFrame);
+                    stackRegisterCnt = compiledFrame.StackRegisterCount;
+                    jumptablesR = compiledFrame.SwitchTargets;
+                    exceptionHandlerR = compiledFrame.NeoExceptionHandlers;
+                    variables = def.Body.Variables;
+                    return;
+                }
+#endif
                 if (register && hasInstruction)
                 {
                     JITCompiler jit = new JITCompiler(appdomain, declaringType, this);
@@ -826,6 +838,13 @@ namespace ILRuntime.CLR.Method
                             case Mono.Cecil.Cil.ExceptionHandlerType.Fault:
                                 e.HandlerType = ExceptionHandlerType.Fault;
                                 break;
+#if ENABLE_NEO_MODE
+                            // Binding generation walks the stack representation even for Neo methods.
+                            case Mono.Cecil.Cil.ExceptionHandlerType.Filter:
+                                e.HandlerType = ExceptionHandlerType.Filter;
+                                e.FilterStart = addr[eh.FilterStart];
+                                break;
+#endif
                             default:
                                 throw new NotImplementedException();
                         }
@@ -835,13 +854,6 @@ namespace ILRuntime.CLR.Method
                 }
                 variables = def.Body.Variables;
 #if !DEBUG || DISABLE_ILRUNTIME_DEBUG
-#if ENABLE_NEO_MODE
-                // Synthetic patch definitions have no backing PE from which to reload
-                // the shared body when another generic instantiation is compiled.
-                if ((def.HasGenericParameters || def.DeclaringType.HasGenericParameters) &&
-                    NeoPatchBody.Bodies.TryGetValue(def, out _))
-                    noRelease = true;
-#endif
                 //Release Method body to save memory
                 if(!noRelease)
                     def.Body = null;

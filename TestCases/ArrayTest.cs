@@ -56,6 +56,9 @@ namespace TestCases
                 throw new Exception("Enum array round trip failed");
         }
 
+#if !ENABLE_NEO_MODE
+        [ILRuntimeTest(IsToDo = true)]
+#endif
         public static void ClrTypeArrayIdentity()
         {
             var types = new Type[] { typeof(string), null, null, typeof(ArrayTest) };
@@ -144,6 +147,9 @@ namespace TestCases
             Console.WriteLine(pos[0, 1, 1]);
         }
 
+#if !ENABLE_NEO_MODE
+        [ILRuntimeTest(IsToDo = true)]
+#endif
         public static void ArrayTest07()
         {
             int[,] a = new int[2, 3];

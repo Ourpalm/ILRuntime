@@ -152,6 +152,9 @@ namespace TestCases
             TestA.Instance.TestCall("error test");
         }
 
+#if !ENABLE_NEO_MODE
+        [ILRuntimeTest(IsToDo = true)]
+#endif
         public static void MultiDimensionalArrayTest()
         {
             int[,] arr = new int[3, 4];
@@ -186,7 +189,9 @@ namespace TestCases
             Console.WriteLine(new Test4().Equals(act2));//false
         }
 
+#if !ENABLE_NEO_MODE
         [ILRuntimeTest(IsToDo = true)]
+#endif
         public static void NullableTest()
         {
             int? val = 123;

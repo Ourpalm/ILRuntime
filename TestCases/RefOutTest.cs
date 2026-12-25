@@ -350,7 +350,9 @@ namespace TestCases
                     throw new Exception();
             }
         }
+#if !ENABLE_NEO_MODE
         [ILRuntimeTest(IsToDo = true)]
+#endif
         public static void UnitTest_RefReturn()
         {
             RefReturnTest obj = new RefReturnTest();

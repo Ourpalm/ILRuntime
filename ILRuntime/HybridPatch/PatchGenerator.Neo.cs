@@ -41,12 +41,11 @@ namespace ILRuntime.Hybrid
                     var ins = instructions[i];
                     ref var op = ref info.CodeBodyRegister[i];
                     ref var fix = ref info.Relocations[i];
-                    fix.Source = ins.OpCode.Code;
-                    op.Code = (OpCodeREnum)fix.Source;
+                    op.Code = (OpCodeREnum)ins.OpCode.Code;
                     switch (ins.Operand)
                     {
                         case MethodReference target:
-                            if (!owner.IsNew && definition.IsConstructor && fix.Source == Code.Call &&
+                            if (!owner.IsNew && definition.IsConstructor && ins.OpCode.Code == Code.Call &&
                                 target.Name == ".ctor" && (target.DeclaringType.GetElementType().FullName == owner.Definition.FullName ||
                                 target.DeclaringType.FullName == owner.Definition.BaseType?.FullName))
                             {
@@ -93,7 +92,6 @@ namespace ILRuntime.Hybrid
                             break;
                         default:
                             fix.Kind = NeoRelocation.Registers;
-                            op = JITCompiler.CompilePatchOp(definition, ins, ref fix);
                             break;
                     }
                 }
@@ -103,6 +101,7 @@ namespace ILRuntime.Hybrid
                     FilterStart = e.FilterStart == null ? -1 : Address(e.FilterStart),
                     HandlerStart = Address(e.HandlerStart), HandlerEnd = Address(e.HandlerEnd)
                 }).ToArray();
+                JITCompiler.CompileTemplate(ref info, tables);
             }
             patchInfo.TypeReferences = types.ToArray();
             patchInfo.MethodReferences = methods.ToArray();

@@ -12,120 +12,14 @@ using System.Text;
 
 namespace ILRuntime.Hybrid
 {
-    public class AssemblyPatchInfo
+    public sealed class AssemblyPatchInfo : PrecompiledAssembly
     {
-#if ENABLE_NEO_MODE
-        const int AssemblyPatchMagic = 0x4e505431;
-#else
-        const int AssemblyPatchMagic = 0x58883551;
-#endif
-        const short Version = 1;
-        public string Name { get; internal set; }
-        public string BaseHash { get;internal set; }
+        public string BaseHash { get; internal set; }
 
-        public TypePatchInfo[] Types { get; internal set; }
-        public TypeReferencePatchInfo[] TypeReferences { get; internal set; }
-        public MethodReferencePatchInfo[] MethodReferences { get; internal set; }
-        public FieldReferencePatchInfo[] FieldReferences { get; internal set; }
-        public string[] StringReferences { get; internal set; }
-        public int[][] JumpTables { get; internal set; }
-
-        public void WriteToStream(BinaryWriter bw)
+        public new static AssemblyPatchInfo FromStream(BinaryReader reader)
         {
-            bw.Write(AssemblyPatchMagic);
-            bw.Write(Version);
-            bw.Write(Name);
-            bw.Write(Convert.FromBase64String(BaseHash));
-            bw.Write(TypeReferences.Length);
-            for (int i = 0; i < TypeReferences.Length; i++)
-            {
-                TypeReferences[i].WriteToStream(bw);
-            }
-            bw.Write(MethodReferences.Length);
-            for (int i = 0; i < MethodReferences.Length; i++)
-            {
-                MethodReferences[i].WriteToStream(bw);
-            }
-            bw.Write(FieldReferences.Length);
-            for (int i = 0; i < FieldReferences.Length; i++)
-            {
-                FieldReferences[i].WriteToStream(bw);
-            }
-            bw.Write(StringReferences.Length);
-            for (int i = 0; i < StringReferences.Length; i++)
-            {
-                bw.Write(StringReferences[i]);
-            }
-            bw.Write(JumpTables.Length);
-            for (int i = 0; i < JumpTables.Length; i++)
-            {
-                var arr = JumpTables[i];
-                bw.Write(arr.Length);
-                for(int j = 0; j < arr.Length; j++)
-                {
-                    bw.Write(arr[j]);
-                }
-            }
-            bw.Write(Types.Length);
-            for(int i = 0; i < Types.Length; i++)
-            {
-                var type = Types[i];
-                type.WriteToStream(bw);
-            }
-        }
-
-        public static AssemblyPatchInfo FromStream(BinaryReader br)
-        {
-            if (br.ReadInt32() != AssemblyPatchMagic)
-                throw new NotSupportedException("Wrong Patch File Magic");
-            if (br.ReadInt16() != Version)
-                throw new NotSupportedException("Incorrect Patch File Version");
-            AssemblyPatchInfo info = new AssemblyPatchInfo();
-            info.Name = br.ReadString();
-            info.BaseHash = Convert.ToBase64String(br.ReadBytes(16));
-            int cnt = br.ReadInt32();
-            info.TypeReferences = new TypeReferencePatchInfo[cnt];
-            for (int i = 0; i < cnt; i++)
-            {
-                info.TypeReferences[i] = TypeReferencePatchInfo.FromStream(br);
-            }
-            cnt = br.ReadInt32();
-            info.MethodReferences = new MethodReferencePatchInfo[cnt];
-            for (int i = 0; i < cnt; i++)
-            {
-                info.MethodReferences[i] = MethodReferencePatchInfo.FromStream(br);
-            }
-            cnt = br.ReadInt32();
-            info.FieldReferences = new FieldReferencePatchInfo[cnt];
-            for (int i = 0; i < cnt; i++)
-            {
-                info.FieldReferences[i] = FieldReferencePatchInfo.FromStream(br);
-            }
-            cnt = br.ReadInt32();
-            info.StringReferences = new string[cnt];
-            for (int i = 0; i < cnt; i++)
-            {
-                info.StringReferences[i] = br.ReadString();
-            }
-            cnt = br.ReadInt32();
-            info.JumpTables = new int[cnt][];
-            for (int i = 0; i < cnt; i++)
-            {
-                int eCnt = br.ReadInt32();
-                int[] arr = new int[eCnt];
-                for (int j = 0; j < eCnt; j++)
-                {
-                    arr[j] = br.ReadInt32();
-                }
-                info.JumpTables[i] = arr;
-            }
-            cnt = br.ReadInt32();
-            info.Types = new TypePatchInfo[cnt];
-            for (int i = 0; i < cnt; i++)
-            {
-                info.Types[i] = TypePatchInfo.FromStream(br);
-            }
-            return info;
+            return PrecompiledAssembly.FromStream(reader) as AssemblyPatchInfo
+                ?? throw new InvalidDataException("Expected an ILRN patch");
         }
     }
 
@@ -148,13 +42,26 @@ namespace ILRuntime.Hybrid
         public string[] GenericParameters { get; internal set; }
 
         public TypeReferencePatchInfo BaseType { get; internal set; }
+        public PrecompiledTypeLayout Layout { get; internal set; }
 
-        public void WriteToStream(BinaryWriter bw)
+        public TypePatchInfo() { }
+
+        public TypePatchInfo(string ns, string name, FieldPatchInfo[] fields, MethodPatchInfo[] methods,
+            PrecompiledTypeLayout layout)
+        {
+            Namespace = ns;
+            Name = name;
+            Fields = fields;
+            Methods = methods;
+            Layout = layout;
+        }
+
+        internal void WriteToStream(BinaryWriter bw, BinaryWriter bodies)
         {
             bw.Write(Name);
             bw.Write(Namespace);
-            bw.Write(Index);
-            bw.Write(IsNew);
+            bw.Write(Layout != null);
+            Layout?.Write(bw);
             bw.Write(IsGenericDefinition);
             bw.Write(Fields.Length);
             for (int i = 0; i < Fields.Length; i++)
@@ -164,7 +71,7 @@ namespace ILRuntime.Hybrid
             bw.Write(Methods.Length);
             for (int i = 0; i < Methods.Length; i++)
             {
-                Methods[i].WriteToStream(bw);
+                Methods[i].WriteToStream(bw, bodies);
             }
             if (IsGenericDefinition)
             {
@@ -181,29 +88,28 @@ namespace ILRuntime.Hybrid
             }
         }
 
-        public static TypePatchInfo FromStream(BinaryReader br)
+        public static TypePatchInfo FromStream(BinaryReader br, BinaryReader bodies)
         {
             TypePatchInfo info = new TypePatchInfo();
             info.Name = br.ReadString();
             info.Namespace = br.ReadString();
-            info.Index = br.ReadInt32();
-            info.IsNew = br.ReadBoolean();
+            if (br.ReadBoolean()) info.Layout = PrecompiledTypeLayout.Read(br);
             info.IsGenericDefinition = br.ReadBoolean();
-            int cnt = br.ReadInt32();
+            int cnt = PrecompiledAssembly.Count(br);
             info.Fields = new FieldPatchInfo[cnt];
             for (int i = 0; i < cnt; i++)
             {
                 info.Fields[i] = FieldPatchInfo.FromStream(br);
             }
-            cnt = br.ReadInt32();
+            cnt = PrecompiledAssembly.Count(br);
             info.Methods = new MethodPatchInfo[cnt];
             for (int i = 0; i < cnt; i++)
             {
-                info.Methods[i] = MethodPatchInfo.FromStream(br);
+                info.Methods[i] = MethodPatchInfo.FromStream(br, bodies);
             }
             if (info.IsGenericDefinition)
             {
-                cnt = br.ReadInt32();
+                cnt = PrecompiledAssembly.Count(br);
                 info.GenericParameters = new string[cnt];
                 for(int  i = 0; i < cnt;i++)
                 {
@@ -244,7 +150,7 @@ namespace ILRuntime.Hybrid
             info.Name = br.ReadString();
             info.IsStatic= br.ReadBoolean();
             info.FieldType = TypeReferencePatchInfo.FromStream(br);
-            int cnt = br.ReadInt32();
+            int cnt = PrecompiledAssembly.Count(br);
             if(cnt >0)
             {
                 info.InitialValues = br.ReadBytes(cnt);
@@ -410,7 +316,7 @@ namespace ILRuntime.Hybrid
             if (info.IsGenericInstance)
             {
                 info.GenericDefinition = FromStream(br);
-                int cnt = br.ReadInt32();
+                int cnt = PrecompiledAssembly.Count(br);
                 info.GenericArguments = new KeyValuePair<string, TypeReferencePatchInfo>[cnt];
                 for (int i = 0; i < cnt; i++)
                 {
@@ -421,7 +327,7 @@ namespace ILRuntime.Hybrid
             {
                 info.DeclaringType = TypeReferencePatchInfo.FromStream(br);
                 info.Name = br.ReadString();
-                int cnt = br.ReadInt32();
+                int cnt = PrecompiledAssembly.Count(br);
                 info.Parameters = new TypeReferencePatchInfo[cnt];
                 for (int i = 0; i < cnt; i++)
                 {
@@ -473,6 +379,7 @@ namespace ILRuntime.Hybrid
 #if ENABLE_NEO_MODE
             if (handler.HandlerType == (byte)Mono.Cecil.Cil.ExceptionHandlerType.Filter)
                 handler.FilterStart = br.ReadInt32();
+            else handler.FilterStart = -1;
 #endif
             return handler;
         }
@@ -499,13 +406,12 @@ namespace ILRuntime.Hybrid
 
         internal OpCodeR[] CodeBodyRegister { get; set; }
 #if ENABLE_NEO_MODE
+        internal short RegisterCount { get; set; }
         internal NeoPatchOperand[] Relocations { get; set; }
 #endif
-        public void WriteToStream(BinaryWriter bw)
+        public void WriteToStream(BinaryWriter bw, BinaryWriter bodies)
         {
             bw.Write(Name);
-            bw.Write(Index);
-            bw.Write(IsNew);
             bw.Write(IsStatic);
             bw.Write(IsRegisterVM);
             ReturnType.WriteToStream(bw);
@@ -525,26 +431,37 @@ namespace ILRuntime.Hybrid
                 LocalVariables[i].WriteToStream(bw);
             }
 #if ENABLE_NEO_MODE
-            bw.Write(CodeBodyRegister.Length);
+            bodies.Write(RegisterCount);
+            bodies.Write(CodeBodyRegister.Length);
             for (int i = 0; i < CodeBodyRegister.Length; i++)
             {
                 var op = CodeBodyRegister[i];
-                bw.Write((ushort)op.Code);
-                bw.Write(op.Register1);
-                bw.Write(op.Register2);
-                bw.Write(op.Operand);
-                bw.Write(op.OperandLong);
-                bw.Write(op.Operand4);
+                bodies.Write((ushort)op.Code);
+                bodies.Write(op.Register1);
+                bodies.Write(op.Register2);
+                bodies.Write(op.Operand);
+                bodies.Write(op.OperandLong);
+                bodies.Write(op.Operand4);
+            }
+            // Keep binding records separate from the instruction encoding.
+            int fixCount = 0;
+            foreach (var fix in Relocations)
+                if (fix.Kind != NeoRelocation.Registers) fixCount++;
+            bw.Write(fixCount);
+            for (int i = 0; i < Relocations.Length; i++)
+            {
+                if (Relocations[i].Kind == NeoRelocation.Registers) continue;
+                bw.Write(i);
                 Relocations[i].Write(bw);
             }
 #else
-            bw.Write(CodeBody.Length);
+            bodies.Write(CodeBody.Length);
             for (int i = 0; i < CodeBody.Length; i++)
             {
                 var opcode = CodeBody[i];
-                bw.Write((short)opcode.Code);
-                bw.Write(opcode.TokenInteger);
-                bw.Write(opcode.TokenLong);
+                bodies.Write((short)opcode.Code);
+                bodies.Write(opcode.TokenInteger);
+                bodies.Write(opcode.TokenLong);
             }
 #endif
             bw.Write(ExceptionHandlers != null ? ExceptionHandlers.Length : 0);
@@ -557,34 +474,35 @@ namespace ILRuntime.Hybrid
             }
         }
 
-        public static MethodPatchInfo FromStream(BinaryReader br)
+        public static MethodPatchInfo FromStream(BinaryReader br, BinaryReader bodies)
         {
             MethodPatchInfo info = new MethodPatchInfo();
             info.Name = br.ReadString();
-            info.Index = br.ReadInt32();
-            info.IsNew = br.ReadBoolean();
             info.IsStatic = br.ReadBoolean();
             info.IsRegisterVM = br.ReadBoolean();
             info.ReturnType = TypeReferencePatchInfo.FromStream(br);
-            int cnt = br.ReadInt32();
+            int cnt = PrecompiledAssembly.Count(br);
             info.GenericParameters = new TypeReferencePatchInfo[cnt];
             for (int i = 0; i < cnt; i++)
             {
                 info.GenericParameters[i] = TypeReferencePatchInfo.FromStream(br);
             }
-            cnt = br.ReadInt32();
+            cnt = PrecompiledAssembly.Count(br);
             info.Parameters = new TypeReferencePatchInfo[cnt];
             for (int i = 0; i < cnt; i++)
             {
                 info.Parameters[i] = TypeReferencePatchInfo.FromStream(br);
             }
-            cnt = br.ReadInt32();
+            cnt = PrecompiledAssembly.Count(br);
             info.LocalVariables = new TypeReferencePatchInfo[cnt];
             for (int i = 0; i < cnt; i++)
             {
                 info.LocalVariables[i] = TypeReferencePatchInfo.FromStream(br);
             }
-            cnt = br.ReadInt32();
+#if ENABLE_NEO_MODE
+            info.RegisterCount = bodies.ReadInt16();
+#endif
+            cnt = PrecompiledAssembly.Count(bodies);
 #if ENABLE_NEO_MODE
             info.CodeBodyRegister = new OpCodeR[cnt];
             info.Relocations = new NeoPatchOperand[cnt];
@@ -592,11 +510,21 @@ namespace ILRuntime.Hybrid
             {
                 info.CodeBodyRegister[i] = new OpCodeR
                 {
-                    Code = (OpCodeREnum)br.ReadUInt16(),
-                    Register1 = br.ReadInt16(), Register2 = br.ReadInt16(),
-                    Operand = br.ReadInt32(), OperandLong = br.ReadInt64(), Operand4 = br.ReadInt32()
+                    Code = (OpCodeREnum)bodies.ReadUInt16(),
+                    Register1 = bodies.ReadInt16(), Register2 = bodies.ReadInt16(),
+                    Operand = bodies.ReadInt32(), OperandLong = bodies.ReadInt64(), Operand4 = bodies.ReadInt32()
                 };
-                info.Relocations[i] = new NeoPatchOperand(br);
+            }
+            int fixCount = PrecompiledAssembly.Count(br);
+            int previous = -1;
+            for (int i = 0; i < fixCount; i++)
+            {
+                int pc = br.ReadInt32();
+                if (pc <= previous || pc >= cnt) throw new InvalidDataException("Invalid template fixup index");
+                var fix = new NeoPatchOperand(br);
+                if (fix.Kind == NeoRelocation.Registers) throw new InvalidDataException("Empty fixup");
+                info.Relocations[pc] = fix;
+                previous = pc;
             }
 #else
             info.CodeBody = new OpCode[cnt];
@@ -604,14 +532,14 @@ namespace ILRuntime.Hybrid
             {
                 OpCode opcode = new OpCode()
                 {
-                    Code = (OpCodeEnum)br.ReadInt16(),
-                    TokenInteger = br.ReadInt32(),
-                    TokenLong = br.ReadInt64(),
+                    Code = (OpCodeEnum)bodies.ReadInt16(),
+                    TokenInteger = bodies.ReadInt32(),
+                    TokenLong = bodies.ReadInt64(),
                 };
                 info.CodeBody[i] = opcode;
             }
 #endif
-            cnt = br.ReadInt32();
+            cnt = PrecompiledAssembly.Count(br);
             info.ExceptionHandlers = new ExceptionHandlerPatchInfo[cnt];
             for (int i = 0; i < cnt; i++)
             {
@@ -785,7 +713,7 @@ namespace ILRuntime.Hybrid
             else if (info.IsGenericInstance)
             {
                 info.ElementType = FromStream(br);
-                int cnt = br.ReadInt32();
+                int cnt = PrecompiledAssembly.Count(br);
                 info.GenericArguments = new KeyValuePair<string, TypeReferencePatchInfo>[cnt];
                 for (int i = 0; i < info.GenericArguments.Length; i++)
                 {

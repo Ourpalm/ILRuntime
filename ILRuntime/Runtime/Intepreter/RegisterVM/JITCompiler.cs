@@ -246,6 +246,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         public void Compile(Dictionary<Instruction, int> addr, ref CompiledFrame frame)
         {
 #if ENABLE_NEO_MODE
+            if (Hybrid.NeoPatchBody.Bodies.TryGetValue(def, out _))
+                throw new InvalidOperationException($"Precompiled patch entered JIT: {method}");
             foreach (var clause in def.Body.ExceptionHandlers)
                 if (clause.HandlerType != Mono.Cecil.Cil.ExceptionHandlerType.Catch &&
                     clause.HandlerType != Mono.Cecil.Cil.ExceptionHandlerType.Filter &&
@@ -289,9 +291,6 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             short baseRegStart = baseRegIdx;
 
             var blocks = CodeBasicBlock.BuildBasicBlocks(body, out entryMapping);
-#if ENABLE_NEO_MODE
-            Hybrid.NeoPatchBody.Bodies.TryGetValue(def, out var patchBody);
-#endif
 
             foreach (var i in blocks)
             {
@@ -328,9 +327,6 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 }
                 foreach (var ins in i.Instructions)
                 {
-#if ENABLE_NEO_MODE
-                    if (patchBody != null && BindPatchOp(patchBody, i, ins, ref baseRegIdx)) continue;
-#endif
                     Translate(i, ins, locVarRegStart, ref baseRegIdx);
                 }
                 i.EndRegister = baseRegIdx;
@@ -598,6 +594,143 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             method.Compiling = false;
             frame.CodeBody = res.ToArray();
 #if ENABLE_NEO_MODE
+            BindFrame(ref frame, registerTypes, addr);
+#if OUTPUT_JIT_RESULT
+            Console.WriteLine($"Neo Lowered Results for {method}:");
+            for (int i = 0; i < frame.NeoExecuteBody.Length; i++)
+                Console.WriteLine($"    {i}: {frame.NeoExecuteBody[i].ToString(method, frame)}");
+#endif
+#endif
+
+        }
+
+#if ENABLE_NEO_MODE
+
+        void BindLdfld(ref OpCodeR op, object token)
+        {
+            var offset = appdomain.GetFieldOffset(token, declaringType, method, out IType type, out IType fieldType);
+            var owner = type as CLRType;
+            if (type is ILType || owner != null && owner.StructStorage == StructStorage.Inline)
+            {
+                op.Code = GetLdfldCodeForType(fieldType);
+                op.Operand2 = offset.PrimitiveOffset;
+                op.Operand3 = offset.ReferenceOffset;
+                if (op.Code == OpCodeREnum.Ldfld_Value || op.Code == OpCodeREnum.Ldfld_Ref)
+                {
+                    // Keep the type token until register specialization has
+                    // assigned a distinct slot to each incompatible layout.
+                    appdomain.CacheType(fieldType);
+                    op.Operand = fieldType.GetHashCode();
+                }
+                op.Operand4 = NeoFieldReceiverKind(type);
+            }
+            else
+            {
+                // CLR field identifiers are not byte offsets, even on IL-derived objects.
+                op.OperandLong = ((long)type.GetHashCode() << 32) | (uint)offset.PrimitiveOffset;
+                op.Operand4 = 0;
+            }
+        }
+
+        void BindLdflda(ref OpCodeR op, object token)
+        {
+            var offset = appdomain.GetFieldOffset(token, declaringType, method, out IType type, out IType fieldType);
+            appdomain.CacheType(fieldType);
+            op.Operand = fieldType.GetHashCode();
+            op.Operand2 = offset.PrimitiveOffset;
+            op.Operand3 = offset.ReferenceOffset;
+            // A CLR base field uses the adaptor even if the receiver
+            // register holds the derived IL type.
+            appdomain.CacheType(type);
+            op.Operand4 = type.GetHashCode();
+        }
+
+        void BindStfld(ref OpCodeR op, object token)
+        {
+            var offset = appdomain.GetFieldOffset(token, declaringType, method, out IType type, out IType fieldType);
+            if(type is ILType)
+            {
+                op.Code = GetStfldCodeForType(fieldType);
+                if (op.Code == OpCodeREnum.Stfld_Value)
+                {
+                    int fieldPrimitiveSize;
+                    int fieldReferenceCount;
+                    if (fieldType is ILType ilFieldType)
+                    {
+                        fieldPrimitiveSize = ilFieldType.TotalPrimitiveSize;
+                        fieldReferenceCount = ilFieldType.TotalReferenceCount;
+                    }
+                    else if (fieldType is CLRType clrFieldType &&
+                             clrFieldType.StructStorage == StructStorage.Inline)
+                    {
+                        fieldPrimitiveSize = clrFieldType.TotalPrimitiveSize;
+                        fieldReferenceCount = clrFieldType.TotalReferenceCount;
+                    }
+                    else
+                    {
+                        throw new InvalidOperationException(
+                            "Stfld_Value requires an Inline value type.");
+                    }
+                    op.Operand = fieldPrimitiveSize;
+                    op.Operand2 = offset.PrimitiveOffset;
+                    op.Operand3 = ((fieldReferenceCount & 0xFFFF) << 16) | (offset.ReferenceOffset & 0xFFFF);
+                }
+                else
+                {
+                    op.Operand2 = offset.PrimitiveOffset;
+                    op.Operand3 = offset.ReferenceOffset;
+                }
+                // Candidate only; the receiver slot layout decides the
+                // final heap / inline / Ref Slot variant during lowering.
+                op.Operand4 = NeoFieldReceiverKind(type);
+            }
+            else if (type is CLRType clrRecvT2 && clrRecvT2.StructStorage == StructStorage.Inline)
+            {
+                op.Code = GetStfldCodeForType(fieldType);
+                if (op.Code == OpCodeREnum.Stfld_Value)
+                {
+                    int fieldPrimSize;
+                    int fieldRefCount;
+                    if (fieldType is ILType ilFieldType)
+                    {
+                        fieldPrimSize = ilFieldType.TotalPrimitiveSize;
+                        fieldRefCount = ilFieldType.TotalReferenceCount;
+                    }
+                    else
+                    {
+                        var clrFieldType = (CLRType)fieldType;
+                        fieldPrimSize = clrFieldType.TotalPrimitiveSize;
+                        fieldRefCount = clrFieldType.TotalReferenceCount;
+                    }
+                    op.Operand = fieldPrimSize;
+                    op.Operand2 = offset.PrimitiveOffset;
+                    op.Operand3 = ((fieldRefCount & 0xFFFF) << 16) | (offset.ReferenceOffset & 0xFFFF);
+                }
+                else
+                {
+                    op.Operand2 = offset.PrimitiveOffset;
+                    op.Operand3 = offset.ReferenceOffset;
+                }
+                op.Operand4 = 1; // inline direct candidate
+            }
+            else
+            {
+                // Preserve the CLR declaring type for address and adaptor resolution.
+                op.OperandLong = ((long)type.GetHashCode() << 32) | (uint)offset.PrimitiveOffset;
+                op.Operand4 = 0;
+            }
+        }
+
+        void BindLdsflda(ref OpCodeR op, object token)
+        {
+            var offset = appdomain.GetStaticFieldOffset(token, declaringType, method, out IType type, out IType fieldType);
+            op.Operand = method.GetTypeTokenHashCode(((FieldReference)token).FieldType);
+            op.Operand2 = type is CLRType staticClr ? staticClr.GetFieldIndex(token) : offset.PrimitiveOffset;
+            op.Operand3 = type.GetHashCode();
+        }
+
+        void BindFrame(ref CompiledFrame frame, IType[] registerTypes, Dictionary<Instruction,int> addr)
+        {
             AllocateLocalStackSpaces(ref frame, registerTypes);
             PropagateByRefReferentOffsets(ref frame);
             // Keep frame.CodeBody in register-index form (used by inliner,
@@ -605,7 +738,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             // ExecuteNeo runs against a lowered copy where Register1/2/3 hold
             // byte offsets after LowerNeoOffsets.
             frame.NeoExecuteBody = (OpCodeR[])frame.CodeBody.Clone();
-            BuildNeoExceptionHandlers(ref frame, addr);
+            if (addr != null) BuildNeoExceptionHandlers(ref frame, addr);
+            else SetHandlerOffsets(ref frame, frame.NeoExceptionHandlers);
             Optimizer.LowerNeoOffsets(ref frame, appdomain, method.ReturnType != appdomain.VoidType);
             Async.AsyncTemporaries.Mark(method, ref frame);
             // CodeBody exists only to feed Optimizer.InlineMethod when this method is later
@@ -645,16 +779,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         break;
                 }
             }
-#if OUTPUT_JIT_RESULT
-            Console.WriteLine($"Neo Lowered Results for {method}:");
-            for (int i = 0; i < frame.NeoExecuteBody.Length; i++)
-                Console.WriteLine($"    {i}: {frame.NeoExecuteBody[i].ToString(method, frame)}");
-#endif
-#endif
-
         }
-
-#if ENABLE_NEO_MODE
 
         void BuildNeoExceptionHandlers(ref CompiledFrame frame, Dictionary<Instruction, int> addr)
         {
@@ -679,6 +804,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     CatchType = clause.CatchType == null ? null : appdomain.GetType(clause.CatchType, declaringType, method)
                 };
             }
+            SetHandlerOffsets(ref frame, handlers);
+        }
+
+        void SetHandlerOffsets(ref CompiledFrame frame, CLR.Method.ExceptionHandler[] handlers)
+        {
             foreach (var handler in handlers)
                 if (handler.HandlerType == CLR.Method.ExceptionHandlerType.Catch ||
                     handler.HandlerType == CLR.Method.ExceptionHandlerType.Filter)
@@ -1492,12 +1622,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case Code.Ldsflda:
                     op.Register1 = baseRegIdx++;
 #if ENABLE_NEO_MODE
-                    {
-                        var offset = appdomain.GetStaticFieldOffset(token, declaringType, method, out IType type, out IType fieldType);
-                        op.Operand = method.GetTypeTokenHashCode(((FieldReference)token).FieldType);
-                        op.Operand2 = type is CLRType staticClr ? staticClr.GetFieldIndex(token) : offset.PrimitiveOffset;
-                        op.Operand3 = type.GetHashCode();
-                    }
+                    BindLdsflda(ref op, token);
 #else
                     op.OperandLong = appdomain.GetStaticFieldIndex(token, declaringType, method);
 #endif
@@ -1782,30 +1907,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #if ENABLE_NEO_MODE
                     op.Register1 = (short)(baseRegIdx - 1);
                     op.Register2 = (short)(baseRegIdx - 1);
-                    {
-                        var offset = appdomain.GetFieldOffset(token, declaringType, method, out IType type, out IType fieldType);
-                        var owner = type as CLRType;
-                        if (type is ILType || owner != null && owner.StructStorage == StructStorage.Inline)
-                        {
-                            op.Code = GetLdfldCodeForType(fieldType);
-                            op.Operand2 = offset.PrimitiveOffset;
-                            op.Operand3 = offset.ReferenceOffset;
-                            if (op.Code == OpCodeREnum.Ldfld_Value || op.Code == OpCodeREnum.Ldfld_Ref)
-                            {
-                                // Keep the type token until register specialization has
-                                // assigned a distinct slot to each incompatible layout.
-                                appdomain.CacheType(fieldType);
-                                op.Operand = fieldType.GetHashCode();
-                            }
-                            op.Operand4 = NeoFieldReceiverKind(type);
-                        }
-                        else
-                        {
-                            // CLR field identifiers are not byte offsets, even on IL-derived objects.
-                            op.OperandLong = ((long)type.GetHashCode() << 32) | (uint)offset.PrimitiveOffset;
-                            op.Operand4 = 0;
-                        }
-                    }
+                    BindLdfld(ref op, token);
                     break;
 #endif
                 case Code.Ldflda:
@@ -1821,17 +1923,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     op.Register2 = (short)(baseRegIdx - 1);
                     op.Register1 = (short)(baseRegIdx - 1);
 #if ENABLE_NEO_MODE
-                    {
-                        var offset = appdomain.GetFieldOffset(token, declaringType, method, out IType type, out IType fieldType);
-                        appdomain.CacheType(fieldType);
-                        op.Operand = fieldType.GetHashCode();
-                        op.Operand2 = offset.PrimitiveOffset;
-                        op.Operand3 = offset.ReferenceOffset;
-                        // A CLR base field uses the adaptor even if the receiver
-                        // register holds the derived IL type.
-                        appdomain.CacheType(type);
-                        op.Operand4 = type.GetHashCode();
-                    }
+                    BindLdflda(ref op, token);
 #else
                     op.OperandLong = appdomain.GetStaticFieldIndex(token, declaringType, method);
 #endif
@@ -1840,80 +1932,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     op.Register1 = (short)(baseRegIdx - 2);
                     op.Register2 = (short)(baseRegIdx - 1);
 #if ENABLE_NEO_MODE
-                    {
-                        var offset = appdomain.GetFieldOffset(token, declaringType, method, out IType type, out IType fieldType);
-                        if(type is ILType)
-                        {
-                            op.Code = GetStfldCodeForType(fieldType);
-                            if (op.Code == OpCodeREnum.Stfld_Value)
-                            {
-                                int fieldPrimitiveSize;
-                                int fieldReferenceCount;
-                                if (fieldType is ILType ilFieldType)
-                                {
-                                    fieldPrimitiveSize = ilFieldType.TotalPrimitiveSize;
-                                    fieldReferenceCount = ilFieldType.TotalReferenceCount;
-                                }
-                                else if (fieldType is CLRType clrFieldType &&
-                                         clrFieldType.StructStorage == StructStorage.Inline)
-                                {
-                                    fieldPrimitiveSize = clrFieldType.TotalPrimitiveSize;
-                                    fieldReferenceCount = clrFieldType.TotalReferenceCount;
-                                }
-                                else
-                                {
-                                    throw new InvalidOperationException(
-                                        "Stfld_Value requires an Inline value type.");
-                                }
-                                op.Operand = fieldPrimitiveSize;
-                                op.Operand2 = offset.PrimitiveOffset;
-                                op.Operand3 = ((fieldReferenceCount & 0xFFFF) << 16) | (offset.ReferenceOffset & 0xFFFF);
-                            }
-                            else
-                            {
-                                op.Operand2 = offset.PrimitiveOffset;
-                                op.Operand3 = offset.ReferenceOffset;
-                            }
-                            // Candidate only; the receiver slot layout decides the
-                            // final heap / inline / Ref Slot variant during lowering.
-                            op.Operand4 = NeoFieldReceiverKind(type);
-                        }
-                        else if (type is CLRType clrRecvT2 && clrRecvT2.StructStorage == StructStorage.Inline)
-                        {
-                            op.Code = GetStfldCodeForType(fieldType);
-                            if (op.Code == OpCodeREnum.Stfld_Value)
-                            {
-                                int fieldPrimSize;
-                                int fieldRefCount;
-                                if (fieldType is ILType ilFieldType)
-                                {
-                                    fieldPrimSize = ilFieldType.TotalPrimitiveSize;
-                                    fieldRefCount = ilFieldType.TotalReferenceCount;
-                                }
-                                else
-                                {
-                                    var clrFieldType = (CLRType)fieldType;
-                                    fieldPrimSize = clrFieldType.TotalPrimitiveSize;
-                                    fieldRefCount = clrFieldType.TotalReferenceCount;
-                                }
-                                op.Operand = fieldPrimSize;
-                                op.Operand2 = offset.PrimitiveOffset;
-                                op.Operand3 = ((fieldRefCount & 0xFFFF) << 16) | (offset.ReferenceOffset & 0xFFFF);
-                            }
-                            else
-                            {
-                                op.Operand2 = offset.PrimitiveOffset;
-                                op.Operand3 = offset.ReferenceOffset;
-                            }
-                            op.Operand4 = 1; // inline direct candidate
-                        }
-                        else
-                        {
-                            // Preserve the CLR declaring type for address and adaptor resolution.
-                            op.OperandLong = ((long)type.GetHashCode() << 32) | (uint)offset.PrimitiveOffset;
-                            op.Operand4 = 0;
-                        }
-                    }
+                    BindStfld(ref op, token);
 #else
                     op.OperandLong = appdomain.GetStaticFieldIndex(token, declaringType, method);
 #endif
