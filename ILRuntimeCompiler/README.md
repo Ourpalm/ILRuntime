@@ -17,7 +17,7 @@ ILRuntimeCompiler/bin/Release_Neo/net8.0/ilrtc-neo.exe Game.dll -r Lib -o Game.n
 
 省略 `-o` 时，工具将输入 DLL 的扩展名换为 `.ilc`，在原目录写入文件。对同一个 DLL 连续使用默认路径会覆盖先前的结果。`-r` 可以重复指定引用程序集目录。Neo 计算字段布局时会将引用程序集加载到编译器进程。遇到无效参数、缺失引用或无法编译的方法，工具向标准错误输出诊断并返回 1。
 
-## ILRN v1
+## ILRN v2
 
 | Mode | 指令集 ID | 目标 |
 | --- | --- | --- |
@@ -25,18 +25,35 @@ ILRuntimeCompiler/bin/Release_Neo/net8.0/ilrtc-neo.exe Game.dll -r Lib -o Game.n
 | 1 | 1 | Legacy RegisterVM |
 | 2 | 0 | Neo |
 
-旧 Neo 使用的组合为 (1, 0)，需要重新生成对应的文件和补丁。完整程序集不含补丁段。定义段在共享表后记录类型、字段和方法属性、接口及显式重写映射。两种寄存器目标保存寄存器指令及重定位记录，StackVM 保存栈式指令。
+v1 文件直接拒绝。升级时同步替换运行时、私有 Cecil、编译器和 PatchTool，重新生成全部 ILC 和补丁。完整程序集不含补丁段。定义段在共享表后记录类型、字段和方法属性、接口及显式重写映射。两种寄存器目标保存寄存器指令及重定位记录，StackVM 保存栈式指令。
 
-Neo 为能确定布局的类型保存实例和静态字段的偏移。开放泛型保留签名，待实例化后确定布局。依赖外部基类或接口绑定的类型及其派生类设置 `RequiresVirtualBinding`，保留虚调用的声明引用，最终由运行时绑定虚表。直接加载和执行完整 `.ilc` 属于 Step 25。
+Neo 为能确定布局的类型保存实例和静态字段的偏移。开放泛型保留签名，待实例化后确定布局。依赖外部基类或接口绑定的类型及其派生类设置 `RequiresVirtualBinding`，保留虚调用的声明引用，最终由运行时绑定虚表。执行入口和部署步骤见 [ILC 运行时接入](../ILRuntime/ILC.md)。
 
 ## 紧凑存储
 
-文件头偏移 7 的字节标识文件种类。0 是原完整程序集，1 是补丁，2 是编译器生成的紧凑完整程序集。新版读取器仍能读取前两种编码。读取新产物需要更新读取器。
+文件头偏移 7 的字节标识文件种类。0 是原完整程序集，1 是补丁，2 是编译器生成的紧凑完整程序集。三种文件都使用 v2 文件头。`LoadILC` 仅接受种类 2 的寄存器目标。
 
 编译器按首次出现顺序为类型、方法、字段和字符串引用分配索引，虚表和显式重写也使用同一方法表。所有元数据段共享字符串池和类型签名池。每个池的编号从 1 开始，用 7 位变长整数保存。编号 0 表示在此处写入新记录，新类型先占用编号再写子类型。读取时拒绝前向引用和循环签名。
 
 每条指令以 16 位小端头开始，低 10 位是操作码，高 6 位从低到高标记非零操作数。StackVM 依次存储 TokenInteger、TokenLong。RegisterVM 和 Neo 依次存储 Register1 至 Register4、OperandLong、Operand4。Register3 和 Register4 共用 Operand 的 32 位，OperandLong 覆盖 Operand2 和 Operand3。操作数按原始位模式做 ZigZag 和 7 位变长编码，解码后恢复原指令结构。重定位记录和补丁指令沿用原编码。
 
+## 加固构建
+
+先用普通编译器和独立的 32 字节随机 PSK 生成编号表，再用同一份源码构建工具和客户端。以下路径均相对于仓库根目录。两个密钥文件均为原始二进制，分别由项目管理。
+
+```powershell
+dotnet build ILRuntimeCompiler -c Release_Neo
+$compiler = 'ILRuntimeCompiler/bin/Release_Neo/net8.0/ilrtc-neo.exe'
+& $compiler --generate-opcodes ILRuntime $env:ILR_OPCODE_PSK_FILE
+dotnet build ILRuntimeCompiler -c Release_Neo -p:ILRuntimeHardened=true
+dotnet build ILRuntime -c Release_Neo_AOT -f netstandard2.1 -p:ILRuntimeHardened=true
+& $compiler Game.dll -r Lib -o Game.neo.ilc --metadata-key $env:ILR_METADATA_KEY_FILE
+```
+
+生成的 `ILRuntime/Runtime/Intepreter/OpCodes/OpCodeREnum.Generated.cs` 已忽略。构建系统需保留发布版本对应的 PSK 和生成器版本。生成算法对 0 至 1023 的大写四位十六进制编号加上 ASCII 前缀 `ILRN2/opcodes/v1/`，按 HMAC-SHA256 的 Base64 字符串进行 Ordinal 排序，依次分配给寄存器操作码。表标识取生成的常量声明文本 SHA-256 的前 16 字节。客户端无需 PSK。轮换 PSK 后应重新生成源码、客户端、全部 ILC 和补丁。
+
+Legacy 加固使用 `Release` 和 `--register`。加固工具仅接受带元数据密钥的寄存器目标。普通工具拒绝密钥。两种构建会写入相同的配置输出目录，分发时按模式隔离。补丁构建见 [PatchTool](../PatchTool/README.md)。
+
 ## 验证
 
-在仓库根目录运行 `./ILRuntimeCompiler.Tests/Test.ps1`。脚本编译同一份测试 DLL，分别验证三种输出的序列化往返、引用、布局及错误检测，并用独立的小型指令求值器将加法和泛型恒等方法的结果与 DLL 运行结果对照。
+在仓库根目录运行 `./ILRuntimeCompiler.Tests/Test.ps1`。脚本编译同一份测试 DLL，分别验证三种输出的序列化往返、引用、布局及错误检测，并用独立的小型指令求值器将加法和泛型恒等方法的结果与 DLL 运行结果对照。另用独立进程验证关闭流后的方法执行。运行 `./ILRuntimeCompiler.Tests/Integration.ps1` 可重建两种模式，验证跨程序集、AOT 补丁、加固互操作和 DLL/ILC 反射与委托对照。详见 [验证记录](../ILRuntimeCompiler.Tests/RESULTS.md)。

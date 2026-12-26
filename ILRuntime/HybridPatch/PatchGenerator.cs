@@ -602,13 +602,15 @@ namespace ILRuntime.Hybrid
             app.Dispose();
         }
 
-        public void SavePatch(Stream stream)
+        public void SavePatch(Stream stream) => SavePatch(stream, null);
+
+        public void SavePatch(Stream stream, byte[] metadataKey)
         {
             if (patchInfo == null || !HasPatch)
                 throw new NotSupportedException("There is nothing to patch");
 
             BinaryWriter bw = new BinaryWriter(stream);
-            patchInfo.WriteToStream(bw);
+            patchInfo.WriteToStream(bw, metadataKey);
         }
     }
 }

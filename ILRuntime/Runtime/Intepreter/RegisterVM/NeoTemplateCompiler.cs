@@ -102,6 +102,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             bool create = ins.OpCode.Code == Code.Newobj;
                             int args = target.Parameters.Count + (!create && target.HasThis ? 1 : 0);
                             top -= checked((short)args);
+                            // Match AppDomain's elision of the empty base constructor on an existing receiver.
+                            if (!create && target.Name == ".ctor" && target.Parameters.Count == 0 &&
+                                (target.DeclaringType.FullName == "System.Object" || target.DeclaringType.FullName == "System.Attribute"))
+                                break;
                             op.Register2 = op.Register3 = op.Register4 = -1;
                             int extra = Math.Max(0, args - CallRegisterParamCount);
                             for (int i = 0; i < extra; i++)

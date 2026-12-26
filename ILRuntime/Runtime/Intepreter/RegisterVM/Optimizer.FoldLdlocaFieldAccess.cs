@@ -1,3 +1,8 @@
+#if ILRUNTIME_HARDENED
+using RegisterCode = System.Int32;
+#else
+using RegisterCode = ILRuntime.Runtime.Intepreter.OpCodes.OpCodeREnum;
+#endif
 #if ENABLE_NEO_MODE
 using System.Collections.Generic;
 
@@ -158,7 +163,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             return false;
         }
 
-        static bool IsFoldableProducer(OpCodeREnum code)
+        static bool IsFoldableProducer(RegisterCode code)
         {
             switch (code)
             {
@@ -175,7 +180,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         // Returns true if `code` is a consumer this pass can fold. `receiverInReg1` reports
         // whether the receiver register is stored in Register1 (Stfld / Initobj) or Register2
         // (Ldfld). Ldflda is excluded (two-state Operand4, folding changes semantics).
-        static bool TryGetFoldableReceiverSlot(OpCodeREnum code, out bool receiverInReg1)
+        static bool TryGetFoldableReceiverSlot(RegisterCode code, out bool receiverInReg1)
         {
             switch (code)
             {
@@ -216,7 +221,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
         }
 
-        static bool NeedsOperand4Hint(OpCodeREnum code)
+        static bool NeedsOperand4Hint(RegisterCode code)
         {
             switch (code)
             {

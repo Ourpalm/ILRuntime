@@ -1,3 +1,8 @@
+#if ILRUNTIME_HARDENED
+using RegisterCode = System.Int32;
+#else
+using RegisterCode = ILRuntime.Runtime.Intepreter.OpCodes.OpCodeREnum;
+#endif
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -14,7 +19,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 {
     partial class Optimizer
     {
-        public static bool SupportIntemediateValue(OpCodeREnum op)
+        public static bool SupportIntemediateValue(RegisterCode op)
         {
             switch (op)
             {
@@ -151,12 +156,23 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #if ENABLE_NEO_MODE
             // A native-width operation may consume an int32 literal (pointer
             // stride or difference). Preserve both encodings until specialization.
-            if (constant.Code >= OpCodeREnum.Ldc_I4_M1 && constant.Code <= OpCodeREnum.Ldc_I4)
+            if ((constant.Code == OpCodeREnum.Ldc_I4_M1 ||
+                    constant.Code == OpCodeREnum.Ldc_I4_0 ||
+                    constant.Code == OpCodeREnum.Ldc_I4_1 ||
+                    constant.Code == OpCodeREnum.Ldc_I4_2 ||
+                    constant.Code == OpCodeREnum.Ldc_I4_3 ||
+                    constant.Code == OpCodeREnum.Ldc_I4_4 ||
+                    constant.Code == OpCodeREnum.Ldc_I4_5 ||
+                    constant.Code == OpCodeREnum.Ldc_I4_6 ||
+                    constant.Code == OpCodeREnum.Ldc_I4_7 ||
+                    constant.Code == OpCodeREnum.Ldc_I4_8 ||
+                    constant.Code == OpCodeREnum.Ldc_I4_S ||
+                    constant.Code == OpCodeREnum.Ldc_I4))
                 op.OperandLong = op.Operand;
 #endif
         }
 
-        public static OpCodeREnum GetIntemediateValueOpcode(OpCodeREnum op)
+        public static RegisterCode GetIntemediateValueOpcode(RegisterCode op)
         {
             switch (op)
             {
@@ -231,7 +247,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
         }
 
-        public static bool SupportOperandSwap(OpCodeREnum op)
+        public static bool SupportOperandSwap(RegisterCode op)
         {
             switch (op)
             {
@@ -251,7 +267,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
         }
 
-        public static bool HasInverseOpcode(OpCodeREnum op)
+        public static bool HasInverseOpcode(RegisterCode op)
         {
             switch (op)
             {
@@ -281,7 +297,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
         }
 
-        public static OpCodeREnum GetInverseOpcode(OpCodeREnum op)
+        public static RegisterCode GetInverseOpcode(RegisterCode op)
         {
             switch (op)
             {
@@ -320,7 +336,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
         }
 
-        public static bool IsLoadConstant(OpCodeREnum op)
+        public static bool IsLoadConstant(RegisterCode op)
         {
             switch (op)
             {
@@ -344,7 +360,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     return false;
             }
         }
-        public static bool IsBranching(OpCodeREnum op)
+        public static bool IsBranching(RegisterCode op)
         {
 #if ENABLE_NEO_MODE
             op = NeoNormalizeOpCode(op);
@@ -381,7 +397,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
             return false;
         }
-        public static bool IsIntermediateBranching(OpCodeREnum op)
+        public static bool IsIntermediateBranching(RegisterCode op)
         {
 #if ENABLE_NEO_MODE
             op = NeoNormalizeOpCode(op);
@@ -1486,7 +1502,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         // so we collapse every Neo-only suffix back to the base opcode for
         // switch dispatch. Keep this in sync whenever a new typed variant is
         // added in OpCodeREnum.cs.
-        static OpCodeREnum NeoNormalizeOpCode(OpCodeREnum code)
+        static RegisterCode NeoNormalizeOpCode(RegisterCode code)
         {
             switch (code)
             {

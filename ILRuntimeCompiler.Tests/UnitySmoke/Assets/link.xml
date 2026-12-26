@@ -1,0 +1,12 @@
+<linker>
+  <assembly fullname="ILRuntime" preserve="all" />
+  <assembly fullname="ILRuntime.Mono.Cecil" preserve="all" />
+  <assembly fullname="ILRuntime.Mono.Cecil.Pdb" preserve="all" />
+  <assembly fullname="SmokeHost" preserve="all" />
+  <assembly fullname="mscorlib">
+    <type fullname="System.ObsoleteAttribute" preserve="all" />
+    <type fullname="System.Runtime.CompilerServices.RuntimeHelpers">
+      <method name="InitializeArray" />
+    </type>
+  </assembly>
+</linker>

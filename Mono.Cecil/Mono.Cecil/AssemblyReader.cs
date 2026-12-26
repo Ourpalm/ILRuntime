@@ -3269,6 +3269,13 @@ namespace ILRuntime.Mono.Cecil {
 			: base (reader.image.BlobHeap.data)
 		{
 			this.reader = reader;
+			if (reader.image.BlobHeap.ExternalReader != null) {
+				buffer = reader.image.BlobHeap.ExternalReader (blob);
+				length = buffer.Length;
+				sig_length = (uint) length;
+				start = 0;
+				return;
+			}
 			this.position = (int) blob;
 			this.sig_length = ReadCompressedUInt32();
 			this.start = (uint) this.position;
@@ -3693,6 +3700,8 @@ namespace ILRuntime.Mono.Cecil {
 
 		object ReadCustomAttributeEnum (TypeReference enum_type)
 		{
+			if (reader.module.AttributeEnumUnderlyingType != null)
+				return ReadCustomAttributeElementValue (reader.module.AttributeEnumUnderlyingType (enum_type));
 			var type = enum_type.CheckedResolve ();
 			if (!type.IsEnum)
 				throw new ArgumentException ();

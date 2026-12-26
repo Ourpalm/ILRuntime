@@ -421,7 +421,8 @@ namespace ILRuntime.Hybrid
         }
         public static string GetSafeFullNames(this TypeReference type)
         {
-            type.Resolve().GetTypeNames(out var namesp, out var name);
+            var definition = type.Resolve() ?? throw new TypeLoadException(type.FullName + ", " + type.Scope);
+            definition.GetTypeNames(out var namesp, out var name);
             if (!string.IsNullOrEmpty(namesp))
                 return $"{namesp}.{name}";
             else

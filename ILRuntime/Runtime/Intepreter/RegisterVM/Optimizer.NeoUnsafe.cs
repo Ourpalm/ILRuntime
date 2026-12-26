@@ -11,12 +11,27 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         static bool LowerNativeAccess(ref OpCodeR op, ref CompiledFrame frame, Enviorment.AppDomain domain)
         {
             var code = op.Code;
-            bool load = code >= OpCodeREnum.Ldind_I1 && code <= OpCodeREnum.Ldind_R8 ||
-                        code >= OpCodeREnum.Ldfld_I1 && code <= OpCodeREnum.Ldfld_Value ||
-                        code == OpCodeREnum.Ldflda || code == OpCodeREnum.Ldobj;
-            if (!load && !(code >= OpCodeREnum.Stind_I1 && code <= OpCodeREnum.Stind_R8 ||
-                code >= OpCodeREnum.Stfld_I1 && code <= OpCodeREnum.Stfld_Value ||
-                code == OpCodeREnum.Stind_I || code == OpCodeREnum.Stobj || code == OpCodeREnum.Initobj))
+            bool fieldLoad = code == OpCodeREnum.Ldfld_I1 || code == OpCodeREnum.Ldfld_I2 ||
+                code == OpCodeREnum.Ldfld_I4 || code == OpCodeREnum.Ldfld_I8 ||
+                code == OpCodeREnum.Ldfld_U1 || code == OpCodeREnum.Ldfld_U2 ||
+                code == OpCodeREnum.Ldfld_U4 || code == OpCodeREnum.Ldfld_U8 ||
+                code == OpCodeREnum.Ldfld_R4 || code == OpCodeREnum.Ldfld_R8 ||
+                code == OpCodeREnum.Ldfld_Ref || code == OpCodeREnum.Ldfld_Value || code == OpCodeREnum.Ldflda;
+            bool fieldStore = code == OpCodeREnum.Stfld_I1 || code == OpCodeREnum.Stfld_I2 ||
+                code == OpCodeREnum.Stfld_I4 || code == OpCodeREnum.Stfld_I8 ||
+                code == OpCodeREnum.Stfld_U1 || code == OpCodeREnum.Stfld_U2 ||
+                code == OpCodeREnum.Stfld_U4 || code == OpCodeREnum.Stfld_U8 ||
+                code == OpCodeREnum.Stfld_R4 || code == OpCodeREnum.Stfld_R8 ||
+                code == OpCodeREnum.Stfld_Ref || code == OpCodeREnum.Stfld_Value;
+            bool load = fieldLoad || code == OpCodeREnum.Ldobj || code == OpCodeREnum.Ldind_I ||
+                code == OpCodeREnum.Ldind_I1 || code == OpCodeREnum.Ldind_I2 ||
+                code == OpCodeREnum.Ldind_I4 || code == OpCodeREnum.Ldind_I8 ||
+                code == OpCodeREnum.Ldind_U1 || code == OpCodeREnum.Ldind_U2 || code == OpCodeREnum.Ldind_U4 ||
+                code == OpCodeREnum.Ldind_R4 || code == OpCodeREnum.Ldind_R8;
+            if (!load && !fieldStore && code != OpCodeREnum.Stind_I1 && code != OpCodeREnum.Stind_I2 &&
+                code != OpCodeREnum.Stind_I4 && code != OpCodeREnum.Stind_I8 && code != OpCodeREnum.Stind_R4 &&
+                code != OpCodeREnum.Stind_R8 && code != OpCodeREnum.Stind_I &&
+                code != OpCodeREnum.Stobj && code != OpCodeREnum.Initobj)
                 return false;
 
             int address = load ? op.Register2 : op.Register1;
@@ -26,7 +41,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 return false;
             if (code == OpCodeREnum.Initobj && op.Operand2 == 1) return false;
 
-            bool field = code >= OpCodeREnum.Stfld_I1 && code <= OpCodeREnum.Ldfld_Value || code == OpCodeREnum.Ldflda;
+            bool field = fieldLoad || fieldStore;
             int size;
             switch (code)
             {

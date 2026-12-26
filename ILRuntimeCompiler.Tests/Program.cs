@@ -3,6 +3,157 @@ using ILRuntime;
 using ILRuntime.Hybrid;
 using ILRuntime.Runtime;
 
+if (args[0] == "--cross")
+{
+    var runtime = new ILRuntime.Runtime.Enviorment.AppDomain();
+    try
+    {
+        byte[] key = args[3] == "-" ? null : File.ReadAllBytes(args[3]);
+        foreach (string path in args[1..3])
+        {
+            using var source = File.OpenRead(path);
+            runtime.LoadILC(source, key);
+        }
+        Check((int)runtime.Invoke("Example.Call", "Cross", null) == 42, "Cross assembly call");
+        Console.WriteLine("Cross assembly passed");
+    }
+    finally { runtime.Dispose(); }
+    return;
+}
+
+if (args[0] == "--compare")
+{
+    foreach (string file in new[] { "LitJson", "HotfixAOT" })
+        Assembly.LoadFrom(Path.Combine(args[1], file + ".dll"));
+    var host = Assembly.LoadFrom(Path.Combine(args[1], "ILRuntimeTestBase.dll"));
+    var runtime = new ILRuntime.Runtime.Enviorment.AppDomain(ILRuntimeJITFlags.JITImmediately);
+    try
+    {
+        using var file = File.OpenRead(args[2]);
+        using var symbols = args[2].EndsWith(".dll") ? File.OpenRead(Path.ChangeExtension(args[2], ".pdb")) : null;
+        if (symbols != null) runtime.LoadAssembly(file, symbols, new ILRuntime.Mono.Cecil.Pdb.PdbReaderProvider());
+        else
+        {
+            runtime.LoadILC(file, args.Length == 4 ? File.ReadAllBytes(args[3]) : null);
+            file.Close();
+        }
+        host.GetType("ILRuntimeTest.TestFramework.ILRuntimeHelper").GetMethod("Init").Invoke(null, new[] { runtime });
+        host.GetType("ILRuntime.Runtime.Generated.CLRBindings").GetMethod("Initialize").Invoke(null, new[] { runtime });
+        runtime.InitializeBindings();
+        var sessionType = host.GetType("ILRuntimeTest.TestBase.TestSession");
+        var session = Activator.CreateInstance(sessionType);
+        sessionType.GetField("_app", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(session, runtime);
+        sessionType.GetField("lastSession", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, session);
+        foreach (string filter in new[] { "NeoFilterOrder", "NeoFilterBeforeUnwind", "NeoFilterRethrow",
+            "NeoFilterRejectAcrossFrames", "NeoFilterFinallyReplacesException" })
+            runtime.Invoke("TestCases.NeoFilterTest", filter, null);
+        var cases = Enumerable.Range(1, 25).Select(i => $"ReflectionTest{i:D2}")
+            .Concat(new[] { "TestPropertyIndexParametersInfo", "TestMethodParametersInfo" })
+            .Concat(Enumerable.Range(1, 45).Select(i => $"DelegateTest{i:D2}"));
+        foreach (string name in cases)
+        {
+            string owner = name.StartsWith("Delegate") ? "DelegateTest" : "ReflectionTest";
+            Console.WriteLine("Running " + name);
+            if (name == "DelegateTest17")
+            {
+                // The only output is the runtime identity hash of a new delegate.
+                var output = Console.Out;
+                using var capture = new StringWriter();
+                Console.SetOut(capture);
+                try { runtime.Invoke("TestCases." + owner, name, null); }
+                finally { Console.SetOut(output); }
+                Check(int.TryParse(capture.ToString(), out _), "Delegate hash");
+                continue;
+            }
+            try { Console.WriteLine(runtime.Invoke("TestCases." + owner, name, null)); }
+            catch (Exception failure) when (name == "DelegateTest26" || name == "DelegateTest27")
+            {
+                var cause = failure.GetBaseException();
+                Console.WriteLine($"Threw {cause.GetType().FullName} {cause.Message.Split('\n')[0]}");
+            }
+        }
+    }
+    finally { runtime.Dispose(); }
+    return;
+}
+
+if (args[0] == "--execute")
+{
+    var runtime = new ILRuntime.Runtime.Enviorment.AppDomain();
+    try
+    {
+        byte[] key = args.Length > 2 && args[2] != "--minimal" && args[2] != "-" ? File.ReadAllBytes(args[2]) : null;
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
+        using (var ilc = File.OpenRead(args[1])) runtime.LoadILC(ilc, key);
+        var loadTime = timer.Elapsed.TotalMilliseconds;
+        long loadBytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        timer.Restart();
+        object Invoke(string name, params object[] values) => runtime.Invoke("Example.Child", name, null, values);
+        Check((int)Invoke("Sum", 17, 25) == 42, "Sum");
+        double first = timer.Elapsed.TotalMilliseconds;
+        timer.Restart();
+        for (int i = 0; i < 1000; i++) Check((int)Invoke("Sum", i, 1) == i + 1, "Warm sum");
+        Console.WriteLine($"Sum passed, {new FileInfo(args[1]).Length} bytes, load {loadTime:F2} ms, allocated {loadBytes} B, first {first:F2} ms, warm {timer.Elapsed.TotalMilliseconds:F2} us/call");
+        ProtectionTests.CheckFile(args[1], key);
+        if (args.Length == 3 && args[2] == "--minimal") return;
+        Check((string)Invoke("NameOfField") == "Number", "String");
+        foreach (var pair in new[] { (0, 5), (1, 4), (2, 7), (3, 10), (4, -1) })
+            Check((int)Invoke("Select", pair.Item1) == pair.Item2, "Select " + pair.Item1);
+        object Data(string name, params object[] values) => runtime.Invoke("Example.Data", name, null, values);
+        Check((int)Data("Read", 2) == 29 && (int)Data("Read", 3) == 34, "FieldRVA / cctor");
+        Check((int)Data("Dispatch") == 9, "Virtual dispatch");
+        Check((int)Data("Counts") == 1111 && (int)Data("Counts") == 1212, "Closed generic initialization");
+        Check((int)Data("EnumValue", 17) == 17, "Enum argument");
+        try
+        {
+            runtime.Invoke("Example.Failing", "Read", null);
+            throw new Exception("Missing initializer failure");
+        }
+        catch (ILRuntime.Runtime.Intepreter.ILRuntimeException error)
+        {
+            Exception cause = error;
+            while (cause is ILRuntime.Runtime.Intepreter.ILRuntimeException wrapper) cause = wrapper.GetInnerException();
+            Check(cause is InvalidOperationException && cause.Message == "fixture initializer", error.ToString());
+        }
+        var reflected = runtime.GetType("Example.Data").ReflectionType;
+        var property = reflected.GetProperty("Property");
+        property.SetValue(null, 37);
+        Check((int)property.GetValue(null) == 37, "Property");
+        Check(((ObsoleteAttribute)reflected.GetCustomAttributes(typeof(ObsoleteAttribute), false).Single()).Message ==
+            "fixture attribute", "Attribute");
+        var secret = (ILRuntime.CLR.Method.ILMethod)runtime.GetType("Example.Data").GetMethod("Secret", 0);
+        var bodies = typeof(PrecompiledAssembly).Assembly.GetType("ILRuntime.Hybrid.NeoPatchBody")
+            .GetField("Bodies", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+        object[] lookup = { secret.Definition, null };
+        Check((bool)bodies.GetType().GetMethod("TryGetValue").Invoke(bodies, lookup), "Missing template");
+        var bindings = (object[])lookup[1].GetType().GetField("Bindings", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(lookup[1]);
+        Lazy<string> lazy = key == null ? null : bindings.OfType<Lazy<string>>().Single();
+        Check(lazy == null || !lazy.IsValueCreated, "Premature literal decryption");
+        Check((string)Data("Secret") == "uninvoked-literal-7ac8", "Lazy string");
+        Check(lazy == null || lazy.IsValueCreated && ReferenceEquals(lazy.Value, Data("Secret")), "Uncached literal");
+        if (args.Length == 4)
+        {
+            var host = Assembly.LoadFrom(args[3] + ".dll");
+            var type = host.GetType("HotfixAOT.PartialGenericPatch`1").MakeGenericType(typeof(int));
+            var receiver = Activator.CreateInstance(type, 7);
+            var describe = type.GetMethod("Describe").MakeGenericMethod(typeof(int));
+            Check((int)describe.Invoke(receiver, null) == 1, "Unpatched result");
+            ProtectionTests.CheckFile(args[3] + ".patch", key);
+            ProtectionTests.CheckBase(args[3] + ".patch", key, host);
+            AssemblyPatch patch;
+            using (var source = File.OpenRead(args[3] + ".patch")) patch = AssemblyPatch.LoadFromStream(source, key);
+            patch.PatchAssembly(host, runtime);
+            Check((int)describe.Invoke(receiver, null) == 11, "Patched result");
+            Check((int)Invoke("Sum", 4, 5) == 9, "ILC after patch");
+            Console.WriteLine("Patch passed");
+        }
+        Console.WriteLine("Execution passed");
+    }
+    finally { runtime.Dispose(); }
+    return;
+}
+
 var bytes = File.ReadAllBytes(args[1]);
 int mode = int.Parse(args[2]);
 PrecompiledAssembly Read(byte[] data) => PrecompiledAssembly.FromStream(new BinaryReader(new MemoryStream(data)));

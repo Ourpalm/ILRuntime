@@ -109,6 +109,7 @@ namespace ILRuntime
             finally { domain.Dispose(); }
 #endif
             output.MethodReferences = methods.ToArray();
+            if (output.Mode != 0) output.BuildMetadata(module);
             return output;
         }
 

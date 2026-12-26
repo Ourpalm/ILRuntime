@@ -27,6 +27,7 @@ namespace ILRuntime.Mono.Cecil.PE {
 		DataDirectory metadata;
 
 		uint table_heap_offset;
+		Action<string, int, byte []> visit_heap;
 
 		public ImageReader (Disposable<Stream> stream, string file_name)
 			: base (stream.value)
@@ -379,6 +380,8 @@ namespace ILRuntime.Mono.Cecil.PE {
 			var data = ReadHeapData (offset, size);
 
 			var name = ReadAlignedString (16);
+			if (visit_heap != null && (name == "#Blob" || name == "#Strings"))
+				visit_heap (name, checked ((int) (offset + section.PointerToRawData)), data);
 			switch (name) {
 			case "#~":
 			case "#-":
@@ -756,10 +759,11 @@ namespace ILRuntime.Mono.Cecil.PE {
 			}
 		}
 
-		public static Image ReadImage (Disposable<Stream> stream, string file_name)
+		public static Image ReadImage (Disposable<Stream> stream, string file_name, Action<string, int, byte []> visit = null)
 		{
 			try {
 				var reader = new ImageReader (stream, file_name);
+				reader.visit_heap = visit;
 				reader.ReadImage ();
 				return reader.image;
 			} catch (EndOfStreamException e) {

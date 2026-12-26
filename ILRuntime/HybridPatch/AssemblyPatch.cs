@@ -317,7 +317,14 @@ namespace ILRuntime.Hybrid
             {
                 bool isStatic = candidate is MethodDefinition definition ? definition.IsStatic : !candidate.HasThis;
                 bool hasExtraReceiver = isStatic != method.IsStatic && candidate.Parameters.Count == method.Parameters.Length + 1;
-                if (candidate.Name != method.Name || (candidate.Parameters.Count != method.Parameters.Length && !hasExtraReceiver))
+                if (candidate.Name != method.Name || candidate.GenericParameters.Count != method.GenericArity ||
+                    (candidate.Parameters.Count != method.Parameters.Length && !hasExtraReceiver))
+                    continue;
+                var expectedReturn = ResolveType(method.ReturnType, domain, declaringType);
+                var actualReturn = clrType == null
+                    ? ResolveType(TypeReferencePatchInfo.CreateRuntimeSignature(candidate.ReturnType), domain, declaringType)
+                    : BindDeclaringTypeArguments(candidate.ReturnType, genericType);
+                if (!expectedReturn.CheckTypeReferenceEqual(actualReturn))
                     continue;
 
                 if (genericArguments != null)
@@ -352,8 +359,7 @@ namespace ILRuntime.Hybrid
                         candidate.Parameters[i].ParameterType = actual;
                     }
 
-                    // Patch signatures record array elements but omit array rank and bounds.
-                    if (!expected.CheckTypeReferenceEqual(actual, ignoreArrayShape: clrType != null))
+                    if (!expected.CheckTypeReferenceEqual(actual))
                     {
                         matches = false;
                         break;
@@ -579,10 +585,12 @@ namespace ILRuntime.Hybrid
             applyMI.Invoke(null, new[] { (object)this , domain});
         }
 
-        public static AssemblyPatch LoadFromStream(Stream stream)
+        public static AssemblyPatch LoadFromStream(Stream stream) => LoadFromStream(stream, null);
+
+        public static AssemblyPatch LoadFromStream(Stream stream, byte[] metadataKey)
         {
             AssemblyPatch patch = new AssemblyPatch();
-            patch.patchInfo = AssemblyPatchInfo.FromStream(new BinaryReader(stream));
+            patch.patchInfo = AssemblyPatchInfo.FromStream(new BinaryReader(stream), metadataKey);
             patch.module = ModuleDefinition.CreateModule("HotfixModule", ModuleKind.Dll);
             return patch;
         }

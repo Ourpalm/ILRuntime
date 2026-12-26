@@ -1,0 +1,51 @@
+# ILC 运行时接入
+
+## 部署
+
+使用 [独立编译器](../ILRuntimeCompiler/README.md) 生成 ILRN v2。Neo 选 `Debug_Neo` 或 `Release_Neo`，预编译客户端选 `Debug_Neo_AOT` 或 `Release_Neo_AOT`。两种 AOT 配置定义 `ENABLE_NEO_MODE` 和 `ILRUNTIME_PRECOMPILED_ONLY`，执行原 IL 时会抛出异常。Legacy RegisterVM 选 `Debug` 或 `Release`，编译输入时传入 `--register`。Legacy StackVM 只保留编译和读写。
+
+Unity 源码工程需设置相同宏，加固另加 `ILRUNTIME_HARDENED` 并包含匹配的生成源码。使用项目文件构建时对应 `-p:ILRuntimeHardened=true`。仓库中的私有 Cecil 增加了外部元数据堆和特性枚举读取接口。统一使用 `Dependencies/netstandard2.0/ILRuntime.Mono.Cecil.dll`，避免 Unity 工程、宿主或插件加载旧副本。修改私有 Cecil 后运行以下命令。
+
+```powershell
+dotnet build Mono.Cecil/Mono.Cecil.csproj -c Release
+Copy-Item Mono.Cecil/bin/Release/netstandard2.0/ILRuntime.Mono.Cecil.dll Dependencies/netstandard2.0/ILRuntime.Mono.Cecil.dll
+```
+
+Unity 2022.3 的 IL2CPP 构建若使用预先生成的 ILRuntime.dll，构建运行时项目时还要加 `-p:ILRuntimeUnityIL2CPP=true`。该选项在编译 DLL 时定义 `ENABLE_IL2CPP`。直接将源码放入 Unity 工程时由 Unity 设置该宏。独立编译器和 PatchTool 仍按构建机配置生成。
+
+IL2CPP 会裁掉 netstandard 转发程序集。播放器按程序集身份解析业务类型，框架转发引用由 Unity 配置中的框架实现程序集解析。仅通过 ILC 反射或调用的宿主成员需显式保留，示例见 [link.xml](../ILRuntimeCompiler.Tests/UnitySmoke/Assets/link.xml)。示例对运行时和测试宿主使用全量保留，生产项目需要按实际裁剪设置重新验证。
+
+Unity 2022.3.62f3 的 C++ 生成器将矩形数组索引依次命名为 i 到 z，第 19 个索引生成非法标识符。启用 `ENABLE_IL2CPP` 后，Neo 对 19 至 32 维矩形数组的元素取引用会抛出 `NotSupportedException`。普通构建保持 CLR 原有的 32 维上限。
+
+## 运行
+
+```csharp
+var domain = new ILRuntime.Runtime.Enviorment.AppDomain();
+try
+{
+    // 按宿主实际情况注册 CLR 程序集、适配器、重定向和委托。
+    using (var library = File.OpenRead("Shared.ilc"))
+        domain.LoadILC(library);
+    using (var business = File.OpenRead("Game.ilc"))
+        domain.LoadILC(business);
+    var result = domain.Invoke("Game.Math", "Sum", null, 17, 25);
+}
+finally { domain.Dispose(); }
+```
+
+加固模式改为 `domain.LoadILC(stream, metadataKey)`，传入宿主管理的 32 字节密钥。每个流提供一个完整文件。业务依赖应先加载，外部 CLR 依赖可用 `AddReferenceAssembly` 登记。程序集身份包含版本、区域性及公钥标记。更新完整 ILC 时使用新运行域。已加载的 ILC 不接收增量补丁。Neo 可以在同一域内对已注入的宿主程序集使用 [HybridPatch](../PatchTool/README.md)。
+
+定义段附带由私有 Cecil 生成的内存模块。编译时将业务方法替换为局部变量签名和令牌清单，保留泛型上下文、布局、常量、FieldRVA、属性、事件和特性。加载器读取并清除清单，绑定以 MethodDefinition 为键的模板。业务调用不执行清单和原 IL。闭合方法分别缓存执行帧，异常区间的右端由绑定器从排他位置转为包含位置。Neo 静态构造沿用原有静态字段访问时机，单独调用不访问静态字段的方法可能不会触发初始化。
+
+## 加固格式与诊断
+
+所有整数以小端写入。文件头偏移 8 的指令集字段最高位标识加固，偏移 12 为段数。普通目录从偏移 16 开始，加固目录前多 16 字节编号表标识。每项 20 字节，依次为段号、偏移、存储长度、解码长度和保护方式。0 表示原始数据，1 表示结构密文，2 表示逐记录密文。寄存器指令直接使用生成编号，补丁指令也使用相同编号。
+
+按 [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) 使用 HKDF-SHA256，盐为 ASCII `ILRN-v2`，两个 info 分别为 `AES-256-CBC`、`HMAC-SHA256`，各派生 32 字节。文件尾是前面全部字节的 32 字节 HMAC。遵循 [Microsoft CBC 认证建议](https://learn.microsoft.com/en-us/dotnet/standard/security/vulnerabilities-cbc-mode)，先验证标签，再解密。每条密文前置独立随机 16 字节 IV，使用 PKCS7 填充。字符串采用 UTF-8，名称和 Cecil 的 #Strings 与 #Blob 记录按原始字节去重，正长度引入密文，负数是已写记录索引的按位取反。特性参数以 Cecil Blob 为解密单位。同一个 Blob 的多个参数一起解密。
+
+注册和绑定使用的名称可能在加载时解密。业务字面量由 `GetString` 在执行 `ldstr` 时取值并缓存。工具若显式访问 `PrecompiledAssembly.StringReferences` 会物化全部字面量。密钥、已解密内容和指令语义仍可能从客户端内存或发布产物中观察到。
+
+- `NotSupportedException` 时核对版本、文件种类、VM、加固宏和编号表。
+- `CryptographicException` 时核对元数据密钥、文件完整性及流边界。
+- `InvalidDataException` 或 `EndOfStreamException` 时检查目录、引用、操作数、重定位和文件截断。
+- `TypeLoadException` 或 `MissingMethodException` 时检查业务依赖、CLR 程序集身份、宿主绑定及裁剪设置。

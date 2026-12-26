@@ -1,3 +1,8 @@
+#if ILRUNTIME_HARDENED
+using RegisterCode = System.Int32;
+#else
+using RegisterCode = ILRuntime.Runtime.Intepreter.OpCodes.OpCodeREnum;
+#endif
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -39,7 +44,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
         internal const int ILHeapReceiver = int.MaxValue;
 
         [FieldOffset(0)]
-        public OpCodeREnum Code;
+        public RegisterCode Code;
         [FieldOffset(4)]
         public short Register1;
         // Neo mode: byte offsets in frame. Register1/2/3 reinterpreted as
@@ -141,7 +146,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
         }
 #endif
 
-        static bool IsStoreFieldOpcode(OpCodeREnum code)
+        static bool IsStoreFieldOpcode(RegisterCode code)
         {
             switch (code)
             {

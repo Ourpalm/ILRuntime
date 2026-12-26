@@ -2,6 +2,11 @@
 using ILRuntime.CLR.TypeSystem;
 using ILRuntime.CLR.Method;
 using ILRuntime.Runtime.Intepreter.OpCodes;
+#if ILRUNTIME_HARDENED
+using RegisterCode = System.Int32;
+#else
+using RegisterCode = ILRuntime.Runtime.Intepreter.OpCodes.OpCodeREnum;
+#endif
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -1294,7 +1299,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             op.DstOffset = (ushort)off1;
         }
 
-        static StackSlotInfo[] BuildParamInfosForBodylessILMethod(CLR.Method.ILMethod ilm, int pCnt, OpCodeREnum opCode, Enviorment.AppDomain domain)
+        static StackSlotInfo[] BuildParamInfosForBodylessILMethod(CLR.Method.ILMethod ilm, int pCnt, RegisterCode opCode, Enviorment.AppDomain domain)
         {
             // 用于接口方法（无 body）等场景：按签名手工分配 param slot 布局。
             // 运行时会解析成实现方法（同签名），layout 兼容；实现方法的 CompiledFrame.ParamInfos 应产出相同 offset/size。
@@ -1487,7 +1492,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             op.OperandOffset = (ushort)off3;
         }
 
-        static void WarnUnhandledNeoLoweringOpcode(OpCodeREnum code, bool handled)
+        static void WarnUnhandledNeoLoweringOpcode(RegisterCode code, bool handled)
         {
             // Do not throw during incremental steps because Prewarm compiles the whole assembly
         }

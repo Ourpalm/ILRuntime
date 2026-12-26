@@ -15,4 +15,7 @@
       <HintPath>../Dependencies/netstandard2.0/ILRuntime.Mono.Cecil.dll</HintPath>
     </Reference>
   </ItemGroup>
+  <PropertyGroup Condition="'$(ILRuntimeHardened)'=='true'">
+    <DefineConstants>$(DefineConstants);ILRUNTIME_HARDENED</DefineConstants>
+  </PropertyGroup>
 </Project>

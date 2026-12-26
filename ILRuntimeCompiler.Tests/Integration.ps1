@@ -1,0 +1,79 @@
+$ErrorActionPreference = 'Stop'
+Push-Location (Split-Path $PSScriptRoot)
+function Invoke-CheckedProgram([string]$binaryPath) {
+    & $binaryPath @args
+    if ($LASTEXITCODE) { throw "$binaryPath failed with $LASTEXITCODE" }
+}
+try {
+    $work = Join-Path $PSScriptRoot 'bin/Integration'
+    $folder = Join-Path $work 'Runtime/Intepreter/OpCodes'
+    New-Item -ItemType Directory -Path $folder -Force | Out-Null
+    $source = Join-Path $folder 'OpCodeREnum.Generated.cs'
+    $fixture = "$PSScriptRoot/Fixture/bin/Release/netstandard2.1/Fixture.dll"
+    $compiler = 'ILRuntimeCompiler/bin/Release_Neo/net8.0/ilrtc-neo.exe'
+    $tool = 'PatchTool/bin/Release_Neo/net8.0/PatchTool.exe'
+    $base = "$work/HotfixAOT"
+    foreach ($config in 'Release','Release_Patched') {
+        Invoke-CheckedProgram dotnet build HotfixAOT -c $config -f net8.0 '-clp:ErrorsOnly'
+    }
+    Invoke-CheckedProgram dotnet build "$PSScriptRoot/Fixture" -c Release '-clp:ErrorsOnly'
+    Invoke-CheckedProgram dotnet build "$PSScriptRoot/Caller" -c Release '-clp:ErrorsOnly'
+    Invoke-CheckedProgram dotnet build TestCases -c Release_Neo '-clp:ErrorsOnly'
+    Invoke-CheckedProgram dotnet build $PSScriptRoot -c Release_Neo '-clp:ErrorsOnly'
+    $hosts = 'ILRuntimeTestBase/bin/Release_Neo/netstandard2.1'
+    $cases = 'TestCases/bin/Release/netstandard2.1/TestCases.dll'
+    $baseline = Invoke-CheckedProgram "$PSScriptRoot/bin/Release_Neo/net8.0/ILRuntimeCompiler.Tests.exe" --compare $hosts $cases
+    foreach ($hardened in $false,$true) {
+        $build = @()
+        $options = @()
+        $key = '-'
+        if ($hardened) {
+            $key = "$work/metadata.key"
+            $psk = "$work/opcode.key"
+            foreach ($file in $key,$psk) {
+                [IO.File]::WriteAllBytes($file, [Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+            }
+            Invoke-CheckedProgram $compiler --generate-opcodes $work $psk
+            $hash = (Get-FileHash $source).Hash
+            Invoke-CheckedProgram $compiler --generate-opcodes $work $psk
+            if ($hash -ne (Get-FileHash $source).Hash) { throw 'Non-deterministic opcode map' }
+            $build = @('-p:ILRuntimeHardened=true', "-p:ILRuntimeOpcodeSource=$source")
+            $options = @('--metadata-key', $key)
+        }
+        foreach ($config in 'Debug_Neo_AOT','Release_Neo_AOT') {
+            Invoke-CheckedProgram dotnet build ILRuntime -c $config @build '-clp:ErrorsOnly'
+        }
+        Invoke-CheckedProgram dotnet build PatchTool -f net8.0 -c Release_Neo @build '-clp:ErrorsOnly'
+        Invoke-CheckedProgram $tool -i -h "$base.hash" -o "$base.dll" HotfixAOT/bin/Release/net8.0/HotfixAOT.dll
+        Invoke-CheckedProgram $tool -p @options -o "$base.patch" "$base.hash" HotfixAOT/bin/Release_Patched/net8.0/HotfixAOT.dll
+        foreach ($config in 'Release','Release_Neo') {
+            $client = if ($config -eq 'Release') { 'Release' } else { 'Release_Neo_AOT' }
+            Invoke-CheckedProgram dotnet build ILRuntimeCompiler -c $config @build '-clp:ErrorsOnly'
+            Invoke-CheckedProgram dotnet build $PSScriptRoot -c $client @build '-clp:ErrorsOnly'
+            $test = "$PSScriptRoot/bin/$client/net8.0/ILRuntimeCompiler.Tests.exe"
+            $output = "$work/$config-$hardened.ilc"
+            if ($config -eq 'Release') {
+                Invoke-CheckedProgram ILRuntimeCompiler/bin/Release/net8.0/ilrtc.exe $fixture --register @options -o $output
+                Invoke-CheckedProgram $test --execute $output $key
+            } else {
+                Invoke-CheckedProgram $compiler $fixture @options -o $output
+                Invoke-CheckedProgram $test --execute $output $key $base
+                foreach ($assembly in 'Minimal','Caller') {
+                    Invoke-CheckedProgram $compiler "$PSScriptRoot/Caller/bin/Release/netstandard2.1/$assembly.dll" @options -o "$work/$assembly.ilc"
+                }
+                Invoke-CheckedProgram $test --cross "$work/Minimal.ilc" "$work/Caller.ilc" $key
+                Invoke-CheckedProgram $compiler $cases @options -o "$work/TestCases.ilc"
+                $keyArg = @()
+                if ($hardened) { $keyArg += $key }
+                $actual = Invoke-CheckedProgram $test --compare $hosts "$work/TestCases.ilc" @keyArg
+                if (($actual -join "`n") -cne ($baseline -join "`n")) {
+                    Compare-Object $baseline $actual -CaseSensitive -SyncWindow 2
+                    throw 'DLL and ILC results differ'
+                }
+                Write-Output '72 reflection and delegate comparisons and 5 Neo exception filter tests passed'
+            }
+        }
+    }
+} finally {
+    Pop-Location
+}

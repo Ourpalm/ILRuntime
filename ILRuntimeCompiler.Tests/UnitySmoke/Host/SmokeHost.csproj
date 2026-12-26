@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <Optimize>true</Optimize>
+    <DefineConstants Condition="'$(Configuration)'=='Patched'">PATCHED</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="ILRuntime" HintPath="../../../ILRuntime/bin/Release_Neo_AOT/netstandard2.1/ILRuntime.dll" />
+  </ItemGroup>
+</Project>

@@ -1,3 +1,8 @@
+#if ILRUNTIME_HARDENED
+using RegisterCode = System.Int32;
+#else
+using RegisterCode = ILRuntime.Runtime.Intepreter.OpCodes.OpCodeREnum;
+#endif
 #if ENABLE_NEO_MODE
 using System;
 using System.Collections.Generic;
@@ -66,7 +71,7 @@ namespace ILRuntime.Runtime.Intepreter
         // Typed ldelem reaches this only when the array's CLR storage is not the
         // ordinary primitive array for its opcode (for example, an enum array).
         void LoadNeoTypedArraySlow(AutoList mStack, int objectIndex, int index,
-            OpCodeREnum code, byte* dst)
+            RegisterCode code, byte* dst)
         {
             Array array = GetNeoArray(mStack, objectIndex);
             CheckNeoArrayIndex(array, index);
@@ -113,7 +118,7 @@ namespace ILRuntime.Runtime.Intepreter
                 array.SetValue(ReadNeoPrimitive(frameBase + ip->OperandOffset, GetClrArrayElementType(array)), index);
         }
 
-        void LoadNeoArrayIndirect(Array array, int index, OpCodeREnum code,
+        void LoadNeoArrayIndirect(Array array, int index, RegisterCode code,
             byte* dst, AutoList mStack, int refIndex)
         {
             object value = array.GetValue(index);
@@ -149,7 +154,7 @@ namespace ILRuntime.Runtime.Intepreter
             return array.GetType().GetElementType().ToNeoCLRReference(value);
         }
 
-        void StoreNeoArrayIndirect(Array array, int index, OpCodeREnum code,
+        void StoreNeoArrayIndirect(Array array, int index, RegisterCode code,
             byte* src, AutoList mStack)
         {
             object value;
@@ -1267,7 +1272,7 @@ namespace ILRuntime.Runtime.Intepreter
                         debugAddress.Value = insOffset;
                         AppDomain.DebugService.CheckShouldBreak(method, this, insOffset);
 #endif
-                        OpCodeREnum code = ip->Code;
+                        RegisterCode code = ip->Code;
                         switch (code)
                         {
                             case OpCodeREnum.PinScope:

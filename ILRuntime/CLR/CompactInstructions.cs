@@ -1,3 +1,8 @@
+#if ILRUNTIME_HARDENED
+using RegisterCode = System.Int32;
+#else
+using RegisterCode = ILRuntime.Runtime.Intepreter.OpCodes.OpCodeREnum;
+#endif
 using System.IO;
 using System.Runtime.CompilerServices;
 using ILRuntime.Runtime.Intepreter.OpCodes;
@@ -83,7 +88,7 @@ namespace ILRuntime
         {
             int header = reader.ReadUInt16();
             return new OpCodeR {
-                Code = (OpCodeREnum)(header & CodeMask),
+                Code = (RegisterCode)(header & CodeMask),
                 Register1 = checked((short)ReadValue(reader, header, 0)),
                 Register2 = checked((short)ReadValue(reader, header, 1)),
                 Register3 = checked((short)ReadValue(reader, header, 2)),

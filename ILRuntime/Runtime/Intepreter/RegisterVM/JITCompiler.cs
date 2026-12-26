@@ -123,7 +123,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         public StackSlotInfo[] LocalInfos;
         public int TotalStructSize;
         public int TotalRefSize;
-#if ENABLE_NEO_MODE
+#if !ENABLE_NEO_MODE
+        public CLR.Method.ExceptionHandler[] TemplateHandlers;
+#else
         public NeoCallParamMap[] NeoCallParams;
 #if DEBUG
         public int MaxOutgoingBytes;
@@ -1201,7 +1203,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #if ENABLE_NEO_MODE
             ILType unboxResult = null;
 #endif
-            op.Code = (OpCodeREnum)code.Code;
+            op.Code = RegisterOpcodes.FromCecil(code.Code);
             bool hasRet;
             switch (code.Code)
             {
@@ -2027,24 +2029,36 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 block.NeedLoadConstantElimination = Optimizer.IsLoadConstant(op.Code);
         }
 
+        IMethod ResolveCallTarget(OpCodeR op, object token, out bool invalidToken)
+        {
+            // A newobj requires a result even though the resolver elides object::.ctor on an existing receiver.
+            if (op.Code == OpCodeREnum.Newobj && token is MethodReference constructor && constructor.Name == ".ctor" &&
+                constructor.DeclaringType.MetadataType == MetadataType.Object && constructor.Parameters.Count == 0)
+            {
+                var target = appdomain.ObjectType.GetConstructor(new List<IType>());
+                appdomain.CacheMethod(target);
+                invalidToken = true;
+                return target;
+            }
+            return appdomain.GetMethod(token, declaringType, method, out invalidToken);
+        }
+
+        IMethod ResolveTemplateCall(ref OpCodeR op, object token)
+        {
+            var target = ResolveCallTarget(op, token, out bool invalid);
+            if (target == null) throw new MissingMethodException(token.ToString());
+            op.Operand2 = invalid ? target.GetHashCode() : token.GetHashCode();
+            if (op.Code == OpCodeREnum.Callvirt && target is ILMethod il && !il.Definition.IsAbstract &&
+                !il.Definition.IsVirtual && !il.DeclearingType.IsInterface)
+                op.Code = OpCodeREnum.Call;
+            return target;
+        }
+
         int InitializeFunctionParam(ref OpCodes.OpCodeR op, object token, out bool hasReturn, out bool canInline, out IMethod m, out ILMethod toInline, out bool isILMethod)
         {
             bool invalidToken;
             int pCnt = 0;
-#if ENABLE_NEO_MODE
-            // The shared resolver elides calls to object::.ctor on an existing
-            // receiver. A newobj still needs a real allocation and a result slot.
-            var constructor = token as MethodReference;
-            if (op.Code == OpCodeREnum.Newobj && constructor != null && constructor.Name == ".ctor" &&
-                constructor.DeclaringType.MetadataType == MetadataType.Object && constructor.Parameters.Count == 0)
-            {
-                m = appdomain.ObjectType.GetConstructor(new List<IType>());
-                appdomain.CacheMethod(m);
-                invalidToken = true;
-            }
-            else
-#endif
-            m = appdomain.GetMethod(token, declaringType, method, out invalidToken);
+            m = ResolveCallTarget(op, token, out invalidToken);
             toInline = null;
             canInline = false;
             op.Register2 = -1;

@@ -1,3 +1,8 @@
+#if ILRUNTIME_HARDENED
+using RegisterCode = System.Int32;
+#else
+using RegisterCode = ILRuntime.Runtime.Intepreter.OpCodes.OpCodeREnum;
+#endif
 #if ENABLE_NEO_MODE
 using System;
 using System.Runtime.CompilerServices;
@@ -156,7 +161,7 @@ namespace ILRuntime.Runtime.Intepreter
             }
         }
 
-        bool TryCopyNeoValueAtAddresses(OpCodeREnum code, OpCodeR* op, NeoValueLayout layout,
+        bool TryCopyNeoValueAtAddresses(RegisterCode code, OpCodeR* op, NeoValueLayout layout,
             byte* frame, int frameRefBase, AutoList refs)
         {
             byte* sourceSlot = frame + op->SrcOffset;

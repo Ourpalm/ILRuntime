@@ -1,0 +1,88 @@
+using System;
+using System.IO;
+using System.Reflection;
+using System.Security.Cryptography;
+#if UNITY_2022_3_OR_NEWER
+using UnityEngine;
+#endif
+using ILRuntime.Hybrid;
+
+public static class SmokeRunner
+{
+#if UNITY_2022_3_OR_NEWER
+    [RuntimeInitializeOnLoadMethod]
+    static void Run()
+    {
+        try
+        {
+            Verify(Application.streamingAssetsPath);
+            Debug.Log("ILRN PLAYER PASSED");
+            Application.Quit(0);
+        }
+        catch (Exception failure)
+        {
+            Debug.LogException(failure);
+            Application.Quit(1);
+        }
+    }
+#else
+    public static void Main(string[] args)
+    {
+        Verify(args[0]);
+        Console.WriteLine("ILRN MONO PASSED");
+    }
+#endif
+
+    static Lazy<string> SecretLiteral(ILRuntime.Runtime.Enviorment.AppDomain domain)
+    {
+        var method = (ILRuntime.CLR.Method.ILMethod)domain.GetType("Example.Data").GetMethod("Secret", 0);
+        var templateType = typeof(AssemblyPatch).Assembly.GetType("ILRuntime.Hybrid.NeoPatchBody", true);
+        var bodies = templateType.GetField("Bodies", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+        object[] lookup = { method.Definition, null };
+        if (!(bool)bodies.GetType().GetMethod("TryGetValue").Invoke(bodies, lookup))
+            throw new Exception("Missing template");
+        var bindings = (object[])templateType.GetField("Bindings", BindingFlags.NonPublic | BindingFlags.Instance)
+            .GetValue(lookup[1]);
+        return (Lazy<string>)Array.Find(bindings, value => value is Lazy<string>)
+            ?? throw new Exception("Missing encrypted literal");
+    }
+
+    static void Verify(string root)
+    {
+        var domain = new ILRuntime.Runtime.Enviorment.AppDomain();
+        try
+        {
+            byte[] key = File.ReadAllBytes(Path.Combine(root, "test.bytes"));
+            var path = Path.Combine(root, "fixture.ilc");
+            var wrong = (byte[])key.Clone();
+            wrong[0] ^= 1;
+            try
+            {
+                using (var stream = File.OpenRead(path)) domain.LoadILC(stream, wrong);
+                throw new Exception("Wrong key accepted");
+            }
+            catch (CryptographicException)
+            {
+                Console.WriteLine("Rejected invalid metadata key");
+            }
+            using (var stream = File.OpenRead(path)) domain.LoadILC(stream, key);
+            object Call(string method, params object[] args) => domain.Invoke("Example.Data", method, null, args);
+            if ((int)Call("Read", 2) != 29 || (int)Call("Read", 3) != 34) throw new Exception("FieldRVA");
+            var reflected = domain.GetType("Example.Data").ReflectionType;
+            var attr = (ObsoleteAttribute)reflected.GetCustomAttributes(typeof(ObsoleteAttribute), false)[0];
+            if (attr.Message != "fixture attribute") throw new Exception("Metadata");
+            var literal = SecretLiteral(domain);
+            if (literal.IsValueCreated) throw new Exception("Premature literal decryption");
+            if ((string)Call("Secret") != "uninvoked-literal-7ac8" || !literal.IsValueCreated ||
+                !ReferenceEquals(literal.Value, Call("Secret")))
+                throw new Exception("Literal");
+            if (Probe.Add(2, 3) != 5) throw new Exception("Original host");
+            AssemblyPatch patch;
+            using (var stream = File.OpenRead(Path.Combine(root, "host.patch")))
+                patch = AssemblyPatch.LoadFromStream(stream, key);
+            patch.PatchAssembly(typeof(Probe).Assembly, domain);
+            if (Probe.Add(2, 3) != 6 || (int)Call("Counts") != 1111) throw new Exception("Mixed execution");
+        }
+        finally { domain.Dispose(); }
+    }
+}

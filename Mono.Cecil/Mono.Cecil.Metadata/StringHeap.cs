@@ -16,6 +16,8 @@ namespace ILRuntime.Mono.Cecil.Metadata {
 
 	class StringHeap : Heap {
 
+		internal Func<uint, string> ExternalReader;
+
 		readonly Dictionary<uint, string> strings = new Dictionary<uint, string> ();
 
 		public StringHeap (byte [] data)
@@ -35,7 +37,7 @@ namespace ILRuntime.Mono.Cecil.Metadata {
 			if (index > data.Length - 1)
 				return string.Empty;
 
-			@string = ReadStringAt (index);
+			@string = ExternalReader == null ? ReadStringAt (index) : ExternalReader (index);
 			if (@string.Length != 0)
 				strings.Add (index, @string);
 

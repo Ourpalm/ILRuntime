@@ -1,3 +1,8 @@
+#if ILRUNTIME_HARDENED
+using RegisterCode = System.Int32;
+#else
+using RegisterCode = ILRuntime.Runtime.Intepreter.OpCodes.OpCodeREnum;
+#endif
 #if ENABLE_NEO_MODE
 using ILRuntime.CLR.Method;
 using ILRuntime.CLR.TypeSystem;
@@ -139,11 +144,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             op.Operand4 |= (int)kind;
         }
 
-        OpCodeREnum GetLdfldCodeForType(IType fieldType)
+        RegisterCode GetLdfldCodeForType(IType fieldType)
         {
             if (fieldType is ILType && fieldType.IsEnum)
                 fieldType = ((ILType)fieldType).FieldTypes[0];
-            OpCodeREnum res = OpCodeREnum.Ldfld_Ref;
+            RegisterCode res = OpCodeREnum.Ldfld_Ref;
             if (fieldType.IsPrimitive)
             {
                 if (fieldType == appdomain.IntType)
@@ -216,11 +221,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
             return res;
         }
-        OpCodeREnum GetStfldCodeForType(IType fieldType)
+        RegisterCode GetStfldCodeForType(IType fieldType)
         {
             if (fieldType is ILType && fieldType.IsEnum)
                 fieldType = ((ILType)fieldType).FieldTypes[0];
-            OpCodeREnum res = OpCodeREnum.Stfld_Ref;
+            RegisterCode res = OpCodeREnum.Stfld_Ref;
             if (fieldType.IsPrimitive)
             {
                 if (fieldType == appdomain.IntType)

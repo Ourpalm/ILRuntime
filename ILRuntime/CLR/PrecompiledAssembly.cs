@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text;
+using ILRuntime.Runtime.Intepreter.OpCodes;
 
 using ILRuntime.Hybrid;
 
@@ -10,14 +11,21 @@ namespace ILRuntime
     public partial class PrecompiledAssembly
     {
         const uint Magic = 0x4e524c49;
-        const ushort Version = 1;
+        const ushort Version = 2;
 #if ENABLE_NEO_MODE
         public byte Mode { get; private set; } = 2;
 #else
         public byte Mode { get; internal set; }
 #endif
         enum Section : byte { Identity, Types, Methods, Fields, Strings, Branches, Definitions, Instructions, Patch }
-        const int HeaderSize = 16, EntrySize = 20;
+        const int EntrySize = 20;
+#if ILRUNTIME_HARDENED
+        const int HeaderSize = 32;
+        const uint ProtectionFlag = 0x80000000;
+#else
+        const int HeaderSize = 16;
+        const uint ProtectionFlag = 0;
+#endif
         internal PrecompiledAssembly() { }
 
         public PrecompiledAssembly(string name, TypePatchInfo[] types, TypeReferencePatchInfo[] typeReferences,
@@ -38,7 +46,15 @@ namespace ILRuntime
         public TypeReferencePatchInfo[] TypeReferences { get; internal set; }
         public MethodReferencePatchInfo[] MethodReferences { get; internal set; }
         public FieldReferencePatchInfo[] FieldReferences { get; internal set; }
-        public string[] StringReferences { get; internal set; }
+        string[] strings;
+        Lazy<string>[] literals;
+        public string[] StringReferences
+        {
+            get => literals == null ? strings : Array.ConvertAll(literals, item => item.Value);
+            internal set => strings = value;
+        }
+        internal int StringCount => literals == null ? strings.Length : literals.Length;
+        internal object Literal(int index) => literals == null ? (object)strings[index] : literals[index];
         public int[][] JumpTables { get; internal set; }
         internal bool HasDefinitionMetadata { get; set; }
         internal bool UsesMetadataPools { get; set; }
@@ -65,38 +81,56 @@ namespace ILRuntime
             return items;
         }
 
-        public void WriteToStream(BinaryWriter output)
+        public void WriteToStream(BinaryWriter output) => WriteToStream(output, null);
+
+        public void WriteToStream(BinaryWriter output, byte[] metadataKey)
         {
+            var protection = IlcProtection.Create(metadataKey);
+            if (protection != null && Mode == 0) throw new NotSupportedException("Protected ILRN requires register VM");
             Validate();
             var patch = this as AssemblyPatchInfo;
             int count = (int)Section.Patch + (patch == null ? 0 : 1);
             using var data = new MemoryStream();
-            using BinaryWriter w = UsesMetadataPools ? new PooledMetadataWriter(data) : new BinaryWriter(data, Encoding.UTF8, true);
+            using BinaryWriter w = UsesMetadataPools ? new PooledMetadataWriter(data, protection) : new MetadataWriter(data, protection);
             w.Write(Magic);
             w.Write(Version);
             w.Write(Mode);
             w.Write((byte)(patch != null ? FileKind.Patch : UsesMetadataPools ? FileKind.PooledAssembly : FileKind.Assembly));
-            w.Write(Mode == 1 ? 1u : 0u); // old Neo used (1, 0)
+            w.Write(ProtectionFlag | (Mode == 1 ? 1u : 0u));
             w.Write(count);
+#if ILRUNTIME_HARDENED
+            w.Write(OpCodeREnum.TableId);
+#endif
             data.Position = HeaderSize + count * EntrySize;
             void Emit(Section kind, Action write)
             {
                 int offset = checked((int)data.Position);
                 write();
+                int decoded = checked((int)data.Position - offset);
+                if (protection != null && kind != Section.Instructions && kind != Section.Strings)
+                {
+                    var cipher = protection.Encrypt(data.GetBuffer(), offset, decoded);
+                    data.Position = offset;
+                    w.Write(cipher);
+                }
                 int end = checked((int)data.Position);
                 data.Position = HeaderSize + (int)kind * EntrySize;
                 w.Write((int)kind);
                 w.Write(offset);
                 w.Write(end - offset);
-                w.Write(end - offset); // decoded length
-                w.Write(0u); // protection descriptor ID
+                w.Write(decoded);
+                w.Write(Descriptor(kind));
                 data.Position = end;
             }
             Emit(Section.Identity, () => w.Write(Name));
             Emit(Section.Types, () => WriteTable(w, TypeReferences, x => x.WriteToStream(w)));
             Emit(Section.Methods, () => WriteTable(w, MethodReferences, x => x.WriteToStream(w)));
             Emit(Section.Fields, () => WriteTable(w, FieldReferences, x => x.WriteToStream(w)));
-            Emit(Section.Strings, () => WriteTable(w, StringReferences, w.Write));
+            Emit(Section.Strings, () =>
+            {
+                if (protection == null) WriteTable(w, StringReferences, w.Write);
+                else WriteTable(w, StringReferences, value => protection.WriteString(w, value));
+            });
             Emit(Section.Branches, () => WriteTable(w, JumpTables, x => WriteTable(w, x, w.Write)));
             using var code = new MemoryStream();
             using var bodies = new BinaryWriter(code);
@@ -105,6 +139,10 @@ namespace ILRuntime
                 WriteTable(w, Types, x => x.WriteToStream(w, bodies));
                 if (HasDefinitionMetadata)
                     foreach (var type in Types) type.WriteMetadata(w);
+                if (UsesMetadataPools && Mode != 0)
+                {
+                    WriteMetadataImage(w, protection);
+                }
             });
             Emit(Section.Instructions, () => code.WriteTo(data));
             if (patch != null)
@@ -125,12 +163,29 @@ namespace ILRuntime
                     }
                 });
             output.Write(data.GetBuffer(), 0, checked((int)data.Length));
+            if (protection != null) output.Write(protection.Authenticate(data.GetBuffer(), checked((int)data.Length)));
         }
 
-        public static PrecompiledAssembly FromStream(BinaryReader input)
+        static uint Descriptor(Section kind) => ProtectionFlag == 0 || kind == Section.Instructions ? 0u :
+            kind == Section.Strings ? 2u : 1u;
+
+        public static PrecompiledAssembly FromStream(BinaryReader input) => FromStream(input, null);
+
+        public static PrecompiledAssembly FromStream(BinaryReader input, byte[] metadataKey)
+        {
+            var protection = IlcProtection.Create(metadataKey);
+            if (protection == null) return Parse(input, null);
+            using var verified = protection.Verify(input);
+            using var reader = new BinaryReader(verified);
+            var result = Parse(reader, protection);
+            if (verified.Position != verified.Length) throw new InvalidDataException("Trailing ILRN data");
+            return result;
+        }
+
+        static PrecompiledAssembly Parse(BinaryReader input, IlcProtection protection)
         {
             if (input.ReadUInt32() != Magic || input.ReadUInt16() != Version)
-                throw new NotSupportedException("Expected ILRN v1");
+                throw new NotSupportedException("Expected ILRN v2");
             byte mode = input.ReadByte();
 #if ENABLE_NEO_MODE
             if (mode != 2) throw new NotSupportedException("Expected Neo ILRN");
@@ -141,12 +196,17 @@ namespace ILRuntime
             if (kind > FileKind.PooledAssembly) throw new InvalidDataException("Invalid ILRN file kind");
             bool patch = kind == FileKind.Patch;
             var pools = kind == FileKind.PooledAssembly ? new MetadataPools() : null;
-            if (input.ReadUInt32() != (mode == 1 ? 1u : 0u)) throw new NotSupportedException("Unknown instruction set");
+            if (input.ReadUInt32() != (ProtectionFlag | (mode == 1 ? 1u : 0u))) throw new NotSupportedException("Unknown instruction set");
             if (patch && mode == 1) throw new NotSupportedException("Legacy RegisterVM patches are not supported");
             int count = input.ReadInt32();
             if (count != (int)Section.Patch + (patch ? 1 : 0))
                 throw new InvalidDataException("Invalid ILRN directory");
+#if ILRUNTIME_HARDENED
+            if (mode == 0 || !input.ReadBytes(16).AsSpan().SequenceEqual(OpCodeREnum.TableId))
+                throw new NotSupportedException("ILRN opcode table or target mismatch");
+#endif
             int offset = HeaderSize + count * EntrySize;
+            var decodedLengths = new int[count];
             var lengths = new int[count];
             for (int i = 0; i < count; i++)
             {
@@ -154,8 +214,10 @@ namespace ILRuntime
                     throw new InvalidDataException("Invalid ILRN section offset");
                 int length = input.ReadInt32();
                 int decoded = input.ReadInt32();
-                if (input.ReadUInt32() != 0) throw new NotSupportedException("Unknown section protection");
-                if (length < 0 || decoded != length) throw new InvalidDataException("Invalid ILRN length");
+                if (input.ReadUInt32() != Descriptor((Section)i)) throw new NotSupportedException("Unknown section protection");
+                decodedLengths[i] = decoded;
+                long expected = Descriptor((Section)i) == 1 ? 32L + decoded / 16 * 16 : decoded;
+                if (decoded < 0 || length != expected) throw new InvalidDataException("Invalid ILRN length");
                 lengths[i] = length;
                 offset = checked(offset + length);
             }
@@ -166,9 +228,11 @@ namespace ILRuntime
                     throw new EndOfStreamException();
                 var bytes = input.ReadBytes(length);
                 if (bytes.Length != length) throw new EndOfStreamException();
+                if (Descriptor(kind) == 1) bytes = protection.Decrypt(bytes);
+                if (bytes.Length != decodedLengths[(int)kind]) throw new InvalidDataException("Invalid decoded length");
                 var section = new MemoryStream(bytes, false);
                 return pools != null && kind != Section.Instructions
-                    ? new PooledMetadataReader(section, pools) : new BinaryReader(section);
+                    ? new PooledMetadataReader(section, pools, protection) : new MetadataReader(section, protection);
             }
             void Finish(BinaryReader reader)
             {
@@ -189,7 +253,8 @@ namespace ILRuntime
             result.TypeReferences = Read(Section.Types, r => ReadTable(r, TypeReferencePatchInfo.FromStream));
             result.MethodReferences = Read(Section.Methods, r => ReadTable(r, MethodReferencePatchInfo.FromStream));
             result.FieldReferences = Read(Section.Fields, r => ReadTable(r, FieldReferencePatchInfo.FromStream));
-            result.StringReferences = Read(Section.Strings, r => ReadTable(r, x => x.ReadString()));
+            if (protection == null) result.StringReferences = Read(Section.Strings, r => ReadTable(r, x => x.ReadString()));
+            else result.literals = Read(Section.Strings, r => ReadTable(r, protection.ReadString));
             result.JumpTables = Read(Section.Branches, r => ReadTable(r, x => ReadTable(x, y => y.ReadInt32())));
             using var defs = Open(Section.Definitions);
             using var code = Open(Section.Instructions);
@@ -198,6 +263,13 @@ namespace ILRuntime
             {
                 result.HasDefinitionMetadata = true;
                 foreach (var type in result.Types) type.ReadMetadata(defs);
+            }
+            if (pools != null && mode != 0)
+            {
+                if (protection != null) result.heaps = ExternalHeaps.Read(defs, protection);
+                int length = Count(defs);
+                result.Metadata = defs.ReadBytes(length);
+                if (length == 0 || result.Metadata.Length != length) throw new InvalidDataException("Invalid metadata image");
             }
             Finish(defs);
             Finish(code);

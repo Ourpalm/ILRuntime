@@ -5,10 +5,16 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="Fixture/**/*.cs" />
+    <Compile Remove="Fixture/**/*.cs;Minimal/**/*.cs;Caller/**/*.cs;UnitySmoke/**/*.cs" />
     <ProjectReference Include="../ILRuntime/ILRuntime.csproj" />
+    <Reference Include="ILRuntime.Mono.Cecil.Pdb">
+      <HintPath>../Dependencies/netstandard2.0/ILRuntime.Mono.Cecil.Pdb.dll</HintPath>
+    </Reference>
     <Reference Include="ILRuntime.Mono.Cecil">
       <HintPath>../Dependencies/netstandard2.0/ILRuntime.Mono.Cecil.dll</HintPath>
     </Reference>
   </ItemGroup>
+  <PropertyGroup Condition="'$(ILRuntimeHardened)'=='true'">
+    <DefineConstants>$(DefineConstants);ILRUNTIME_HARDENED</DefineConstants>
+  </PropertyGroup>
 </Project>

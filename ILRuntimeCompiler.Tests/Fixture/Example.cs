@@ -12,6 +12,44 @@ namespace Example
     {
         public static string Describe(object value) => value.ToString();
     }
+    public enum Flavor { Lime = 11, Plum = 17 }
+
+    public static class Counter<T>
+    {
+        static int value;
+        static Counter() { value = 10; }
+        public static int Next() => ++value;
+    }
+
+    public static class Failing
+    {
+        public static int Value;
+        static Failing() { throw new InvalidOperationException("fixture initializer"); }
+        public static int Read() => Value;
+    }
+
+    [Obsolete("fixture attribute")]
+    public static class Data
+    {
+        public static readonly int[] Values = { 4, 8, 15, 16, 23, 42 };
+        public static int Runs;
+        public static int Property { get; set; }
+        static Data() { Runs++; }
+        public static int Read(int index = 2)
+        {
+            var local = new int[] { 7, 11, 13, 17, 19 };
+            return Values[index] + local[index] + Runs;
+        }
+        public static string Secret() => "uninvoked-literal-7ac8";
+        public static int Counts() => Counter<int>.Next() * 100 + Counter<string>.Next();
+        public static int EnumValue(Flavor value) => (int)value;
+        public static int Dispatch()
+        {
+            IValue child = new Child { Number = 9 };
+            return child.Value();
+        }
+    }
+
     public interface IValue { int Value(); }
     public class Parent { public virtual int Value() => 3; }
     public sealed class Child : Parent, IValue

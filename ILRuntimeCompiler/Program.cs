@@ -10,15 +10,28 @@ const string usage = "ilrtc.exe input.dll [--register] [-o output.ilc] [-r direc
 #endif
 try
 {
+#if !ILRUNTIME_HARDENED
+    if (args.Length == 3 && args[0] == "--generate-opcodes")
+    {
+        OpcodeGenerator.Generate(args[1], File.ReadAllBytes(args[2]));
+        return 0;
+    }
+#endif
     if (args.Length == 1 && args[0] == "--help")
     {
         Console.WriteLine(usage);
+#if ILRUNTIME_HARDENED
+        Console.WriteLine("Required: --metadata-key <32-byte key file>");
+#else
+        Console.WriteLine("Generate a build-specific opcode map: --generate-opcodes <ILRuntime directory> <32-byte PSK file>");
+#endif
         return 0;
     }
     string input = null, output = null;
 #if !ENABLE_NEO_MODE
     bool register = false;
 #endif
+    byte[] metadataKey = null;
     using var resolver = new DefaultAssemblyResolver();
     for (int i = 0; i < args.Length; i++)
     {
@@ -29,6 +42,9 @@ try
                 register = true;
                 break;
 #endif
+            case "--metadata-key" when metadataKey == null && i + 1 < args.Length:
+                metadataKey = File.ReadAllBytes(args[++i]);
+                break;
             case "-o" when output == null && i + 1 < args.Length:
                 output = args[++i];
                 break;
@@ -66,7 +82,7 @@ try
 #endif
     using var data = new MemoryStream();
     using var writer = new BinaryWriter(data);
-    assembly.WriteToStream(writer);
+    assembly.WriteToStream(writer, metadataKey);
     File.WriteAllBytes(output, data.ToArray());
     Console.WriteLine($"{output}: Mode={assembly.Mode}, {assembly.Types.Length} types, {data.Length} bytes");
     return 0;

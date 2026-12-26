@@ -5,3 +5,4 @@ obj/
 .vs
 docs/source/package-lock.json
 Debugging/VSCode/VSCodeExtension/yarn.lock
+/ILRuntime/Runtime/Intepreter/OpCodes/OpCodeREnum.Generated.cs

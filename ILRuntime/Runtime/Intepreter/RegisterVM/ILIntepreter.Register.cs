@@ -1,3 +1,8 @@
+#if ILRUNTIME_HARDENED
+using RegisterCode = System.Int32;
+#else
+using RegisterCode = ILRuntime.Runtime.Intepreter.OpCodes.OpCodeREnum;
+#endif
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -204,7 +209,7 @@ namespace ILRuntime.Runtime.Intepreter
             fixed (OpCodeR* ptr = body)
             {
                 OpCodeR* ip = ptr;
-                OpCodeREnum code = ip->Code;
+                RegisterCode code = ip->Code;
                 bool returned = false;
                 while (!returned)
                 {
@@ -221,6 +226,9 @@ namespace ILRuntime.Runtime.Intepreter
 
                         switch (code)
                         {
+                            case OpCodeREnum.EnterCatch:
+                                // HandleException already populated the catch register.
+                                break;
                             #region Arguments and Local Variable
                             /*case OpCodeREnum.Ldarg:
                             case OpCodeREnum.Ldarg_S:

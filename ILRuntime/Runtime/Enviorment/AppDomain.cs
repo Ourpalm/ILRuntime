@@ -57,7 +57,7 @@ namespace ILRuntime.Runtime.Enviorment
         public string TypeName;
         public string[] MethodNames;
     }
-    public class AppDomain
+    public partial class AppDomain
     {
 #if ENABLE_NEO_MODE
         readonly HashSet<Type> interfacesSupportingILDispatch = new HashSet<Type>
@@ -1547,6 +1547,8 @@ namespace ILRuntime.Runtime.Enviorment
             {
                 throw new NotImplementedException();
             }
+            if (genericDefinition == null && scope != null && module?.AssemblyResolver is IlcResolver)
+                genericDefinition = ResolveIlcType(typename, scope);
             res = genericDefinition ?? GetType(typename);
             if (res == null)
             {
@@ -2296,8 +2298,22 @@ namespace ILRuntime.Runtime.Enviorment
         }
 #endif
 
+        readonly Dictionary<Lazy<string>, long> literalIds = new Dictionary<Lazy<string>, long>();
+        readonly Dictionary<long, Lazy<string>> lazyLiterals = new Dictionary<long, Lazy<string>>();
+
         internal long CacheString(object token)
         {
+            if (token is Lazy<string> literal)
+            {
+                lock (lazyLiterals)
+                {
+                    if (literalIds.TryGetValue(literal, out long existing)) return existing;
+                    long id = -1L - lazyLiterals.Count;
+                    literalIds.Add(literal, id);
+                    lazyLiterals.Add(id, literal);
+                    return id;
+                }
+            }
             long oriHash = token.GetHashCode() & 0xFFFFFFFF;
             long hashCode = oriHash;
             string str = (string)token;
@@ -2326,6 +2342,12 @@ namespace ILRuntime.Runtime.Enviorment
 
         internal string GetString(long hashCode)
         {
+            if (hashCode < 0)
+            {
+                Lazy<string> literal;
+                lock (lazyLiterals) literal = lazyLiterals[hashCode];
+                return literal.Value;
+            }
             string res = null;
             if (mapString.TryGetValue(hashCode, out res))
                 return res;

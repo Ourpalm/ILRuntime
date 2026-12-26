@@ -37,6 +37,28 @@ namespace ILRuntime.Hybrid
 
         internal const string PatchTypeGetPatchableTypesMethodName = "GetPatchableTypes";
         internal const string PatchApplyPatchMethodName = "ApplyPatch";
+        // PatchTool runs on the build host. Unity targets must reference their own
+        // framework facade, never the build host's System.Private.CoreLib.
+        sealed class TargetImports : DefaultReflectionImporter
+        {
+            internal TargetImports(ModuleDefinition module) : base(module) { }
+
+            protected override IMetadataScope ImportScope(Type type)
+            {
+                if (type.Assembly == typeof(object).Assembly)
+                {
+                    var core = module.TypeSystem.CoreLibrary;
+                    if (core.Name == "netstandard" || core.Name == "mscorlib") return core;
+                }
+                return base.ImportScope(type);
+            }
+        }
+
+        sealed class TargetImportsProvider : IReflectionImporterProvider
+        {
+            public IReflectionImporter GetReflectionImporter(ModuleDefinition module) => new TargetImports(module);
+        }
+
         AssemblyInjector(Stream srcAsm, Stream pdbStream, IAssemblyResolver resolver, IPatchSettings settings)
         {
             var a = new DefaultAssemblyResolver();
@@ -48,6 +70,7 @@ namespace ILRuntime.Hybrid
                 pdbStream = CheckAndCopyStream(pdbStream);
             ReaderParameters readerParameters = new ReaderParameters
             {
+                ReflectionImporterProvider = new TargetImportsProvider(),
                 ReadSymbols = hasSymbol,
                 SymbolReaderProvider = hasSymbol ? new PdbReaderProvider() : null,
                 AssemblyResolver = resolver,

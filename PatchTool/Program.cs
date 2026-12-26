@@ -10,6 +10,9 @@ namespace PatchTool
     {
         class Options
         {
+            [Option("metadata-key", HelpText = "Path to the 32-byte ILRN metadata key")]
+            public string MetadataKey { get; set; }
+
             [Value(0, Required = true, HelpText = "Input file")]
             public string File { get; set; }
 
@@ -95,16 +98,16 @@ namespace PatchTool
                             PatchGenerator generator = new PatchGenerator(fs, fs2);
                             generator.Analyze();
 
-                            using (Stream output = File.Create(options.OutputFile))
-                            {
-                                generator.SavePatch(output);
-                            }
+                            using var output = new MemoryStream();
+                            generator.SavePatch(output, options.MetadataKey == null ? null : File.ReadAllBytes(options.MetadataKey));
+                            File.WriteAllBytes(options.OutputFile, output.ToArray());
                         }
                     }
                 }
                 else
                 {
-                    Console.WriteLine("The specified files do not exist!");
+                    Console.Error.WriteLine("The specified files do not exist!");
+                    return 1;
                 }
                 return 0;
             }

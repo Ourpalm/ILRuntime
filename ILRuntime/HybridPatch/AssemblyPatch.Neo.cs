@@ -25,7 +25,7 @@ namespace ILRuntime.Hybrid
                     case NeoRelocation.Local: bindings[i] = method.Body.Variables[index].VariableType; break;
                     case NeoRelocation.Catch: bindings[i] = info.ExceptionHandlers[index]; break;
                     case NeoRelocation.Switch: bindings[i] = patchInfo.JumpTables[index]; break;
-                    case NeoRelocation.String: bindings[i] = patchInfo.StringReferences[index]; break;
+                    case NeoRelocation.String: bindings[i] = patchInfo.Literal(index); break;
                     case NeoRelocation.Type: bindings[i] = ResolveType(patchInfo.TypeReferences[index], domain, owner); break;
                     case NeoRelocation.Method:
                         if (code == OpCodeREnum.Callvirt && info.CodeBodyRegister[i].Operand4 != 0)

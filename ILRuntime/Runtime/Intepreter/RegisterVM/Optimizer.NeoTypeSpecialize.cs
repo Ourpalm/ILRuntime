@@ -1,3 +1,8 @@
+#if ILRUNTIME_HARDENED
+using RegisterCode = System.Int32;
+#else
+using RegisterCode = ILRuntime.Runtime.Intepreter.OpCodes.OpCodeREnum;
+#endif
 using System;
 using System.Collections.Generic;
 
@@ -792,7 +797,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         }
 
         // Only ldelem.any / stelem.any need a compile-time choice of an existing typed opcode.
-        static OpCodeREnum SpecializeNeoArrayLoad(int kind)
+        static RegisterCode SpecializeNeoArrayLoad(int kind)
         {
             switch (kind)
             {
@@ -814,7 +819,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
         }
 
-        static OpCodeREnum SpecializeNeoArrayStore(int kind)
+        static RegisterCode SpecializeNeoArrayStore(int kind)
         {
             switch (kind)
             {
@@ -965,7 +970,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             return null;
         }
 
-        static IType GetConvResultType(OpCodeREnum code, Enviorment.AppDomain appdomain)
+        static IType GetConvResultType(RegisterCode code, Enviorment.AppDomain appdomain)
         {
             switch (code)
             {
@@ -1014,7 +1019,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             return NeoPrimitiveTypeTag.I4;
         }
 
-        static OpCodeREnum NormalizeBranchOpcode(OpCodeREnum code)
+        static RegisterCode NormalizeBranchOpcode(RegisterCode code)
         {
             switch (code)
             {
@@ -1043,7 +1048,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
         }
 
-        static OpCodeREnum GetTypedBinaryOpcode(OpCodeREnum code, NeoPrimitiveTypeTag tag)
+        static RegisterCode GetTypedBinaryOpcode(RegisterCode code, NeoPrimitiveTypeTag tag)
         {
             switch (tag)
             {
@@ -1090,7 +1095,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             return code;
         }
 
-        static OpCodeREnum GetTypedUnaryOpcode(OpCodeREnum code, NeoPrimitiveTypeTag tag)
+        static RegisterCode GetTypedUnaryOpcode(RegisterCode code, NeoPrimitiveTypeTag tag)
         {
             if (code == OpCodeREnum.Neg)
             {
@@ -1108,7 +1113,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             return code;
         }
 
-        static OpCodeREnum GetTypedCompareOpcode(OpCodeREnum code, NeoPrimitiveTypeTag tag)
+        static RegisterCode GetTypedCompareOpcode(RegisterCode code, NeoPrimitiveTypeTag tag)
         {
             switch (tag)
             {
@@ -1147,7 +1152,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             return code;
         }
 
-        static OpCodeREnum GetTypedBranchOpcode(OpCodeREnum code, NeoPrimitiveTypeTag tag)
+        static RegisterCode GetTypedBranchOpcode(RegisterCode code, NeoPrimitiveTypeTag tag)
         {
             if (tag == NeoPrimitiveTypeTag.I8 || tag == NeoPrimitiveTypeTag.U8)
             {
@@ -1200,7 +1205,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             return code;
         }
 
-        static OpCodeREnum GetTypedImmediateBinaryOpcode(OpCodeREnum code, NeoPrimitiveTypeTag tag)
+        static RegisterCode GetTypedImmediateBinaryOpcode(RegisterCode code, NeoPrimitiveTypeTag tag)
         {
             switch (tag)
             {
@@ -1247,7 +1252,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             return code;
         }
 
-        static OpCodeREnum GetTypedImmediateCompareOpcode(OpCodeREnum code, NeoPrimitiveTypeTag tag)
+        static RegisterCode GetTypedImmediateCompareOpcode(RegisterCode code, NeoPrimitiveTypeTag tag)
         {
             switch (tag)
             {
@@ -1286,7 +1291,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             return code;
         }
 
-        static OpCodeREnum GetTypedImmediateBranchOpcode(OpCodeREnum code, NeoPrimitiveTypeTag tag)
+        static RegisterCode GetTypedImmediateBranchOpcode(RegisterCode code, NeoPrimitiveTypeTag tag)
         {
             if (tag == NeoPrimitiveTypeTag.I8 || tag == NeoPrimitiveTypeTag.U8)
             {

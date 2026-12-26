@@ -128,9 +128,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
         void BindCall(ref OpCodeR op, object token, TypeReference constraint = null)
         {
-            var target = appdomain.GetMethod(token, declaringType, method, out bool invalid);
-            if (target == null) throw new MissingMethodException(token.ToString());
-            op.Operand2 = invalid ? target.GetHashCode() : token.GetHashCode();
+            var target = ResolveTemplateCall(ref op, token);
             if (constraint != null)
             {
                 var receiver = appdomain.GetType(constraint, declaringType, method);

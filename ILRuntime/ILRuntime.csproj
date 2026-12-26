@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <TargetFrameworks>netstandard2.1;net8.0</TargetFrameworks>
-    <Configurations>Debug;Release;Release_Patched;Debug_Neo;Release_Neo</Configurations>
+    <Configurations>Debug;Release;Release_Patched;Debug_Neo;Release_Neo;Debug_Neo_AOT;Release_Neo_AOT</Configurations>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|AnyCPU'">
@@ -43,6 +43,24 @@
   <PropertyGroup Condition="'$(Configuration)|$(TargetFramework)|$(Platform)'=='Debug_Neo|net8.0|AnyCPU'">
     <DefineConstants>$(DefineConstants);DEBUG</DefineConstants>
   </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)'=='Debug_Neo_AOT' Or '$(Configuration)'=='Release_Neo_AOT'">
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Optimize Condition="'$(Configuration)'=='Release_Neo_AOT'">true</Optimize>
+    <DefineConstants>TRACE;NET_4_6;ENABLE_NEO_MODE;ILRUNTIME_PRECOMPILED_ONLY</DefineConstants>
+    <DefineConstants Condition="'$(Configuration)'=='Debug_Neo_AOT'">$(DefineConstants);DEBUG;NO_PROFILER</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(ILRuntimeUnityIL2CPP)'=='true'">
+    <DefineConstants>$(DefineConstants);ENABLE_IL2CPP</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(ILRuntimeHardened)'=='true'">
+    <DefineConstants>$(DefineConstants);ILRUNTIME_HARDENED</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(ILRuntimeOpcodeSource)'!=''">
+    <Compile Remove="Runtime/Intepreter/OpCodes/OpCodeREnum.Generated.cs" />
+    <Compile Include="$(ILRuntimeOpcodeSource)" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="System.Runtime.CompilerServices.Unsafe" Version="6.1.2" />

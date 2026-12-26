@@ -5,6 +5,7 @@ using System.Text;
 
 namespace ILRuntime.Runtime.Intepreter.OpCodes
 {
+#if !ILRUNTIME_HARDENED
     enum OpCodeREnum
     {
         /// <summary>
@@ -1030,4 +1031,5 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
         NativeFieldAddress,
         NativeClear,
     }
+#endif
 }

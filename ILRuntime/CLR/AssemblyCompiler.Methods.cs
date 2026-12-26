@@ -54,7 +54,7 @@ namespace ILRuntime
                     var ins = instructions[i];
                     ref var op = ref info.CodeBodyRegister[i];
                     ref var fix = ref info.Relocations[i];
-                    op.Code = (OpCodeREnum)ins.OpCode.Code;
+                    op.Code = RegisterOpcodes.FromCecil(ins.OpCode.Code);
                     switch (ins.Operand)
                     {
                         case MethodReference target:
@@ -102,6 +102,14 @@ namespace ILRuntime
                     FilterStart = e.FilterStart == null ? -1 : Address(e.FilterStart),
                     HandlerStart = Address(e.HandlerStart), HandlerEnd = Address(e.HandlerEnd)
                 }).ToArray();
+                if (pool && info.IsRegisterVM)
+                {
+                    var tokens = new Dictionary<(NeoRelocation, int), MemberReference>();
+                    for (int i = 0; i < instructions.Count; i++)
+                        if (instructions[i].Operand is MemberReference member)
+                            tokens[(info.Relocations[i].Kind, info.Relocations[i].Index)] = member;
+                    output.Tokens.Add(definition, tokens);
+                }
                 try
                 {
                     if (info.IsRegisterVM) JITCompiler.CompileTemplate(ref info, tables);

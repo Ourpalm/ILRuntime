@@ -219,6 +219,11 @@ namespace ILRuntime.CLR.Method
                 }
                 else
                 {
+                    if (Hybrid.NeoPatchBody.Bodies.TryGetValue(def, out _))
+                    {
+                        InitCodeBody(true);
+                        return true;
+                    }
                     if (def.HasBody && def.Body.Instructions.Count == 0)
                         return false;
                     if (jitImmediately)
@@ -275,7 +280,12 @@ namespace ILRuntime.CLR.Method
             {
                 if (reference is MethodDefinition)
                 {
-                    this.reference = new MethodReference(def.Name, ReturnType.ToTypeReference(appdomain.LoadedModules[0]), declaringType.TypeReference);
+                    this.reference = new MethodReference(def.Name, ReturnType.ToTypeReference(appdomain.LoadedModules[0]), declaringType.TypeReference)
+                    {
+                        HasThis = def.HasThis,
+                        ExplicitThis = def.ExplicitThis,
+                        CallingConvention = def.CallingConvention
+                    };
                     for (int i = 0; i < paramCnt; i++)
                     {
                         this.reference.Parameters.Add(new ParameterDefinition(Parameters[i].ToTypeReference(appdomain.LoadedModules[0])));
@@ -752,22 +762,27 @@ namespace ILRuntime.CLR.Method
             if (def.HasBody)
             {
                 localVarCnt = def.Body.Variables.Count;
-                Dictionary<Mono.Cecil.Cil.Instruction, int> addr = new Dictionary<Mono.Cecil.Cil.Instruction, int>();
-
-                bool noRelease = false;
-                bool hasInstruction = def.Body.Instructions.Count > 0;
-#if ENABLE_NEO_MODE
                 if (Hybrid.NeoPatchBody.Bodies.TryGetValue(def, out var template))
                 {
-                    if (!register) throw new InvalidOperationException("Neo template requires the register VM");
+                    if (!register) throw new InvalidOperationException("Precompiled template requires the register VM");
                     new JITCompiler(appdomain, declaringType, this).BindTemplate(template, ref compiledFrame);
                     stackRegisterCnt = compiledFrame.StackRegisterCount;
                     jumptablesR = compiledFrame.SwitchTargets;
+#if ENABLE_NEO_MODE
                     exceptionHandlerR = compiledFrame.NeoExceptionHandlers;
+#else
+                    exceptionHandlerR = compiledFrame.TemplateHandlers;
+                    bodyRegister = compiledFrame.CodeBody;
+#endif
                     variables = def.Body.Variables;
                     return;
                 }
+                bool hasInstruction = def.Body.Instructions.Count > 0;
+#if ILRUNTIME_PRECOMPILED_ONLY
+                if (hasInstruction) throw new NotSupportedException("IL compilation disabled in this client");
 #endif
+                var addr = new Dictionary<Mono.Cecil.Cil.Instruction, int>();
+                bool noRelease = false;
                 if (register && hasInstruction)
                 {
                     JITCompiler jit = new JITCompiler(appdomain, declaringType, this);

@@ -1,3 +1,8 @@
+#if ILRUNTIME_HARDENED
+using RegisterCode = System.Int32;
+#else
+using RegisterCode = ILRuntime.Runtime.Intepreter.OpCodes.OpCodeREnum;
+#endif
 using ILRuntime.CLR.Method;
 using ILRuntime.CLR.TypeSystem;
 using ILRuntime.Mono.Cecil;
@@ -16,9 +21,11 @@ namespace ILRuntime.Hybrid
     {
         public string BaseHash { get; internal set; }
 
-        public new static AssemblyPatchInfo FromStream(BinaryReader reader)
+        public new static AssemblyPatchInfo FromStream(BinaryReader reader) => FromStream(reader, null);
+
+        public new static AssemblyPatchInfo FromStream(BinaryReader reader, byte[] metadataKey)
         {
-            return PrecompiledAssembly.FromStream(reader) as AssemblyPatchInfo
+            return PrecompiledAssembly.FromStream(reader, metadataKey) as AssemblyPatchInfo
                 ?? throw new InvalidDataException("Expected an ILRN patch");
         }
     }
@@ -229,7 +236,8 @@ namespace ILRuntime.Hybrid
     {
         public TypeReferencePatchInfo DeclaringType { get; internal set; }
         public TypeReferencePatchInfo FieldType { get; internal set; }
-        public string Name { get; internal set; }
+        MetadataName name;
+        public string Name { get => name.Value; internal set => name = new MetadataName(value); }
         public bool IsStatic { get; internal set; }
         public bool IsInternal { get; internal set; }
         public int FieldIndex { get; internal set; }
@@ -259,7 +267,7 @@ namespace ILRuntime.Hybrid
         public static FieldReferencePatchInfo FromStream(BinaryReader br)
         {
             FieldReferencePatchInfo info = new FieldReferencePatchInfo();
-            info.Name = br.ReadString();
+            info.name = MetadataName.Read(br);
             info.IsStatic = br.ReadBoolean();
             info.IsInternal = br.ReadBoolean();
             info.FieldIndex = br.ReadInt32();
@@ -271,7 +279,10 @@ namespace ILRuntime.Hybrid
 
     public class MethodReferencePatchInfo
     {
-        public string Name { get; internal set; }
+        public TypeReferencePatchInfo ReturnType { get; internal set; }
+        public int GenericArity { get; internal set; }
+        MetadataName name;
+        public string Name { get => name.Value; internal set => name = new MetadataName(value); }
         public TypeReferencePatchInfo[] Parameters { get; internal set; }
         public MethodReferencePatchInfo GenericDefinition { get; internal set; }
         public TypeReferencePatchInfo DeclaringType { get; internal set; }
@@ -294,7 +305,8 @@ namespace ILRuntime.Hybrid
                 if (clr.DeclearingType.IsGenericInstance)
                 {
                     var dtr = clr.DeclearingType.ToTypeReference(module);
-                    MethodReference mr = new MethodReference(clr.Name, clr.ReturnType.ToTypeReference(module), dtr);
+                    var returnType = clr.IsConstructor ? module.TypeSystem.Void : clr.ReturnType.ToTypeReference(module);
+                    var mr = new MethodReference(clr.Name, returnType, dtr) { HasThis = !clr.IsStatic };
                     for(int i = 0; i < clr.ParameterCount; i++)
                     {
                         mr.Parameters.Add(new ParameterDefinition(clr.Parameters[i].ToTypeReference(module)));
@@ -333,9 +345,11 @@ namespace ILRuntime.Hybrid
                 var mdef = mr.Resolve();
                 result.DeclaringType = TypeReferencePatchInfo.Create(mr.DeclaringType, internalRefs);
                 result.Name = mr.Name;
+                result.ReturnType = TypeReferencePatchInfo.Create(mr.ReturnType, internalRefs);
+                result.GenericArity = mr.GenericParameters.Count;
                 result.Parameters = new TypeReferencePatchInfo[mr.Parameters.Count];
                 result.IsInternal = internalRefs.Contains(mr) || (mdef != null && internalRefs.Contains(mdef));
-                result.IsStatic = mdef != null ? mdef.IsStatic : false;
+                result.IsStatic = !mr.HasThis;
                 for (int i = 0; i < mr.Parameters.Count; i++)
                 {
                     result.Parameters[i] = TypeReferencePatchInfo.Create(mr.Parameters[i].ParameterType, internalRefs);
@@ -364,6 +378,8 @@ namespace ILRuntime.Hybrid
             else
             {
                 DeclaringType.WriteToStream(bw);
+                ReturnType.WriteToStream(bw);
+                bw.Write(GenericArity);
                 bw.Write(Name);
                 bw.Write(Parameters.Length);
                 for (int i = 0; i < Parameters.Length; i++)
@@ -383,6 +399,8 @@ namespace ILRuntime.Hybrid
             {
                 info.GenericDefinition = FromStream(br);
                 int cnt = PrecompiledAssembly.Count(br);
+                if (info.GenericDefinition.IsGenericInstance || cnt == 0 || cnt != info.GenericDefinition.GenericArity)
+                    throw new InvalidDataException("Generic method arity mismatch");
                 info.GenericArguments = new KeyValuePair<string, TypeReferencePatchInfo>[cnt];
                 for (int i = 0; i < cnt; i++)
                 {
@@ -392,7 +410,10 @@ namespace ILRuntime.Hybrid
             else
             {
                 info.DeclaringType = TypeReferencePatchInfo.FromStream(br);
-                info.Name = br.ReadString();
+                info.ReturnType = TypeReferencePatchInfo.FromStream(br);
+                info.GenericArity = br.ReadInt32();
+                if ((uint)info.GenericArity > ushort.MaxValue) throw new InvalidDataException("Invalid generic arity");
+                info.name = MetadataName.Read(br);
                 int cnt = PrecompiledAssembly.Count(br);
                 info.Parameters = new TypeReferencePatchInfo[cnt];
                 for (int i = 0; i < cnt; i++)
@@ -586,7 +607,7 @@ namespace ILRuntime.Hybrid
                 {
                     info.CodeBodyRegister[i] = br is PooledMetadataReader ? CompactInstructions.ReadRegister(bodies) : new OpCodeR
                     {
-                        Code = (OpCodeREnum)bodies.ReadUInt16(),
+                        Code = (RegisterCode)bodies.ReadUInt16(),
                         Register1 = bodies.ReadInt16(), Register2 = bodies.ReadInt16(),
                         Operand = bodies.ReadInt32(), OperandLong = bodies.ReadInt64(), Operand4 = bodies.ReadInt32()
                     };
@@ -629,7 +650,11 @@ namespace ILRuntime.Hybrid
 
     public class TypeReferencePatchInfo
     {
-        public string Name { get; internal set; }
+        public string AssemblyIdentity { get; internal set; }
+        public bool MethodParameter { get; internal set; }
+        public int GenericPosition { get; internal set; }
+        MetadataName name;
+        public string Name { get => name.Value; internal set => name = new MetadataName(value); }
         public TypeReferencePatchInfo ElementType { get; internal set; }
         public KeyValuePair<string, TypeReferencePatchInfo>[] GenericArguments { get; internal set; }
         public bool IsArray => ArrayRank != 0;
@@ -683,6 +708,10 @@ namespace ILRuntime.Hybrid
         static TypeReferencePatchInfo Create(TypeReference def, HashSet<MemberReference> internalRefs, bool resolveNames)
         {
             TypeReferencePatchInfo result = new TypeReferencePatchInfo();
+            // The runtime binds modreq signatures through their unmodified element type.
+            // The metadata image retains the modifier for reflection.
+            if (def is RequiredModifierType required)
+                return Create(required.ElementType, internalRefs, resolveNames);
             if (def.IsByReference || def.IsPointer)
             {
                 result.IsByReference = def.IsByReference;
@@ -698,8 +727,10 @@ namespace ILRuntime.Hybrid
             else if (def.IsGenericParameter)
             {
                 result.IsGenericParameter = true;
-#if ENABLE_NEO_MODE
                 var gp = (GenericParameter)def;
+                result.MethodParameter = gp.Type == GenericParameterType.Method;
+                result.GenericPosition = gp.Position;
+#if ENABLE_NEO_MODE
                 result.Name = resolveNames && gp.Position >= 0 && gp.Owner is TypeReference owner
                     ? owner.Resolve().GenericParameters[gp.Position].Name : def.Name;
 #else
@@ -726,6 +757,8 @@ namespace ILRuntime.Hybrid
                 }
                 else
                 {
+                    result.AssemblyIdentity = def.Scope is AssemblyNameReference assembly
+                        ? assembly.FullName : (def.Scope as ModuleDefinition)?.Assembly.Name.FullName;
                     result.Name = resolveNames ? def.GetSafeFullNames() : def.FullName.Replace('/', '+');
                     result.IsInternal = internalRefs != null && (internalRefs.Contains(def) || internalRefs.Contains(def.Resolve()));
                 }
@@ -737,6 +770,8 @@ namespace ILRuntime.Hybrid
             if (bw is PooledMetadataWriter pool && !pool.BeginSignature(this)) return;
             // Preserve the original 0/1 bytes for ordinary, by-ref and vector types.
             bw.Write((byte)(IsPointer ? 2 : IsByReference ? 1 : 0));
+            bw.Write(AssemblyIdentity != null);
+            if (AssemblyIdentity != null) bw.Write(AssemblyIdentity);
             bw.Write(ArrayRank);
             bw.Write(IsGenericParameter);
             bw.Write(IsGenericInstance);
@@ -747,6 +782,8 @@ namespace ILRuntime.Hybrid
             }
             else if (IsGenericParameter)
             {
+                bw.Write(MethodParameter);
+                bw.Write(GenericPosition);
                 bw.Write(Name);
             }
             else if (IsGenericInstance)
@@ -775,6 +812,7 @@ namespace ILRuntime.Hybrid
             byte indirection = br.ReadByte();
             info.IsByReference = indirection == 1;
             info.IsPointer = indirection == 2;
+            if (br.ReadBoolean()) info.AssemblyIdentity = br.ReadString();
             info.ArrayRank = br.ReadByte();
             if (indirection > 2 || (indirection != 0 && info.IsArray))
                 throw new InvalidDataException("Invalid ILRN type indirection");
@@ -787,7 +825,10 @@ namespace ILRuntime.Hybrid
             }
             else if (info.IsGenericParameter)
             {
-                info.Name = br.ReadString();
+                info.MethodParameter = br.ReadBoolean();
+                info.GenericPosition = br.ReadInt32();
+                if ((uint)info.GenericPosition > ushort.MaxValue) throw new InvalidDataException("Invalid generic position");
+                info.name = MetadataName.Read(br);
             }
             else if (info.IsGenericInstance)
             {
@@ -801,7 +842,7 @@ namespace ILRuntime.Hybrid
             }
             else
             {
-                info.Name = br.ReadString();
+                info.name = MetadataName.Read(br);
             }
             return info;
         }

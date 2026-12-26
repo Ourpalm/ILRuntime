@@ -5,15 +5,48 @@ using ILRuntime.Hybrid;
 
 namespace ILRuntime
 {
+    internal class MetadataWriter : BinaryWriter
+    {
+        readonly IlcProtection protection;
+        internal MetadataWriter(Stream stream, IlcProtection protection) : base(stream, Encoding.UTF8, true)
+            => this.protection = protection;
+        public override void Write(string value)
+        {
+            if (protection == null) base.Write(value);
+            else protection.WriteString(this, value);
+        }
+    }
+
+    internal readonly struct MetadataName
+    {
+        readonly string plain;
+        readonly System.Lazy<string> encrypted;
+        internal MetadataName(string value) { plain = value; encrypted = null; }
+        internal MetadataName(System.Lazy<string> value) { plain = null; encrypted = value; }
+        internal string Value => encrypted == null ? plain : encrypted.Value;
+        internal static MetadataName Read(BinaryReader reader) => reader is MetadataReader metadata
+            ? metadata.ReadName() : new MetadataName(reader.ReadString());
+    }
+
+    internal class MetadataReader : BinaryReader
+    {
+        readonly IlcProtection protection;
+        internal MetadataReader(Stream stream, IlcProtection protection) : base(stream)
+            => this.protection = protection;
+        internal virtual MetadataName ReadName() => protection == null
+            ? new MetadataName(base.ReadString()) : new MetadataName(protection.ReadString(this));
+        public override string ReadString() => ReadName().Value;
+    }
+
     // Pool entries are defined at first use. Zero introduces a record, positive
     // IDs are one-based back references. A type reserves its ID before its children.
-    internal sealed class PooledMetadataWriter : BinaryWriter
+    internal sealed class PooledMetadataWriter : MetadataWriter
     {
         readonly Dictionary<string, int> strings = new Dictionary<string, int>(System.StringComparer.Ordinal);
         readonly ReferenceTable<TypeReferencePatchInfo> signatures =
             new ReferenceTable<TypeReferencePatchInfo>(true, (w, type) => type.WriteToStream(w));
 
-        internal PooledMetadataWriter(Stream stream) : base(stream, Encoding.UTF8, true) { }
+        internal PooledMetadataWriter(Stream stream, IlcProtection protection) : base(stream, protection) { }
 
         public override void Write(string value)
         {
@@ -44,21 +77,21 @@ namespace ILRuntime
 
     internal sealed class MetadataPools
     {
-        internal readonly List<string> Strings = new List<string>();
+        internal readonly List<MetadataName> Strings = new List<MetadataName>();
         internal readonly List<TypeReferencePatchInfo> Signatures = new List<TypeReferencePatchInfo>();
     }
 
-    internal sealed class PooledMetadataReader : BinaryReader
+    internal sealed class PooledMetadataReader : MetadataReader
     {
         readonly MetadataPools pools;
-        internal PooledMetadataReader(Stream stream, MetadataPools pools) : base(stream) => this.pools = pools;
+        internal PooledMetadataReader(Stream stream, MetadataPools pools, IlcProtection protection) : base(stream, protection) => this.pools = pools;
 
-        public override string ReadString()
+        internal override MetadataName ReadName()
         {
             int id = Read7BitEncodedInt();
             if (id < 0 || id > pools.Strings.Count) throw new InvalidDataException("Invalid ILRN string ID");
             if (id != 0) return pools.Strings[id - 1];
-            var value = base.ReadString();
+            var value = base.ReadName();
             pools.Strings.Add(value);
             return value;
         }

@@ -14,6 +14,8 @@ namespace ILRuntime.Mono.Cecil.Metadata {
 
 	sealed class BlobHeap : Heap {
 
+		internal Func<uint, byte []> ExternalReader;
+
 		public BlobHeap (byte [] data)
 			: base (data)
 		{
@@ -23,6 +25,9 @@ namespace ILRuntime.Mono.Cecil.Metadata {
 		{
 			if (index == 0 || index > this.data.Length - 1)
 				return Empty<byte>.Array;
+
+			if (ExternalReader != null)
+				return (byte []) ExternalReader (index).Clone ();
 
 			int position = (int) index;
 			int length = (int) data.ReadCompressedUInt32 (ref position);
@@ -42,6 +47,13 @@ namespace ILRuntime.Mono.Cecil.Metadata {
 			if (signature == 0 || signature > data.Length - 1) {
 				buffer = null;
 				index = length = 0;
+				return;
+			}
+
+			if (ExternalReader != null) {
+				buffer = ExternalReader (signature);
+				index = 0;
+				length = buffer.Length;
 				return;
 			}
 

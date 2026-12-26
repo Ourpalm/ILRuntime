@@ -89,6 +89,25 @@ namespace ILRuntime
                     else foreach (var op in m.CodeBody) ValidateOp(op, n);
                     foreach (var e in m.ExceptionHandlers)
                     {
+                        if (m.IsRegisterVM)
+                        {
+#if ENABLE_NEO_MODE
+                            var kind = (Mono.Cecil.Cil.ExceptionHandlerType)e.HandlerType;
+                            bool caught = kind == Mono.Cecil.Cil.ExceptionHandlerType.Catch;
+                            bool filter = kind == Mono.Cecil.Cil.ExceptionHandlerType.Filter;
+                            if (!caught && !filter && kind != Mono.Cecil.Cil.ExceptionHandlerType.Finally &&
+                                kind != Mono.Cecil.Cil.ExceptionHandlerType.Fault)
+                                throw new InvalidDataException("Unknown Neo handler");
+                            if (filter && (e.FilterStart < e.TryEnd || e.FilterStart >= e.HandlerStart))
+                                throw new InvalidDataException("Invalid filter interval");
+#else
+                            if (e.HandlerType > (byte)CLR.Method.ExceptionHandlerType.Fault)
+                                throw new InvalidDataException("Unknown Legacy handler");
+                            bool caught = e.HandlerType == (byte)CLR.Method.ExceptionHandlerType.Catch;
+#endif
+                            if (caught != (e.CatchTypeIndex != -1) || e.TryStart >= e.TryEnd || e.HandlerStart >= e.HandlerEnd)
+                                throw new InvalidDataException("Invalid register exception region");
+                        }
                         if (e.CatchTypeIndex != -1) Index(e.CatchTypeIndex, TypeReferences.Length, "catch");
                         Index(e.TryStart, n, "try start");
                         Index(e.HandlerStart, n, "handler start");
@@ -113,7 +132,7 @@ namespace ILRuntime
         void ValidateOp(MethodPatchInfo method, int pc)
         {
             var op = method.CodeBodyRegister[pc];
-            if (!Enum.IsDefined(typeof(OpCodeREnum), op.Code)) throw new InvalidDataException("Unknown register opcode");
+            if (!RegisterOpcodes.IsDefined(op.Code)) throw new InvalidDataException("Unknown register opcode");
             var entry = method.Relocations[pc];
             int n = method.CodeBodyRegister.Length;
             int id = entry.Index;
@@ -168,7 +187,12 @@ namespace ILRuntime
             {
                 case NeoRelocation.Registers: break;
                 case NeoRelocation.Local: Index(id, method.LocalVariables.Length, "local"); break;
-                case NeoRelocation.Catch: Index(id, method.ExceptionHandlers.Length, "handler"); break;
+                case NeoRelocation.Catch:
+                    Index(id, method.ExceptionHandlers.Length, "handler");
+                    var handler = method.ExceptionHandlers[id];
+                    if (handler.HandlerStart != pc && handler.FilterStart != pc)
+                        throw new InvalidDataException("Invalid catch entry");
+                    break;
                 case NeoRelocation.Type: Index(id, TypeReferences.Length, "type"); break;
                 case NeoRelocation.Field: Index(id, FieldReferences.Length, "field"); break;
                 case NeoRelocation.Method:
@@ -176,7 +200,7 @@ namespace ILRuntime
                     if (op.Code == OpCodeREnum.Callvirt && op.Operand4 != 0)
                         Index(op.Operand4 - 1, TypeReferences.Length, "constraint");
                     break;
-                case NeoRelocation.String: Index(id, StringReferences.Length, "string"); break;
+                case NeoRelocation.String: Index(id, StringCount, "string"); break;
                 case NeoRelocation.Switch: ValidateSwitch(id, n); break;
                 default: throw new InvalidDataException("Unknown ILRN fixup");
             }
@@ -223,7 +247,7 @@ namespace ILRuntime
                 case OpCodeEnum.Ldfld: case OpCodeEnum.Stfld: case OpCodeEnum.Ldflda:
                 case OpCodeEnum.Ldsfld: case OpCodeEnum.Stsfld: case OpCodeEnum.Ldsflda:
                     Index(op.TokenLong, FieldReferences.Length, "field"); break;
-                case OpCodeEnum.Ldstr: Index(op.TokenLong, StringReferences.Length, "string"); break;
+                case OpCodeEnum.Ldstr: Index(op.TokenLong, StringCount, "string"); break;
                 case OpCodeEnum.Ldtoken:
                     if (HasDefinitionMetadata && op.TokenInteger == 2)
                     {

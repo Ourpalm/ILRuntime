@@ -28,6 +28,10 @@ namespace ILRuntime.Mono.Cecil {
 
 	public sealed class ReaderParameters {
 
+		// Optional external heaps, indexed by the original ECMA-335 byte offsets.
+		public Func<uint, string> ReadMetadataString { get; set; }
+		public Func<uint, byte []> ReadMetadataBlob { get; set; }
+
 		ReadingMode reading_mode;
 		internal IAssemblyResolver assembly_resolver;
 		internal IMetadataResolver metadata_resolver;
@@ -237,6 +241,8 @@ namespace ILRuntime.Mono.Cecil {
 	}
 
 	public sealed class ModuleDefinition : ModuleReference, ICustomAttributeProvider, ICustomDebugInformationProvider, IDisposable {
+
+		public Func<TypeReference, TypeReference> AttributeEnumUnderlyingType { get; set; }
 
 		internal Image Image;
 		internal MetadataSystem MetadataSystem;
@@ -1129,9 +1135,17 @@ namespace ILRuntime.Mono.Cecil {
 		{
 			Mixin.CheckParameters (parameters);
 
-			return ModuleReader.CreateModule (
-				ImageReader.ReadImage (stream, fileName),
-				parameters);
+			var image = ImageReader.ReadImage (stream, fileName);
+			if (parameters.ReadMetadataString != null)
+				image.StringHeap.ExternalReader = parameters.ReadMetadataString;
+			if (parameters.ReadMetadataBlob != null)
+				image.BlobHeap.ExternalReader = parameters.ReadMetadataBlob;
+			return ModuleReader.CreateModule (image, parameters);
+		}
+
+		public static void VisitMetadataHeaps (Stream stream, Action<string, int, byte []> visit)
+		{
+			ImageReader.ReadImage (Disposable.NotOwned (stream), stream.GetFileName (), visit);
 		}
 
 		public void Write (string fileName)
