@@ -17,10 +17,20 @@ namespace ILRuntime
         internal static IlcProtection Create(byte[] key)
         {
 #if ILRUNTIME_HARDENED
-            if (key == null || key.Length != 32) throw new ArgumentException("ILRN requires a 32-byte metadata key");
+            if (key == null || key.Length != 32)
+#if DEBUG
+                throw new ArgumentException("ILRN requires a 32-byte metadata key");
+#else
+                throw new ArgumentException();
+#endif
             return new IlcProtection(key);
 #else
-            if (key != null) throw new NotSupportedException("This build accepts only plain ILRN");
+            if (key != null)
+#if DEBUG
+                throw new NotSupportedException("This build accepts only plain ILRN");
+#else
+                throw new NotSupportedException();
+#endif
             return null;
 #endif
         }
@@ -46,7 +56,11 @@ namespace ILRuntime
             if (prefix.Length < 16) throw new EndOfStreamException();
             if (BinaryPrimitives.ReadUInt32LittleEndian(prefix) != 0x4e524c49 ||
                 BinaryPrimitives.ReadUInt16LittleEndian(prefix.AsSpan(4)) != 2 || (prefix[11] & 0x80) == 0)
+#if DEBUG
                 throw new NotSupportedException("Expected protected ILRN v2");
+#else
+                throw new NotSupportedException();
+#endif
             var buffer = new MemoryStream();
             buffer.Write(prefix, 0, prefix.Length);
             input.BaseStream.CopyTo(buffer);
@@ -54,7 +68,11 @@ namespace ILRuntime
             if (length < 32) throw new EndOfStreamException();
             var data = buffer.GetBuffer();
             if (!CryptographicOperations.FixedTimeEquals(Authenticate(data, length), data.AsSpan(length, TagSize)))
+#if DEBUG
                 throw new CryptographicException("ILRN authentication failed");
+#else
+                throw new CryptographicException();
+#endif
             buffer.SetLength(length);
             buffer.Position = 0;
             return buffer;
@@ -85,7 +103,12 @@ namespace ILRuntime
 
         static byte[] Decrypt(byte[] key, byte[] data)
         {
-            if (data.Length < 32 || data.Length % 16 != 0) throw new InvalidDataException("Invalid CBC record");
+            if (data.Length < 32 || data.Length % 16 != 0)
+#if DEBUG
+                throw new InvalidDataException("Invalid CBC record");
+#else
+                throw new InvalidDataException();
+#endif
             using var aes = Cipher(key);
             aes.IV = data.AsSpan(0, 16).ToArray();
             using var transform = aes.CreateDecryptor();
@@ -116,11 +139,20 @@ namespace ILRuntime
             int size = reader.ReadInt32();
             if (size < 0)
             {
-                if (~size >= records.Count) throw new InvalidDataException("Unknown encrypted record");
+                if (~size >= records.Count)
+#if DEBUG
+                    throw new InvalidDataException("Unknown encrypted record");
+#else
+                    throw new InvalidDataException();
+#endif
                 return records[~size];
             }
             if (size < 32 || size % 16 != 0 || size > reader.BaseStream.Length - reader.BaseStream.Position)
+#if DEBUG
                 throw new InvalidDataException("Invalid encrypted record");
+#else
+                throw new InvalidDataException();
+#endif
             var bytes = reader.ReadBytes(size);
             var key = encryption;
             var record = new Lazy<byte[]>(() => Decrypt(key, bytes));

@@ -89,7 +89,12 @@ namespace ILRuntime
         internal override MetadataName ReadName()
         {
             int id = Read7BitEncodedInt();
-            if (id < 0 || id > pools.Strings.Count) throw new InvalidDataException("Invalid ILRN string ID");
+            if (id < 0 || id > pools.Strings.Count)
+#if DEBUG
+                throw new InvalidDataException("Invalid ILRN string ID");
+#else
+                throw new InvalidDataException();
+#endif
             if (id != 0) return pools.Strings[id - 1];
             var value = base.ReadName();
             pools.Strings.Add(value);
@@ -100,8 +105,18 @@ namespace ILRuntime
         {
             int id = Read7BitEncodedInt();
             var types = pools.Signatures;
-            if (id < 0 || id > types.Count) throw new InvalidDataException("Invalid ILRN signature ID");
-            if (id != 0) return types[id - 1] ?? throw new InvalidDataException("Cyclic ILRN signature");
+            if (id < 0 || id > types.Count)
+#if DEBUG
+                throw new InvalidDataException("Invalid ILRN signature ID");
+#else
+                throw new InvalidDataException();
+#endif
+            if (id != 0) return types[id - 1] ??
+#if DEBUG
+                throw new InvalidDataException("Cyclic ILRN signature");
+#else
+                throw new InvalidDataException();
+#endif
             int index = types.Count;
             types.Add(null);
             var signature = TypeReferencePatchInfo.ReadRecord(this);

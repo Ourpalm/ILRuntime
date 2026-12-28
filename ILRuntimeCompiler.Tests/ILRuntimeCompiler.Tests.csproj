@@ -17,4 +17,7 @@
   <PropertyGroup Condition="'$(ILRuntimeHardened)'=='true'">
     <DefineConstants>$(DefineConstants);ILRUNTIME_HARDENED</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug_Neo' Or '$(Configuration)'=='Debug_Neo_AOT'">
+    <DefineConstants>$(DefineConstants);DEBUG</DefineConstants>
+  </PropertyGroup>
 </Project>

@@ -64,7 +64,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             default: op.Operand = type; break;
                         }
                         break;
-                    default: throw new InvalidDataException(info.Relocations[i].Kind.ToString());
+                    default:
+#if DEBUG
+                        throw new InvalidDataException(info.Relocations[i].Kind.ToString());
+#else
+                        throw new InvalidDataException();
+#endif
                 }
             }
             destination = new CompiledFrame {

@@ -37,7 +37,12 @@ namespace ILRuntime
                             case TypeReference t: il.Emit(OpCodes.Ldtoken, t); break;
                             case MethodReference m: il.Emit(OpCodes.Ldtoken, m); break;
                             case FieldReference f: il.Emit(OpCodes.Ldtoken, f); break;
-                            default: throw new InvalidDataException(method.FullName);
+                            default:
+#if DEBUG
+                                throw new InvalidDataException(method.FullName);
+#else
+                                throw new InvalidDataException();
+#endif
                         }
                         il.Emit(OpCodes.Pop);
                     }
@@ -69,7 +74,12 @@ namespace ILRuntime
 
         internal ModuleDefinition CreateModule(IAssemblyResolver resolver)
         {
-            if (!UsesMetadataPools || Mode == 0) throw new NotSupportedException("Expected a complete register ILC");
+            if (!UsesMetadataPools || Mode == 0)
+#if DEBUG
+                throw new NotSupportedException("Expected a complete register ILC");
+#else
+                throw new NotSupportedException();
+#endif
             var parameters = new ReaderParameters { AssemblyResolver = resolver };
             if (heaps != null)
             {
@@ -79,7 +89,11 @@ namespace ILRuntime
             var module = ModuleDefinition.ReadModule(new MemoryStream(Metadata, false), parameters);
             var definitions = module.GetTypes().Where(t => t.Name != "<Module>" || t.HasMethods || t.HasFields).ToArray();
             if (module.Assembly.Name.FullName != Name || definitions.Length != Types.Length)
+#if DEBUG
                 throw new InvalidDataException("ILC assembly identity mismatch");
+#else
+                throw new InvalidDataException();
+#endif
             for (int i = 0; i < Types.Length; i++)
             {
                 var type = definitions[i];
@@ -87,18 +101,35 @@ namespace ILRuntime
                 type.GetTypeNames(out var ns, out var name);
                 if (name != info.Name || ns != info.Namespace || type.Methods.Count != info.Methods.Length ||
                     type.Fields.Count != info.Fields.Length || type.Attributes != info.Attributes)
+#if DEBUG
                     throw new InvalidDataException(type.FullName);
+#else
+                    throw new InvalidDataException();
+#endif
                 for (int j = 0; j < type.Fields.Count; j++)
                 {
                     var field = type.Fields[j];
                     var data = info.Fields[j];
                     if (field.Name != data.Name || field.Attributes != data.Attributes)
+#if DEBUG
                         throw new InvalidDataException(field.FullName);
+#else
+                        throw new InvalidDataException();
+#endif
                     if (field.IsStatic != data.IsStatic || field.InitialValue.Length != (data.InitialValues?.Length ?? 0))
+#if DEBUG
                         throw new InvalidDataException(field.FullName);
+#else
+                        throw new InvalidDataException();
+#endif
                     if (data.InitialValues != null && data.InitialValues.Length != 0)
                     {
-                        if (!field.InitialValue.SequenceEqual(data.InitialValues)) throw new InvalidDataException(field.FullName);
+                        if (!field.InitialValue.SequenceEqual(data.InitialValues))
+#if DEBUG
+                            throw new InvalidDataException(field.FullName);
+#else
+                            throw new InvalidDataException();
+#endif
                         field.InitialValue = data.InitialValues;
                     }
                 }
@@ -112,16 +143,29 @@ namespace ILRuntime
             if (method.Name != info.Name || method.Attributes != info.Attributes || method.IsStatic != info.IsStatic ||
                 method.Parameters.Count != info.Parameters.Length || method.GenericParameters.Count != info.GenericParameters.Length ||
                 method.HasBody != (info.CodeBodyRegister.Length != 0))
+#if DEBUG
                 throw new InvalidDataException(method.FullName);
+#else
+                throw new InvalidDataException();
+#endif
             if (!method.HasBody) return;
             var body = method.Body;
-            if (body.Variables.Count != info.LocalVariables.Length) throw new InvalidDataException(method.FullName);
+            if (body.Variables.Count != info.LocalVariables.Length)
+#if DEBUG
+                throw new InvalidDataException(method.FullName);
+#else
+                throw new InvalidDataException();
+#endif
             int cursor = 0;
             T Next<T>() where T : MemberReference
             {
                 if (cursor + 2 > body.Instructions.Count || body.Instructions[cursor].OpCode.Code != Code.Ldtoken ||
                     !(body.Instructions[cursor].Operand is T value) || body.Instructions[cursor + 1].OpCode.Code != Code.Pop)
+#if DEBUG
                     throw new InvalidDataException("Invalid token manifest in " + method.FullName);
+#else
+                    throw new InvalidDataException();
+#endif
                 cursor += 2;
                 return value;
             }
@@ -140,7 +184,11 @@ namespace ILRuntime
                     case NeoRelocation.Field:
                         var field = Next<FieldReference>();
                         if (field.Name != FieldReferences[fix.Index].Name)
+#if DEBUG
                             throw new InvalidDataException("Field reference mismatch in " + method.FullName);
+#else
+                            throw new InvalidDataException();
+#endif
                         tokens[i] = field;
                         break;
                     case NeoRelocation.Method:
@@ -150,17 +198,31 @@ namespace ILRuntime
                         if (target.Name != declaration.Name || target.Parameters.Count != declaration.Parameters.Length ||
                             target.IsGenericInstance != reference.IsGenericInstance || target.HasThis == declaration.IsStatic ||
                             target.GetElementMethod().GenericParameters.Count != declaration.GenericArity)
+#if DEBUG
                             throw new InvalidDataException("Method reference mismatch in " + method.FullName);
+#else
+                            throw new InvalidDataException();
+#endif
                         tokens[i] = target;
                         var op = info.CodeBodyRegister[i];
                         if (op.Code == OpCodeREnum.Callvirt && op.Operand4 != 0) constraints[i] = Next<TypeReference>();
                         break;
-                    default: throw new InvalidDataException(fix.Kind.ToString());
+                    default:
+#if DEBUG
+                        throw new InvalidDataException(fix.Kind.ToString());
+#else
+                        throw new InvalidDataException();
+#endif
                 }
             }
             var catches = info.ExceptionHandlers.Select(h => h.CatchTypeIndex < 0 ? null : Next<TypeReference>()).ToArray();
             if (cursor + 2 != body.Instructions.Count || body.Instructions[cursor].OpCode.Code != Code.Ldnull ||
-                body.Instructions[cursor + 1].OpCode.Code != Code.Throw) throw new InvalidDataException(method.FullName);
+                body.Instructions[cursor + 1].OpCode.Code != Code.Throw)
+#if DEBUG
+                throw new InvalidDataException(method.FullName);
+#else
+                throw new InvalidDataException();
+#endif
             body.Instructions.Clear();
             NeoPatchBody.Bodies.Add(method, new NeoPatchBody {
                 Info = info, Bindings = tokens, Constraints = constraints, CatchTypes = catches
@@ -234,7 +296,12 @@ namespace ILRuntime.Runtime.Enviorment
             module.AttributeEnumUnderlyingType = reference =>
             {
                 var type = GetType(reference, null, null);
-                if (!type.IsEnum) throw new InvalidDataException(reference.FullName);
+                if (!type.IsEnum)
+#if DEBUG
+                    throw new InvalidDataException(reference.FullName);
+#else
+                    throw new InvalidDataException();
+#endif
                 if (type is CLR.TypeSystem.ILType il)
                     return il.TypeDefinition.Fields.Single(field => !field.IsStatic).FieldType;
                 return module.ImportReference(Enum.GetUnderlyingType(type.TypeForCLR));

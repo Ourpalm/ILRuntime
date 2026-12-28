@@ -39,6 +39,8 @@ finally { domain.Dispose(); }
 
 ## 加固格式与诊断
 
+普通和加固构建都在写出前执行完整的 `Validate()`。只有定义 `DEBUG` 时，加载器才在反序列化后重复检查类型布局、指令、重定位和异常区间，并在文件格式异常中提供详细提示。非 `DEBUG` 构建仍检查版本、目标、段边界和解码条件。普通文件没有整包认证，只应加载可信产物。加固构建继续在解密前校验 HMAC。
+
 所有整数以小端写入。文件头偏移 8 的指令集字段最高位标识加固，偏移 12 为段数。普通目录从偏移 16 开始，加固目录前多 16 字节编号表标识。每项 20 字节，依次为段号、偏移、存储长度、解码长度和保护方式。0 表示原始数据，1 表示结构密文，2 表示逐记录密文。寄存器指令直接使用生成编号，补丁指令也使用相同编号。
 
 按 [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) 使用 HKDF-SHA256，盐为 ASCII `ILRN-v2`，两个 info 分别为 `AES-256-CBC`、`HMAC-SHA256`，各派生 32 字节。文件尾是前面全部字节的 32 字节 HMAC。遵循 [Microsoft CBC 认证建议](https://learn.microsoft.com/en-us/dotnet/standard/security/vulnerabilities-cbc-mode)，先验证标签，再解密。每条密文前置独立随机 16 字节 IV，使用 PKCS7 填充。字符串采用 UTF-8，名称和 Cecil 的 #Strings 与 #Blob 记录按原始字节去重，正长度引入密文，负数是已写记录索引的按位取反。特性参数以 Cecil Blob 为解密单位。同一个 Blob 的多个参数一起解密。

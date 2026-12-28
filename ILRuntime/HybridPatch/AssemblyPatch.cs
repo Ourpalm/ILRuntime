@@ -555,7 +555,11 @@ namespace ILRuntime.Hybrid
             if (attr == null)
                 throw new NotSupportedException("The specified assembly is not patchable");
             if (attr.Name != patchInfo.Name || attr.AssemblyHash != patchInfo.BaseHash)
+#if DEBUG
                 throw new NotSupportedException($"Patch not compatible, expected:{attr.Name}({attr.AssemblyHash}) got:{patchInfo.Name}({patchInfo.BaseHash})");
+#else
+                throw new NotSupportedException();
+#endif
             targetAssembly = assembly;
             domain.AddReferenceAssembly(assembly);
             MethodInfo getTypesMI = type.GetMethod(AssemblyInjector.PatchTypeGetPatchableTypesMethodName);

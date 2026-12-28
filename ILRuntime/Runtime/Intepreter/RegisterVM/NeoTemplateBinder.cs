@@ -32,7 +32,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         ClauseKind.Filter => ExceptionHandlerType.Filter,
                         ClauseKind.Finally => ExceptionHandlerType.Finally,
                         ClauseKind.Fault => ExceptionHandlerType.Fault,
+#if DEBUG
                         _ => throw new InvalidDataException("Unknown handler")
+#else
+                        _ => throw new InvalidDataException()
+#endif
                     },
                     CatchType = template.CatchTypes[i] == null ? null :
                         appdomain.GetType(template.CatchTypes[i], declaringType, method),
@@ -91,7 +95,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             case OpCodeREnum.Ldsflda: BindLdsflda(ref op, token); break;
                             case OpCodeREnum.Ldsfld: case OpCodeREnum.Stsfld: EncodeNeoStaticField(ref op, token); break;
                             case OpCodeREnum.Ldtoken: op.OperandLong = appdomain.GetStaticFieldIndex(token, declaringType, method); break;
-                            default: throw new InvalidDataException(op.Code.ToString());
+                            default:
+#if DEBUG
+                                throw new InvalidDataException(op.Code.ToString());
+#else
+                                throw new InvalidDataException();
+#endif
                         }
                         break;
                     case NeoRelocation.Type:
@@ -112,10 +121,20 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             case OpCodeREnum.Cpobj: case OpCodeREnum.Box: case OpCodeREnum.Unbox:
                             case OpCodeREnum.Unbox_Any: case OpCodeREnum.Isinst: case OpCodeREnum.Castclass:
                             case OpCodeREnum.Newarr: op.Operand = type; break;
-                            default: throw new InvalidDataException(op.Code.ToString());
+                            default:
+#if DEBUG
+                                throw new InvalidDataException(op.Code.ToString());
+#else
+                                throw new InvalidDataException();
+#endif
                         }
                         break;
-                    default: throw new InvalidDataException(fix.Kind.ToString());
+                    default:
+#if DEBUG
+                        throw new InvalidDataException(fix.Kind.ToString());
+#else
+                        throw new InvalidDataException();
+#endif
                 }
                 code[i] = op;
             }

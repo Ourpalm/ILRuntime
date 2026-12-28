@@ -98,7 +98,7 @@ if (args[0] == "--execute")
         timer.Restart();
         for (int i = 0; i < 1000; i++) Check((int)Invoke("Sum", i, 1) == i + 1, "Warm sum");
         Console.WriteLine($"Sum passed, {new FileInfo(args[1]).Length} bytes, load {loadTime:F2} ms, allocated {loadBytes} B, first {first:F2} ms, warm {timer.Elapsed.TotalMilliseconds:F2} us/call");
-        ProtectionTests.CheckFile(args[1], key);
+        ProtectionTests.CheckAssembly(args[1], key);
         if (args.Length == 3 && args[2] == "--minimal") return;
         Check((string)Invoke("NameOfField") == "Number", "String");
         foreach (var pair in new[] { (0, 5), (1, 4), (2, 7), (3, 10), (4, -1) })
@@ -225,8 +225,18 @@ var invalidSwitch = (byte[])bytes.Clone();
 // Directory entry 5 points at the jump table count, length, then target PCs.
 int jumpTables = BitConverter.ToInt32(bytes, 16 + 5 * 20 + 4);
 BitConverter.GetBytes(int.MaxValue).CopyTo(invalidSwitch, jumpTables + 8);
+#if DEBUG
 try { Read(invalidSwitch); throw new Exception("Invalid switch target accepted"); }
-catch (InvalidDataException) { }
+catch (InvalidDataException error) { ProtectionTests.CheckDiagnostic(error, "switch target"); }
+#else
+// Release readers skip the full pass. Never execute the malformed test image.
+var malformed = Read(invalidSwitch);
+using (var sink = new BinaryWriter(Stream.Null))
+{
+    try { malformed.WriteToStream(sink); throw new Exception("Invalid switch target written"); }
+    catch (InvalidDataException error) { ProtectionTests.CheckDiagnostic(error, "switch target"); }
+}
+#endif
 Check(child.Interfaces.Single().Name == "Example.IValue", "Missing interface");
 Check(assembly.Types.Single(t => t.Name == "Child+Nested`1").Fields.Single().FieldType.IsGenericParameter, "Nested generic");
 Check(child.Methods.Single(m => m.Name == "Identity").GenericParameters.Length == 1, "Generic method");

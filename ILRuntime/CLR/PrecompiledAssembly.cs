@@ -70,7 +70,11 @@ namespace ILRuntime
         {
             int n = reader.ReadInt32();
             if (n < 0 || n > reader.BaseStream.Length - reader.BaseStream.Position)
+#if DEBUG
                 throw new InvalidDataException("Invalid ILRN count");
+#else
+                throw new InvalidDataException();
+#endif
             return n;
         }
 
@@ -86,7 +90,12 @@ namespace ILRuntime
         public void WriteToStream(BinaryWriter output, byte[] metadataKey)
         {
             var protection = IlcProtection.Create(metadataKey);
-            if (protection != null && Mode == 0) throw new NotSupportedException("Protected ILRN requires register VM");
+            if (protection != null && Mode == 0)
+#if DEBUG
+                throw new NotSupportedException("Protected ILRN requires register VM");
+#else
+                throw new NotSupportedException();
+#endif
             Validate();
             var patch = this as AssemblyPatchInfo;
             int count = (int)Section.Patch + (patch == null ? 0 : 1);
@@ -149,7 +158,12 @@ namespace ILRuntime
                 Emit(Section.Patch, () =>
                 {
                     var hash = Convert.FromBase64String(patch.BaseHash);
-                    if (hash.Length != 16) throw new InvalidDataException("Invalid base hash");
+                    if (hash.Length != 16)
+#if DEBUG
+                        throw new InvalidDataException("Invalid base hash");
+#else
+                        throw new InvalidDataException();
+#endif
                     w.Write(hash);
                     foreach (var type in Types)
                     {
@@ -178,32 +192,74 @@ namespace ILRuntime
             using var verified = protection.Verify(input);
             using var reader = new BinaryReader(verified);
             var result = Parse(reader, protection);
-            if (verified.Position != verified.Length) throw new InvalidDataException("Trailing ILRN data");
+            if (verified.Position != verified.Length)
+#if DEBUG
+                throw new InvalidDataException("Trailing ILRN data");
+#else
+                throw new InvalidDataException();
+#endif
             return result;
         }
 
         static PrecompiledAssembly Parse(BinaryReader input, IlcProtection protection)
         {
             if (input.ReadUInt32() != Magic || input.ReadUInt16() != Version)
+#if DEBUG
                 throw new NotSupportedException("Expected ILRN v2");
+#else
+                throw new NotSupportedException();
+#endif
             byte mode = input.ReadByte();
 #if ENABLE_NEO_MODE
-            if (mode != 2) throw new NotSupportedException("Expected Neo ILRN");
+            if (mode != 2)
+#if DEBUG
+                throw new NotSupportedException("Expected Neo ILRN");
 #else
-            if (mode > 1) throw new NotSupportedException("Expected Legacy ILRN");
+                throw new NotSupportedException();
+#endif
+#else
+            if (mode > 1)
+#if DEBUG
+                throw new NotSupportedException("Expected Legacy ILRN");
+#else
+                throw new NotSupportedException();
+#endif
 #endif
             var kind = (FileKind)input.ReadByte();
-            if (kind > FileKind.PooledAssembly) throw new InvalidDataException("Invalid ILRN file kind");
+            if (kind > FileKind.PooledAssembly)
+#if DEBUG
+                throw new InvalidDataException("Invalid ILRN file kind");
+#else
+                throw new InvalidDataException();
+#endif
             bool patch = kind == FileKind.Patch;
             var pools = kind == FileKind.PooledAssembly ? new MetadataPools() : null;
-            if (input.ReadUInt32() != (ProtectionFlag | (mode == 1 ? 1u : 0u))) throw new NotSupportedException("Unknown instruction set");
-            if (patch && mode == 1) throw new NotSupportedException("Legacy RegisterVM patches are not supported");
+            if (input.ReadUInt32() != (ProtectionFlag | (mode == 1 ? 1u : 0u)))
+#if DEBUG
+                throw new NotSupportedException("Unknown instruction set");
+#else
+                throw new NotSupportedException();
+#endif
+            if (patch && mode == 1)
+#if DEBUG
+                throw new NotSupportedException("Legacy RegisterVM patches are not supported");
+#else
+                throw new NotSupportedException();
+#endif
             int count = input.ReadInt32();
             if (count != (int)Section.Patch + (patch ? 1 : 0))
+#if DEBUG
                 throw new InvalidDataException("Invalid ILRN directory");
+#else
+                throw new InvalidDataException();
+#endif
 #if ILRUNTIME_HARDENED
             if (mode == 0 || !input.ReadBytes(16).AsSpan().SequenceEqual(OpCodeREnum.TableId))
+#if DEBUG
                 throw new NotSupportedException("ILRN opcode table or target mismatch");
+#else
+                throw new NotSupportedException();
+#endif
 #endif
             int offset = HeaderSize + count * EntrySize;
             var decodedLengths = new int[count];
@@ -211,13 +267,27 @@ namespace ILRuntime
             for (int i = 0; i < count; i++)
             {
                 if (input.ReadInt32() != i || input.ReadInt32() != offset)
+#if DEBUG
                     throw new InvalidDataException("Invalid ILRN section offset");
+#else
+                    throw new InvalidDataException();
+#endif
                 int length = input.ReadInt32();
                 int decoded = input.ReadInt32();
-                if (input.ReadUInt32() != Descriptor((Section)i)) throw new NotSupportedException("Unknown section protection");
+                if (input.ReadUInt32() != Descriptor((Section)i))
+#if DEBUG
+                    throw new NotSupportedException("Unknown section protection");
+#else
+                    throw new NotSupportedException();
+#endif
                 decodedLengths[i] = decoded;
                 long expected = Descriptor((Section)i) == 1 ? 32L + decoded / 16 * 16 : decoded;
-                if (decoded < 0 || length != expected) throw new InvalidDataException("Invalid ILRN length");
+                if (decoded < 0 || length != expected)
+#if DEBUG
+                    throw new InvalidDataException("Invalid ILRN length");
+#else
+                    throw new InvalidDataException();
+#endif
                 lengths[i] = length;
                 offset = checked(offset + length);
             }
@@ -229,7 +299,12 @@ namespace ILRuntime
                 var bytes = input.ReadBytes(length);
                 if (bytes.Length != length) throw new EndOfStreamException();
                 if (Descriptor(kind) == 1) bytes = protection.Decrypt(bytes);
-                if (bytes.Length != decodedLengths[(int)kind]) throw new InvalidDataException("Invalid decoded length");
+                if (bytes.Length != decodedLengths[(int)kind])
+#if DEBUG
+                    throw new InvalidDataException("Invalid decoded length");
+#else
+                    throw new InvalidDataException();
+#endif
                 var section = new MemoryStream(bytes, false);
                 return pools != null && kind != Section.Instructions
                     ? new PooledMetadataReader(section, pools, protection) : new MetadataReader(section, protection);
@@ -237,7 +312,11 @@ namespace ILRuntime
             void Finish(BinaryReader reader)
             {
                 if (reader.BaseStream.Position != reader.BaseStream.Length)
+#if DEBUG
                     throw new InvalidDataException("Unexpected ILRN section data");
+#else
+                    throw new InvalidDataException();
+#endif
             }
             T Read<T>(Section kind, Func<BinaryReader,T> read)
             {
@@ -269,7 +348,12 @@ namespace ILRuntime
                 if (protection != null) result.heaps = ExternalHeaps.Read(defs, protection);
                 int length = Count(defs);
                 result.Metadata = defs.ReadBytes(length);
-                if (length == 0 || result.Metadata.Length != length) throw new InvalidDataException("Invalid metadata image");
+                if (length == 0 || result.Metadata.Length != length)
+#if DEBUG
+                    throw new InvalidDataException("Invalid metadata image");
+#else
+                    throw new InvalidDataException();
+#endif
             }
             Finish(defs);
             Finish(code);
@@ -277,7 +361,12 @@ namespace ILRuntime
             {
                 using var extension = Open(Section.Patch);
                 var hash = extension.ReadBytes(16);
-                if (hash.Length != 16) throw new InvalidDataException("Invalid base hash");
+                if (hash.Length != 16)
+#if DEBUG
+                    throw new InvalidDataException("Invalid base hash");
+#else
+                    throw new InvalidDataException();
+#endif
                 info.BaseHash = Convert.ToBase64String(hash);
                 foreach (var type in result.Types)
                 {
@@ -291,7 +380,10 @@ namespace ILRuntime
                 }
                 Finish(extension);
             }
+#if DEBUG
+            // WriteToStream validates every build. Only debug readers repeat the full pass.
             result.Validate();
+#endif
             return result;
         }
     }

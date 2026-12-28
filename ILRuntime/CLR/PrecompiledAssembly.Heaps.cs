@@ -20,7 +20,12 @@ namespace ILRuntime
             {
                 int index = offsets.BinarySearch(checked((int)offset));
                 if (index < 0) index = ~index - 1;
-                if (index < 0) throw new InvalidDataException("Missing metadata name");
+                if (index < 0)
+#if DEBUG
+                    throw new InvalidDataException("Missing metadata name");
+#else
+                    throw new InvalidDataException();
+#endif
                 var bytes = names[index].Value;
                 int start = checked((int)offset - offsets[index]);
                 return Utf8.GetString(bytes, start, bytes.Length - start);
@@ -36,7 +41,11 @@ namespace ILRuntime
                 {
                     int offset = reader.ReadInt32();
                     if (offset <= (i == 0 ? 0 : result.offsets[i - 1]))
+#if DEBUG
                         throw new InvalidDataException("Invalid metadata name offset");
+#else
+                        throw new InvalidDataException();
+#endif
                     result.offsets.Add(offset);
                     result.names.Add(protection.ReadRecord(reader));
                 }
@@ -67,7 +76,12 @@ namespace ILRuntime
                 byte prefix = data[position++];
                 if (prefix < 128) return prefix;
                 if (prefix < 192) return ((prefix & 63) << 8) | data[position++];
-                if (prefix >= 224) throw new InvalidDataException("Invalid ECMA-335 blob length");
+                if (prefix >= 224)
+#if DEBUG
+                    throw new InvalidDataException("Invalid ECMA-335 blob length");
+#else
+                    throw new InvalidDataException();
+#endif
                 return ((prefix & 31) << 24) | (data[position++] << 16) | (data[position++] << 8) | data[position++];
             }
 
@@ -83,7 +97,12 @@ namespace ILRuntime
                         int offset = position;
                         bool name = heap == "#Strings";
                         int length = name ? Array.IndexOf(data, (byte)0, position) - position : BlobSize(data, ref position);
-                        if (length < 0 || length > data.Length - position) throw new InvalidDataException(heap);
+                        if (length < 0 || length > data.Length - position)
+#if DEBUG
+                            throw new InvalidDataException(heap);
+#else
+                            throw new InvalidDataException();
+#endif
                         var bytes = data.AsSpan(position, length).ToArray();
                         var record = new Lazy<byte[]>(() => bytes);
                         if (name)

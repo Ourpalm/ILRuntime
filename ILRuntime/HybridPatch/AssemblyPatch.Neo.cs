@@ -46,7 +46,12 @@ namespace ILRuntime.Hybrid
                         }
                         else bindings[i] = new FieldReference(field.Name, ResolveType(field.FieldType, domain, declaring), declaring);
                         break;
-                    default: throw new InvalidDataException($"Invalid relocation {fix.Kind}");
+                    default:
+#if DEBUG
+                        throw new InvalidDataException($"Invalid relocation {fix.Kind}");
+#else
+                        throw new InvalidDataException();
+#endif
                 }
             }
             NeoPatchBody.Bodies.Add(method, new NeoPatchBody {

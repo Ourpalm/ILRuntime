@@ -6,14 +6,14 @@ try {
     if ($LASTEXITCODE) { throw 'Minimal build failed' }
     dotnet build ILRuntimeCompiler.Tests/Fixture -c Release
     if ($LASTEXITCODE) { throw 'Fixture build failed' }
-    foreach ($config in 'Release', 'Release_Neo') {
+    foreach ($config in 'Debug', 'Debug_Neo', 'Release', 'Release_Neo') {
         foreach ($project in 'ILRuntimeCompiler', 'ILRuntimeCompiler.Tests') {
             dotnet build $project -c $config
             if ($LASTEXITCODE) { throw "$project build failed" }
         }
-        $tool = if ($config -eq 'Release') { 'ilrtc' } else { 'ilrtc-neo' }
+        $tool = if ($config -like '*_Neo') { 'ilrtc-neo' } else { 'ilrtc' }
         $compiler = "ILRuntimeCompiler/bin/$config/net8.0/$tool.exe"
-        $modes = if ($config -eq 'Release') { 0, 1 } else { 2 }
+        $modes = if ($config -like '*_Neo') { 2 } else { 0, 1 }
         foreach ($mode in $modes) {
             $flags = @()
             if ($mode -eq 1) { $flags += '--register' }

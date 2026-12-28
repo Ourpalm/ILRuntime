@@ -19,7 +19,12 @@ namespace ILRuntime
 
         static int Header(int opcode)
         {
-            if ((uint)opcode > CodeMask) throw new InvalidDataException("ILRN opcode exceeds ten bits");
+            if ((uint)opcode > CodeMask)
+#if DEBUG
+                throw new InvalidDataException("ILRN opcode exceeds ten bits");
+#else
+                throw new InvalidDataException();
+#endif
             return opcode;
         }
 
@@ -48,7 +53,11 @@ namespace ILRuntime
             {
                 byte part = reader.ReadByte();
                 if (part == 0 || (shift == 63 && part != 1))
+#if DEBUG
                     throw new InvalidDataException("Invalid ILRN operand");
+#else
+                    throw new InvalidDataException();
+#endif
                 bits |= (ulong)(part & 127) << shift;
                 if (part < 128) return (long)(bits >> 1) ^ -(long)(bits & 1);
             }
@@ -64,7 +73,12 @@ namespace ILRuntime
         internal static OpCode ReadStack(BinaryReader reader)
         {
             int header = reader.ReadUInt16();
-            if ((header & 0xf000) != 0) throw new InvalidDataException("Invalid ILRN stack operand mask");
+            if ((header & 0xf000) != 0)
+#if DEBUG
+                throw new InvalidDataException("Invalid ILRN stack operand mask");
+#else
+                throw new InvalidDataException();
+#endif
             return new OpCode {
                 Code = (OpCodeEnum)(header & CodeMask),
                 TokenInteger = checked((int)ReadValue(reader, header, 0)),

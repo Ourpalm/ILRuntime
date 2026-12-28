@@ -26,7 +26,11 @@ namespace ILRuntime.Hybrid
         public new static AssemblyPatchInfo FromStream(BinaryReader reader, byte[] metadataKey)
         {
             return PrecompiledAssembly.FromStream(reader, metadataKey) as AssemblyPatchInfo
+#if DEBUG
                 ?? throw new InvalidDataException("Expected an ILRN patch");
+#else
+                ?? throw new InvalidDataException();
+#endif
         }
     }
 
@@ -400,7 +404,11 @@ namespace ILRuntime.Hybrid
                 info.GenericDefinition = FromStream(br);
                 int cnt = PrecompiledAssembly.Count(br);
                 if (info.GenericDefinition.IsGenericInstance || cnt == 0 || cnt != info.GenericDefinition.GenericArity)
+#if DEBUG
                     throw new InvalidDataException("Generic method arity mismatch");
+#else
+                    throw new InvalidDataException();
+#endif
                 info.GenericArguments = new KeyValuePair<string, TypeReferencePatchInfo>[cnt];
                 for (int i = 0; i < cnt; i++)
                 {
@@ -412,7 +420,12 @@ namespace ILRuntime.Hybrid
                 info.DeclaringType = TypeReferencePatchInfo.FromStream(br);
                 info.ReturnType = TypeReferencePatchInfo.FromStream(br);
                 info.GenericArity = br.ReadInt32();
-                if ((uint)info.GenericArity > ushort.MaxValue) throw new InvalidDataException("Invalid generic arity");
+                if ((uint)info.GenericArity > ushort.MaxValue)
+#if DEBUG
+                    throw new InvalidDataException("Invalid generic arity");
+#else
+                    throw new InvalidDataException();
+#endif
                 info.name = MetadataName.Read(br);
                 int cnt = PrecompiledAssembly.Count(br);
                 info.Parameters = new TypeReferencePatchInfo[cnt];
@@ -617,9 +630,19 @@ namespace ILRuntime.Hybrid
                 for (int i = 0; i < fixCount; i++)
                 {
                     int pc = br.ReadInt32();
-                    if (pc <= previous || pc >= cnt) throw new InvalidDataException("Invalid template fixup index");
+                    if (pc <= previous || pc >= cnt)
+#if DEBUG
+                        throw new InvalidDataException("Invalid template fixup index");
+#else
+                        throw new InvalidDataException();
+#endif
                     var fix = new NeoPatchOperand(br);
-                    if (fix.Kind == NeoRelocation.Registers) throw new InvalidDataException("Empty fixup");
+                    if (fix.Kind == NeoRelocation.Registers)
+#if DEBUG
+                        throw new InvalidDataException("Empty fixup");
+#else
+                        throw new InvalidDataException();
+#endif
                     info.Relocations[pc] = fix;
                     previous = pc;
                 }
@@ -815,7 +838,11 @@ namespace ILRuntime.Hybrid
             if (br.ReadBoolean()) info.AssemblyIdentity = br.ReadString();
             info.ArrayRank = br.ReadByte();
             if (indirection > 2 || (indirection != 0 && info.IsArray))
+#if DEBUG
                 throw new InvalidDataException("Invalid ILRN type indirection");
+#else
+                throw new InvalidDataException();
+#endif
             info.IsGenericParameter = br.ReadBoolean();
             info.IsGenericInstance = br.ReadBoolean();
             info.IsInternal = br.ReadBoolean();
@@ -827,7 +854,12 @@ namespace ILRuntime.Hybrid
             {
                 info.MethodParameter = br.ReadBoolean();
                 info.GenericPosition = br.ReadInt32();
-                if ((uint)info.GenericPosition > ushort.MaxValue) throw new InvalidDataException("Invalid generic position");
+                if ((uint)info.GenericPosition > ushort.MaxValue)
+#if DEBUG
+                    throw new InvalidDataException("Invalid generic position");
+#else
+                    throw new InvalidDataException();
+#endif
                 info.name = MetadataName.Read(br);
             }
             else if (info.IsGenericInstance)
