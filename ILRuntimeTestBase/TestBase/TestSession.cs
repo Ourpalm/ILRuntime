@@ -65,8 +65,17 @@ namespace ILRuntimeTest.TestBase
                     _app.DebugService.StartDebugService(56000);
                 }
                 catch { }
-                fs2 = new System.IO.FileStream(pdbPath, FileMode.Open);
+                if (assemblyPath.EndsWith(".ilc", StringComparison.OrdinalIgnoreCase))
                 {
+                    _app.AddReferenceAssembly(System.Reflection.Assembly.Load("LitJson"));
+                    _app.AddReferenceAssembly(typeof(HotfixClass).Assembly);
+                    var key = Environment.GetEnvironmentVariable("ILRUNTIME_TEST_METADATA_KEY");
+                    using (fs)
+                        _app.LoadILC(fs, key == null ? null : File.ReadAllBytes(key));
+                }
+                else
+                {
+                    fs2 = new System.IO.FileStream(pdbPath, FileMode.Open);
                     ILRuntime.Mono.Cecil.Cil.ISymbolReaderProvider symbolReaderProvider = null;
                     if (pdbPath.EndsWith(".pdb"))
                     {
@@ -91,6 +100,11 @@ namespace ILRuntimeTest.TestBase
         public void Load(string assemblyPath, string patchPath, bool useRegister)
         {
             LoadTestAssembly(assemblyPath, useRegister ? ILRuntime.Runtime.ILRuntimeJITFlags.JITImmediately : ILRuntime.Runtime.ILRuntimeJITFlags.JITOnDemand);
+            if (patchPath == "-")
+            {
+                lastSession = this;
+                return;
+            }
             using (fs = new FileStream(patchPath, FileMode.Open))
             {
                 var patch = AssemblyPatch.LoadFromStream(fs);

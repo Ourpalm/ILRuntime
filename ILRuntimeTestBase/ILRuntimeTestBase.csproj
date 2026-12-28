@@ -39,6 +39,12 @@
     <DefineConstants>$(DefineConstants);DEBUG</DefineConstants>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(Configuration)'=='Release_Neo_AOT'">
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>ENABLE_NEO_MODE;ILRUNTIME_PRECOMPILED_ONLY</DefineConstants>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\ILRuntime\ILRuntime.csproj" />
     <ProjectReference Include="..\LitJson\LitJson.csproj" />

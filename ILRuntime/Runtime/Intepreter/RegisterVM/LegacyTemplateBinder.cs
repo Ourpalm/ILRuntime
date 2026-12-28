@@ -16,6 +16,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             var code = (OpCodeR[])info.CodeBodyRegister.Clone();
             var handlers = new ExceptionHandler[info.ExceptionHandlers.Length];
             var switches = new Dictionary<int, int[]>();
+            Dictionary<int, List<OpCodeR>> before = null;
+            HashSet<int> omitted = null;
             for (int i = 0; i < handlers.Length; i++)
             {
                 var clause = info.ExceptionHandlers[i];
@@ -33,7 +35,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 var token = template.Bindings[i];
                 switch (info.Relocations[i].Kind)
                 {
-                    case NeoRelocation.Registers: break;
+                    case NeoRelocation.Registers:
+                        // Older templates retained the CIL prefix as a standalone instruction.
+                        if (op.Code == OpCodeREnum.Readonly) (omitted ??= new HashSet<int>()).Add(i);
+                        break;
                     case NeoRelocation.Switch: switches.Add(op.Operand, (int[])token); break;
                     // Legacy exception dispatch writes the exception register itself.
                     case NeoRelocation.Catch: break;
@@ -43,11 +48,17 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         if (template.Constraints[i] != null)
                         {
                             var receiver = appdomain.GetType(template.Constraints[i], declaringType, method);
-                            target = receiver.GetVirtualMethod(target);
-                            appdomain.CacheMethod(target);
-                            op.Code = OpCodeREnum.Call;
-                            op.Operand4 = 0;
-                            op.Operand2 = target.GetHashCode();
+                            appdomain.CacheType(receiver);
+                            var prefix = new List<OpCodeR>();
+                            int count = target.ParameterCount + 1;
+                            for (int p = 0; p < Math.Min(count, CallRegisterParamCount); p++)
+                                prefix.Add(new OpCodeR { Code = OpCodeREnum.Push,
+                                    Operand = target is ILMethod ? 1 : 0,
+                                    Register1 = p == 0 ? op.Register2 : p == 1 ? op.Register3 : op.Register4 });
+                            prefix.Add(new OpCodeR { Code = OpCodeREnum.Constrained,
+                                Operand = receiver.GetHashCode(), Operand2 = op.Operand2 });
+                            (before ??= new Dictionary<int, List<OpCodeR>>()).Add(i, prefix);
+                            op.Operand4 = 1;
                         }
                         break;
                     case NeoRelocation.Field:
@@ -72,6 +83,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #endif
                 }
             }
+            if (before != null || omitted != null)
+                code = ExpandTemplate(code, before, null, omitted, switches, handlers);
             destination = new CompiledFrame {
                 CodeBody = code, SwitchTargets = switches, TemplateHandlers = handlers,
                 StackRegisterCount = info.RegisterCount - def.Parameters.Count - (def.HasThis ? 1 : 0) - def.Body.Variables.Count

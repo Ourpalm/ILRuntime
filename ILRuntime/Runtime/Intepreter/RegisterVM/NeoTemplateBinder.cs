@@ -18,7 +18,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             var info = template.Info;
             var code = (OpCodeR[])info.CodeBodyRegister.Clone();
             short registerCount = info.RegisterCount;
-            Dictionary<int, ILType> receivers = null;
+            Dictionary<int, List<OpCodeR>> before = null;
+            Dictionary<int, OpCodeR> after = null;
+            HashSet<int> omitted = null;
             var frame = new CompiledFrame {
                 SwitchTargets = new Dictionary<int,int[]>(),
                 NeoExceptionHandlers = new ExceptionHandler[info.ExceptionHandlers.Length]
@@ -51,7 +53,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 object token = template.Bindings[i];
                 switch (fix.Kind)
                 {
-                    case NeoRelocation.Registers: continue;
+                    case NeoRelocation.Registers:
+                        if (op.Code == OpCodeREnum.Readonly) (omitted ??= new HashSet<int>()).Add(i);
+                        continue;
                     case NeoRelocation.Switch:
                         frame.SwitchTargets.Add(op.Operand, (int[])token);
                         break;
@@ -63,16 +67,49 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         break;
                     case NeoRelocation.Local:
                         var local = appdomain.GetType(token, declaringType, method);
-                        if (!local.IsValueType && !local.IsByRef) op.Code = OpCodeREnum.Ldnull;
-                        op.Operand = method.GetTypeTokenHashCode(token);
+                        // Older producers emitted local initializers even for managed pointers.
+                        // Only a CIL initobj (Type relocation) may write through an address.
+                        if (local.IsByRef)
+                        {
+                            (omitted ??= new HashSet<int>()).Add(i);
+                            continue;
+                        }
+                        if (!local.IsValueType) op.Code = OpCodeREnum.Ldnull;
+                        appdomain.CacheType(local);
+                        op.Operand = local.GetHashCode();
                         break;
                     case NeoRelocation.String: op.OperandLong = appdomain.CacheString(token); break;
                     case NeoRelocation.Method:
-                        var receiver = BindCall(ref op, token, template.Constraints[i]);
-                        if (receiver != null)
+                        var receiver = BindCall(ref op, token, template.Constraints[i], out var target);
+                        if (op.Code == OpCodeREnum.Call || op.Code == OpCodeREnum.Callvirt ||
+                            op.Code == OpCodeREnum.Callvirt_CLR || receiver != null)
                         {
-                            int pushes = Math.Max(0, ((MethodReference)token).Parameters.Count + 1 - CallRegisterParamCount);
-                            (receivers ??= new Dictionary<int, ILType>()).Add(i - pushes, receiver);
+                            int pushes = Math.Max(0, target.ParameterCount + (target.HasThis ? 1 : 0) - CallRegisterParamCount);
+                            List<OpCodeR> prefix = null;
+                            if (receiver != null)
+                                ConvertArgument(code, i, ref op, pushes, 0, receiver, true, ref prefix, ref registerCount);
+                            if (target is CLRMethod clr && !clr.IsConstructor && !clr.IsDelegateInvoke && clr.NullableBinding == null)
+                            {
+                                var call = (MethodReference)token;
+                                for (int p = 0; p < clr.ParameterCount; p++)
+                                {
+                                    if (!(clr.Parameters[p] is CLRType) || clr.Parameters[p].TypeForCLR != typeof(ILTypeInstance)) continue;
+                                    var argument = GetNeoGenericStruct(call, call.Parameters[p].ParameterType);
+                                    if (argument != null)
+                                        ConvertArgument(code, i, ref op, pushes, p + (clr.HasThis ? 1 : 0),
+                                            argument, false, ref prefix, ref registerCount);
+                                }
+                                if (clr.ReturnType is CLRType && clr.ReturnType.TypeForCLR == typeof(ILTypeInstance) &&
+                                    GetNeoGenericStruct(call, call.ReturnType) is ILType result)
+                                {
+                                    short destinationRegister = op.Register1;
+                                    op.Register1 = checked(registerCount++);
+                                    (after ??= new Dictionary<int, OpCodeR>()).Add(i, new OpCodeR {
+                                        Code = OpCodeREnum.Unbox_Any, Register1 = destinationRegister,
+                                        Register2 = op.Register1, Operand = result.GetHashCode() });
+                                }
+                            }
+                            if (prefix != null) (before ??= new Dictionary<int, List<OpCodeR>>()).Add(i - pushes, prefix);
                         }
                         break;
                     case NeoRelocation.Field:
@@ -85,7 +122,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 Register2 = op.Code == OpCodeREnum.Ldsfld ? (short)-1 :
                                     op.Code == OpCodeREnum.Ldfld ? value : fieldReceiver,
                                 Register3 = op.Code == OpCodeREnum.Stfld ? value : (short)-1, Register4 = -1 };
-                            BindCall(ref op, token);
+                            ResolveTemplateCall(ref op, token);
                         }
                         else switch (op.Code)
                         {
@@ -138,8 +175,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 }
                 code[i] = op;
             }
-            if (receivers != null)
-                code = ExpandInterfaceReceivers(code, receivers, ref registerCount, ref frame);
+            if (before != null || after != null || omitted != null)
+                code = ExpandTemplate(code, before, after, omitted, frame.SwitchTargets, frame.NeoExceptionHandlers);
             short locals = checked((short)(def.Parameters.Count + (def.HasThis ? 1 : 0)));
             short bottom = checked((short)(locals + def.Body.Variables.Count));
             var slots = new List<IType>(BuildInitialRegisterTypes(locals, registerCount));
@@ -153,89 +190,76 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
             frame.StackRegisterCount = registerCount - bottom;
             frame.CodeBody = code;
-            BindFrame(ref frame, slots.ToArray(), null);
             destination = frame;
+            // Recursive calls need the parameter layout while lowering the caller.
+            BindFrame(ref destination, slots.ToArray(), null);
         }
 
-        // A template has already allocated distinct slots for each stack write.
-        // Insert the dereference (and value copy) before the first push of this call.
-        static OpCodeR[] ExpandInterfaceReceivers(OpCodeR[] code, Dictionary<int, ILType> receivers,
-            ref short registerCount, ref CompiledFrame frame)
+        // Leading arguments use Push, the final three live in the call instruction.
+        static ref short ArgumentRegister(OpCodeR[] code, int index, ref OpCodeR call, int slot)
         {
-            var result = new List<OpCodeR>(code.Length + receivers.Count * 2);
-            var address = new int[code.Length + 1];
-            for (int i = 0; i < code.Length; i++)
+            if (slot < 0) return ref code[index + slot].Register1;
+            switch (slot)
             {
-                address[i] = result.Count;
-                var op = code[i];
-                if (receivers.TryGetValue(i, out var type))
-                {
-                    bool push = op.Code == OpCodeREnum.Push;
-                    short source = push ? op.Register1 : op.Register2;
-                    int token = type.GetHashCode();
-                    checked
-                    {
-                        short value = registerCount++;
-                        result.Add(new OpCodeR { Code = OpCodeREnum.Ldobj, Register1 = value, Register2 = source, Operand = token });
-                        if (type.IsValueType)
-                        {
-                            short box = registerCount++;
-                            result.Add(new OpCodeR { Code = OpCodeREnum.Box, Register1 = box, Register2 = value, Operand = token });
-                            value = box;
-                        }
-                        if (push) op.Register1 = value;
-                        else op.Register2 = value;
-                    }
-                }
-                result.Add(op);
+                case 0: return ref call.Register2;
+                case 1: return ref call.Register3;
+                case 2: return ref call.Register4;
+                default: throw new InvalidProgramException();
             }
-            address[code.Length] = result.Count;
-            var expanded = result.ToArray();
-            foreach (ref var op in expanded.AsSpan())
-            {
-                if (Optimizer.IsBranching(op.Code) || op.Code == OpCodeREnum.Leave || op.Code == OpCodeREnum.Leave_S)
-                    op.Operand = address[op.Operand];
-                else if (op.Code == OpCodeREnum.Switch)
-                    frame.SwitchTargets[op.Operand] = Array.ConvertAll(frame.SwitchTargets[op.Operand], target => address[target]);
-            }
-            foreach (var handler in frame.NeoExceptionHandlers)
-            {
-                handler.TryStart = address[handler.TryStart];
-                handler.TryEnd = address[handler.TryEnd + 1] - 1;
-                handler.HandlerStart = address[handler.HandlerStart];
-                handler.HandlerEnd = address[handler.HandlerEnd + 1] - 1;
-                if (handler.FilterStart >= 0) handler.FilterStart = address[handler.FilterStart];
-            }
-            return expanded;
         }
 
-        ILType BindCall(ref OpCodeR op, object token, TypeReference constraint = null)
+        static void ConvertArgument(OpCodeR[] code, int index, ref OpCodeR call, int pushes, int argument,
+            IType type, bool dereference, ref List<OpCodeR> prefix, ref short count)
         {
-            var target = ResolveTemplateCall(ref op, token);
+            ref short source = ref ArgumentRegister(code, index, ref call, argument - pushes);
+            prefix ??= new List<OpCodeR>();
+            if (dereference)
+            {
+                short value = checked(count++);
+                prefix.Add(new OpCodeR { Code = OpCodeREnum.Ldobj, Register1 = value, Register2 = source, Operand = type.GetHashCode() });
+                source = value;
+            }
+            if (type.IsValueType)
+            {
+                short box = checked(count++);
+                prefix.Add(new OpCodeR { Code = OpCodeREnum.Box, Register1 = box, Register2 = source, Operand = type.GetHashCode() });
+                source = box;
+            }
+        }
+
+        IType BindCall(ref OpCodeR op, object token, TypeReference constraint, out IMethod target)
+        {
+            target = ResolveTemplateCall(ref op, token);
             if (constraint != null)
             {
                 var receiver = appdomain.GetType(constraint, declaringType, method);
-                IMethod implementation;
-                if (receiver is ILType il && target.DeclearingType is ILType { IsInterface: true })
-                {
-                    implementation = il.IsValueType ? il.GetDelegateVirtualMethod(target) : target;
-                    if (implementation == null) throw new MissingMethodException(il.FullName, target.Name);
-                    if (implementation.DeclearingType.IsInterface)
-                    {
-                        appdomain.CacheType(il);
-                        InitializeCallvirtDispatch(ref op, target);
-                        return il;
-                    }
-                }
-                else implementation = receiver.GetVirtualMethod(target);
-                if (implementation.DeclearingType != receiver)
-                    throw new NotSupportedException($"Constrained call {receiver} -> {target}");
-                appdomain.CacheMethod(implementation);
-                op.Code = OpCodeREnum.Call;
-                op.Operand2 = implementation.GetHashCode();
                 op.Operand4 = 0;
+                if (receiver.IsValueType)
+                {
+                    var implementation = receiver is ILType il
+                        ? il.GetDelegateVirtualMethod(target) : receiver.GetVirtualMethod(target);
+                    if (implementation?.DeclearingType == receiver)
+                    {
+                        target = implementation;
+                        appdomain.CacheMethod(target);
+                        op.Code = OpCodeREnum.Call;
+                        op.Operand2 = target.GetHashCode();
+                        return null;
+                    }
+                    if (target.DeclearingType != appdomain.ObjectType &&
+                        !(implementation?.DeclearingType is ILType { IsInterface: true }) &&
+                        !(receiver.IsEnum && target.DeclearingType.TypeForCLR == typeof(Enum)))
+                        throw new NotSupportedException($"Constrained call {receiver} -> {target}");
+                }
+                appdomain.CacheType(receiver);
+                if (op.Code == OpCodeREnum.Callvirt) InitializeCallvirtDispatch(ref op, target);
+                return receiver;
             }
             if (op.Code == OpCodeREnum.Ldtoken) op.Operand = 2;
+#if !DEBUG
+            if (op.Code == OpCodeREnum.Callvirt && target is ILMethod fixedTarget && HasFixedVirtualTarget(fixedTarget))
+                op.Code = OpCodeREnum.Call;
+#endif
             if (op.Code == OpCodeREnum.Callvirt) InitializeCallvirtDispatch(ref op, target);
             return null;
         }

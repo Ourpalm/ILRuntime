@@ -235,7 +235,7 @@ namespace ILRuntimeTest.TestFramework
                 var app = new ILRuntime.Runtime.Enviorment.AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
                 try
                 {
-                    app.LoadAssembly(bytes);
+                    NeoFixture.Load(app, bytes);
                     if (!Equals(true, app.Invoke(value.FullName, run.Name, null, Array.Empty<object>())))
                         throw new InvalidOperationException("Step 18 IL constructor scratch was not cleared.");
                 }

@@ -213,7 +213,7 @@ namespace ILRuntimeTest.TestFramework
                 il.Emit(Cil.OpCodes.Ret);
                 module.Write(bytes);
                 bytes.Position = 0;
-                app.LoadAssembly(bytes);
+                NeoFixture.Load(app, bytes);
                 return (ILMethod)app.LoadedTypes[type.FullName].GetMethod(method.Name, 0);
             }
         }
@@ -259,7 +259,7 @@ namespace ILRuntimeTest.TestFramework
                 bytes.Position = 0;
 
                 var app = new AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
-                app.LoadAssembly(bytes);
+                NeoFixture.Load(app, bytes);
                 var target = (ILMethod)app.LoadedTypes["Tests.End"].GetMethod(method.Name, 1);
                 Same(original, Capture(() => app.Invoke(target, null, original)));
             }
@@ -327,7 +327,7 @@ namespace ILRuntimeTest.TestFramework
                     bytes.Position = 0;
 
                     var app = new AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
-                    app.LoadAssembly(bytes);
+                    NeoFixture.Load(app, bytes);
                     var target = (ILMethod)app.LoadedTypes["Tests.Clauses"].GetMethod(method.Name, 0);
                     var intp = new ILIntepreter(app);
                     object stack = StackOf(intp);

@@ -1308,7 +1308,10 @@ namespace ILRuntime.Runtime.Intepreter
                             case OpCodeREnum.Move:
                                 {
                                     reg1 = (r + ip->Register2);
-                                    CopyToRegister(ref info, ip->Register1, reg1);
+                                    if (reg1->ObjectType == ObjectTypes.StaticFieldReference)
+                                        r[ip->Register1] = *reg1;
+                                    else
+                                        CopyToRegister(ref info, ip->Register1, reg1);
                                 }
                                 break;
 
@@ -4169,11 +4172,13 @@ namespace ILRuntime.Runtime.Intepreter
                                     }
                                     else if (objRef->ObjectType < ObjectTypes.StackObjectReference)
                                     {
-                                        //Nothing to do with primitive types
+                                        if (ip->Register1 != ip->Register2)
+                                            CopyToRegister(ref info, ip->Register1, objRef);
                                     }
                                     else if (objRef->ObjectType == ObjectTypes.ValueTypeObjectReference)
                                     {
-                                        //Nothing to do with ValueTypeReference
+                                        if (ip->Register1 != ip->Register2)
+                                            CopyToRegister(ref info, ip->Register1, objRef);
                                     }
                                     else
                                         throw new InvalidCastException();
@@ -5341,7 +5346,8 @@ namespace ILRuntime.Runtime.Intepreter
                         bool isJmp = HandleException(ex, ref esp, ehs, method, (int)(ip - ptr), ref frame, ref lastCaughtEx, ref pendingFinallyException, ref unhandledException, ref finallyEndAddress, out int jmpTarget, out bool isCatch);
                         if (isCatch)
                         {
-                            short exReg = (short)(paramCnt + locCnt);
+                            short exReg = ptr[jmpTarget].Code == OpCodeREnum.EnterCatch
+                                ? ptr[jmpTarget].Register1 : (short)(paramCnt + locCnt);
                             AssignToRegister(ref info, exReg, ex);
                         }
                         if (isJmp)

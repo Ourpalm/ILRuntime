@@ -72,6 +72,8 @@ try
     // when the domain is created. Never load the input DLL as a CLR assembly.
     foreach (var reference in module.AssemblyReferences)
     {
+        // Cecil-generated modules can reference the running core library directly.
+        if (reference.FullName == typeof(object).Assembly.FullName) continue;
         var dependency = resolver.Resolve(reference);
         System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(
             Path.GetFullPath(dependency.MainModule.FileName));

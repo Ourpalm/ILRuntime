@@ -40,6 +40,11 @@
     <DefineConstants>ENABLE_NEO_MODE</DefineConstants>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(Configuration)'=='Release_Neo_AOT'">
+    <DefineConstants>ENABLE_NEO_MODE</DefineConstants>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\ILRuntimeTestBase\ILRuntimeTestBase.csproj" />
   </ItemGroup>

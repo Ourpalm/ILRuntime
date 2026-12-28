@@ -2045,6 +2045,44 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             return appdomain.GetMethod(token, declaringType, method, out invalidToken);
         }
 
+        // Branches and protected regions refer to the original template. Keep conversions
+        // inside the call's region and outside any branch to the following instruction.
+        static OpCodeR[] ExpandTemplate(OpCodeR[] code, Dictionary<int, List<OpCodeR>> before,
+            Dictionary<int, OpCodeR> after, HashSet<int> omitted, Dictionary<int, int[]> switches,
+            CLR.Method.ExceptionHandler[] handlers)
+        {
+            var result = new List<OpCodeR>(code.Length);
+            var address = new int[code.Length + 1];
+            for (int i = 0; i < code.Length; i++)
+            {
+                address[i] = result.Count;
+                if (omitted != null && omitted.Contains(i)) continue;
+                if (before != null && before.TryGetValue(i, out var prefix)) result.AddRange(prefix);
+                result.Add(code[i]);
+                if (after != null && after.TryGetValue(i, out var suffix)) result.Add(suffix);
+            }
+            address[code.Length] = result.Count;
+            var expanded = result.ToArray();
+            foreach (ref var op in expanded.AsSpan())
+            {
+                if (Optimizer.IsBranching(op.Code) || op.Code == OpCodeREnum.Leave || op.Code == OpCodeREnum.Leave_S)
+                    op.Operand = address[op.Operand];
+                else if (op.Code == OpCodeREnum.Switch)
+                    switches[op.Operand] = Array.ConvertAll(switches[op.Operand], target => address[target]);
+            }
+            foreach (var handler in handlers)
+            {
+                handler.TryStart = address[handler.TryStart];
+                handler.TryEnd = address[handler.TryEnd + 1] - 1;
+                handler.HandlerStart = address[handler.HandlerStart];
+                handler.HandlerEnd = address[handler.HandlerEnd + 1] - 1;
+#if ENABLE_NEO_MODE
+                if (handler.FilterStart >= 0) handler.FilterStart = address[handler.FilterStart];
+#endif
+            }
+            return expanded;
+        }
+
         IMethod ResolveTemplateCall(ref OpCodeR op, object token)
         {
             var target = ResolveCallTarget(op, token, out bool invalid);

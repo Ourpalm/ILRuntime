@@ -51,6 +51,12 @@
     <DefineConstants>$(DefineConstants);ENABLE_NEO_MODE</DefineConstants>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(Configuration)'=='Release_Neo_AOT'">
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);ENABLE_NEO_MODE</DefineConstants>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\ILRuntime\ILRuntime.csproj" />
   </ItemGroup>

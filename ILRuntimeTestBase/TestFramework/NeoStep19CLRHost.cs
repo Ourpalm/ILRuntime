@@ -119,7 +119,7 @@ namespace ILRuntimeTest.TestFramework
 
                 module.Write(bytes);
                 bytes.Position = 0;
-                domain.LoadAssembly(bytes);
+                NeoFixture.Load(domain, bytes);
                 var il = (MethodInfo)domain.Invoke(container.FullName, "GenericIL", null);
                 var clr = (MethodInfo)domain.Invoke(container.FullName, "CLR", null);
                 if ((int)il.Invoke(null, null) != 42 || (int)clr.Invoke(null, new object[] { -42 }) != 42 ||

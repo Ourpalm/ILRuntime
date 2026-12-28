@@ -31,8 +31,15 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 fixes.Add(fix);
             }
             for (short i = locals; i < bottom; i++)
+            {
+                // A managed pointer is assigned by the first address-producing instruction.
+                // Initobj would write through an uninitialized address.
+                var local = body.Variables[i - locals].VariableType;
+                if (local is PinnedType pinned) local = pinned.ElementType;
+                if (local.IsByReference) continue;
                 Emit(new OpCodeR { Code = OpCodeREnum.Initobj, Register1 = i, Operand2 = 1 },
                     new NeoPatchOperand { Kind = NeoRelocation.Local, Index = i - locals });
+            }
 
             var ranges = new Dictionary<CodeBasicBlock, (int Start, int End, short Input)>();
             int pc = 0;
@@ -61,6 +68,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     switch (fix.Kind)
                     {
                         case NeoRelocation.Registers:
+                            if (ins.OpCode.Code == Code.Readonly) break;
                             int start = block.FinalInstructions.Count;
                             compiler.Translate(block, ins, locals, ref top);
                             for (int i = start; i < block.FinalInstructions.Count; i++)

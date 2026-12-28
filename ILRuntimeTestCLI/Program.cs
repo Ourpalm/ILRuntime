@@ -95,7 +95,7 @@ namespace ILRuntimeTestCLI
             {
                 Console.WriteLine("Usage: ILRuntimeTestCLI --generate-bindings path");
                 Console.WriteLine("Usage: ILRuntimeTestCLI --benchmark path [--no-jit]");
-                Console.WriteLine("Usage: ILRuntimeTestCLI path patchPath useRegister[true|false] [nameFilter]");
+                Console.WriteLine("Usage: ILRuntimeTestCLI assembly[.dll|.ilc] patchPath|- useRegister[true|false] [nameFilter]");
                 return -1;
             }
 
@@ -130,6 +130,8 @@ namespace ILRuntimeTestCLI
                     }
                 }
                 var res = i.CheckResult();
+                if (patchPath == "-")
+                    Console.WriteLine($"{Environment.NewLine}OUTCOME {res.Result} {res.HasTodo} {i.TestName}");
                 if (res.Result == ILRuntimeTest.Test.TestResults.Failed)
                 {
                     if (res.HasTodo)

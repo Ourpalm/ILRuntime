@@ -96,7 +96,7 @@ namespace ILRuntimeTest.TestFramework
             var app = new ILRuntime.Runtime.Enviorment.AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
             try
             {
-                app.LoadAssembly(bytes);
+                NeoFixture.Load(app, bytes);
                 unsafe
                 {
                     app.RegisterCLRMethodRedirectionNeo(checkLayout, (intp, frame, refs, method, newobj, result, root) =>

@@ -30,7 +30,7 @@ namespace ILRuntimeTest.TestFramework
                 il.Emit(ILRuntime.Mono.Cecil.Cil.OpCodes.Ret);
                 module.Write(bytes); bytes.Position = 0;
                 var app = new ILRuntime.Runtime.Enviorment.AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
-                app.LoadAssembly(bytes);
+                NeoFixture.Load(app, bytes);
                 try { app.Invoke("Tests.Pointers", "Escape", null, new object[0]); }
                 catch (ILRuntime.Runtime.Intepreter.ILRuntimeException ex)
                     when (ex.GetInnerException() is System.InvalidProgramException) { return; }
