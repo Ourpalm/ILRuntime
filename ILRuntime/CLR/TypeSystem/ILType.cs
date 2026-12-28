@@ -77,6 +77,7 @@ namespace ILRuntime.CLR.TypeSystem
         IMethod[] neoVTable;
         Dictionary<IMethod, int> neoVTableSlots;
         Dictionary<IType, int> neoInterfaceOffsets;
+        Dictionary<ILMethod, ILMethod> neoGenericInterfaceTargets;
         bool neoVTableBuilding;
 #endif
         FieldReference[] fieldReferences;
@@ -442,10 +443,30 @@ namespace ILRuntime.CLR.TypeSystem
         internal bool TryGetInterfaceMethodSlot(IMethod interfaceMethod, out int slot)
         {
             EnsureNeoVTable();
-            if (interfaceMethod != null && neoVTableSlots != null)
-                return neoVTableSlots.TryGetValue(interfaceMethod, out slot);
+            if (neoVTableSlots.TryGetValue(interfaceMethod, out slot)) return true;
+            if (interfaceMethod is ILMethod { IsGenericInstance: true } closed)
+                foreach (var entry in neoVTableSlots)
+                    if (entry.Key is ILMethod definition && definition.Definition == closed.Definition &&
+                        definition.DeclearingType == closed.DeclearingType)
+                    {
+                        slot = entry.Value;
+                        return true;
+                    }
             slot = -1;
             return false;
+        }
+
+        internal ILMethod CloseNeoInterfaceTarget(ILMethod declaration, ILMethod body)
+        {
+            if (body.Definition == declaration.Definition && body.DeclearingType == declaration.DeclearingType)
+                return declaration;
+            neoGenericInterfaceTargets ??= new Dictionary<ILMethod, ILMethod>();
+            if (!neoGenericInterfaceTargets.TryGetValue(declaration, out var closed))
+            {
+                closed = (ILMethod)body.MakeGenericMethod(declaration.GenericArugmentsArray);
+                neoGenericInterfaceTargets.Add(declaration, closed);
+            }
+            return closed;
         }
 
         public int TotalPrimitiveSize
@@ -601,9 +622,8 @@ namespace ILRuntime.CLR.TypeSystem
                                 {
                                     IMethod ifaceMethod = ifaceVT[i];
                                     IMethod impl = ResolveInterfaceImplementation(ifaceMethod, ilIface);
-                                    if (impl == null || ReferenceEquals(impl, ifaceMethod) ||
-                                        (impl.DeclearingType != null && impl.DeclearingType.IsInterface))
-                                        continue;  // 保持基类 slot 已有值
+                                    if (impl == null)
+                                        throw new TypeLoadException($"Missing implementation of {ifaceMethod} on {FullName}");
                                     int idx = baseSlot + i;
                                     if (idx >= 0 && idx < slots.Count)
                                         slots[idx] = impl;
@@ -639,8 +659,7 @@ namespace ILRuntime.CLR.TypeSystem
                             {
                                 IMethod ifaceMethod = ifaceVTable[i];
                                 IMethod impl = ResolveInterfaceImplementation(ifaceMethod, ilIface);
-                                if (impl == null || ReferenceEquals(impl, ifaceMethod) ||
-                                    (impl.DeclearingType != null && impl.DeclearingType.IsInterface))
+                                if (impl == null)
                                 {
                                     throw new TypeLoadException(string.Format(
                                         "Type {0} does not implement interface method {1}.{2}",
@@ -708,7 +727,10 @@ namespace ILRuntime.CLR.TypeSystem
             {
                 foreach (var method in pair.Value)
                 {
-                    if (!added.Add(method) || !IsNeoVTableCandidate(method))
+                    // A MethodImpl on a derived interface supplies a body for the
+                    // inherited slot. It does not declare another callable contract.
+                    if (!added.Add(method) || !IsNeoVTableCandidate(method) ||
+                        method.Definition.HasOverrides || method.IsGenericInstance)
                         continue;
                     if (slotMap.ContainsKey(method))
                         continue;
@@ -1472,6 +1494,21 @@ namespace ILRuntime.CLR.TypeSystem
 
         IMethod ResolveInterfaceImplementation(IMethod ifaceMethod, ILType ilIface)
         {
+#if ENABLE_NEO_MODE
+            if (ifaceMethod is ILMethod member)
+            {
+                for (ILType type = this; type != null; type = type.BaseType as ILType)
+                {
+                    var body = type.FindInterfaceOverride(member);
+                    if (body != null)
+                        return member.IsGenericInstance ? CloseNeoInterfaceTarget(member, body) : body;
+                    var implicitBody = type.FindMethod(member.Name, member.Parameters, member.GenericArugmentsArray,
+                        member.ReturnType, true, member.Definition.GenericParameters.Count);
+                    if (implicitBody != null) return implicitBody;
+                }
+                return ResolveDefaultInterfaceMethod(member);
+            }
+#endif
             // 显式接口实现优先（C# 规范：接口调用应走显式实现，即使存在同名隐式实现）。
             // Legacy GetVirtualMethod 在 GetMethod(name,...) 命中隐式实现后不再查显式命名 fallback，
             // 这里显式重试 "{Iface.FullNameForNested}.{Name}" 命名 lookup。
@@ -1493,6 +1530,61 @@ namespace ILRuntime.CLR.TypeSystem
 
             return GetVirtualMethod(ifaceMethod);
         }
+
+#if ENABLE_NEO_MODE
+        ILMethod FindInterfaceOverride(ILMethod member)
+        {
+            if (methods == null) InitializeMethods();
+            // InitializeMethods indexes explicit implementations by contract name
+            // as well. Match the actual declaration, not just that alias.
+            if (!methods.TryGetValue(member.Name, out var group)) return null;
+            foreach (var body in group)
+            {
+                if (!body.Definition.HasOverrides || body.IsGenericInstance || body.IsStatic) continue;
+                foreach (var reference in body.Definition.Overrides)
+                    if (reference.Name == member.Name &&
+                        appdomain.GetMethod(reference, this, body, out _) is ILMethod target &&
+                        target.DeclearingType == member.DeclearingType && target.Definition == member.Definition)
+                        return body;
+            }
+            return null;
+        }
+
+        // Only IL interface declarations participate. A more specific MethodImpl
+        // can replace the body or re-abstract it, even across a diamond.
+        ILMethod ResolveDefaultInterfaceMethod(ILMethod member)
+        {
+            var contract = (ILType)member.DeclearingType;
+            var candidates = new Dictionary<ILType, ILMethod> { [contract] = member };
+            var visited = new HashSet<ILType>();
+            void Visit(ILType type)
+            {
+                if (type.Implements == null) return;
+                foreach (var parent in type.Implements)
+                {
+                    if (!(parent is ILType iface) || !visited.Add(iface) || iface == contract)
+                        continue;
+                    Visit(iface);
+                    var body = iface.FindInterfaceOverride(member);
+                    if (body != null) candidates.Add(iface, body);
+                }
+            }
+            for (ILType type = this; type != null; type = type.BaseType as ILType)
+                Visit(type);
+
+            ILMethod selected = null;
+            foreach (var pair in candidates)
+            {
+                if (candidates.Keys.Any(other => other != pair.Key && other.CanAssignTo(pair.Key)))
+                    continue;
+                if (selected != null)
+                    throw new TypeLoadException($"Ambiguous default implementation of {member} on {FullName}");
+                selected = pair.Value;
+            }
+            if (selected.Definition.IsAbstract) return null;
+            return member.IsGenericInstance ? CloseNeoInterfaceTarget(member, selected) : selected;
+        }
+#endif
 
         public IMethod GetVirtualMethod ( IMethod method )
         {
@@ -1546,6 +1638,10 @@ namespace ILRuntime.CLR.TypeSystem
         }
 
         public IMethod GetMethod ( string name, List<IType> param, IType [] genericArguments, IType returnType = null, bool declaredOnly = false )
+            => FindMethod(name, param, genericArguments, returnType, declaredOnly, null);
+
+        IMethod FindMethod(string name, List<IType> param, IType[] genericArguments, IType returnType,
+            bool declaredOnly, int? interfaceArity)
         {
             if ( methods == null )
                 InitializeMethods ();
@@ -1556,6 +1652,9 @@ namespace ILRuntime.CLR.TypeSystem
                 for ( var idx = 0; idx < lst.Count; idx++ )
                 {
                     var i = lst [ idx ];
+                    if (interfaceArity.HasValue && (i.Name != name || i.IsStatic || !i.Definition.IsPublic ||
+                        i.Definition.GenericParameters.Count != interfaceArity.Value))
+                        continue;
                     int pCnt = param != null ? param.Count : 0;
                     if ( i.ParameterCount == pCnt )
                     {

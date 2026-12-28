@@ -47,6 +47,9 @@ if (args[0] == "--compare")
         foreach (string filter in new[] { "NeoFilterOrder", "NeoFilterBeforeUnwind", "NeoFilterRethrow",
             "NeoFilterRejectAcrossFrames", "NeoFilterFinallyReplacesException" })
             runtime.Invoke("TestCases.NeoFilterTest", filter, null);
+        foreach (string test in new[] { "DefaultPropertyAndDelegate", "DefaultStructCopy",
+            "DefaultMostSpecific", "DefaultClosedInterface" })
+            runtime.Invoke("TestCases.NeoDefaultInterfaceTest", test, null);
         var cases = Enumerable.Range(1, 25).Select(i => $"ReflectionTest{i:D2}")
             .Concat(new[] { "TestPropertyIndexParametersInfo", "TestMethodParametersInfo" })
             .Concat(Enumerable.Range(1, 45).Select(i => $"DelegateTest{i:D2}"));

@@ -914,6 +914,8 @@ namespace ILRuntime.Runtime.Intepreter
                         throw new MissingMethodException(string.Format(
                             "Interface slot {0} is null on {1}.",
                             actualSlot, instance.Type.FullName));
+                    if (declaredMethod is ILMethod { IsGenericInstance: true } closed)
+                        return instance.Type.CloseNeoInterfaceTarget(closed, (ILMethod)actual);
                     return actual;
                 }
 

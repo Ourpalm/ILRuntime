@@ -1417,8 +1417,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         {
                             var prefix = lst[constrainIdx];
                             var constrainedType = appdomain.GetType(prefix.Operand);
-                            var implementation = constrainedType.IsValueType && constrainedType is ILType
-                                ? constrainedType.GetVirtualMethod(m) as ILMethod : null;
+                            ILMethod implementation = null;
+                            if (constrainedType.IsValueType && constrainedType is ILType ilType)
+                                implementation = ilType.GetDelegateVirtualMethod(m) as ILMethod;
                             if (implementation != null && implementation.DeclearingType == constrainedType)
                             {
                                 m = implementation;
@@ -1431,10 +1432,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 hasConstrained = false;
                             }
                             else if (!constrainedType.IsValueType || m.DeclearingType == appdomain.ObjectType ||
+                                implementation?.DeclearingType.IsInterface == true ||
                                 constrainedType.IsEnum && m.DeclearingType.TypeForCLR == typeof(Enum))
                             {
                                 // ECMA-335 III.2.1: dereference a class receiver, or
-                                // box a value when it inherits the object implementation.
+                                // box a copy for an inherited object or IL interface body.
                                 prefix.Code = OpCodeREnum.Ldobj;
                                 prefix.Register1 = prefix.Register2 = (short)(baseRegIdx - pCnt);
                                 lst[constrainIdx] = prefix;
