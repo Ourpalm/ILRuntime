@@ -17,6 +17,20 @@ ILRuntimeCompiler/bin/Release_Neo/net8.0/ilrtc-neo.exe Game.dll -r Lib -o Game.n
 
 省略 `-o` 时，工具将输入 DLL 的扩展名换为 `.ilc`，在原目录写入文件。对同一个 DLL 连续使用默认路径会覆盖先前的结果。`-r` 可以重复指定引用程序集目录。Neo 计算字段布局时会将引用程序集加载到编译器进程。遇到无效参数、缺失引用或无法编译的方法，工具向标准错误输出诊断并返回 1。
 
+## 内嵌调试符号
+
+```powershell
+ILRuntimeCompiler/bin/Release/net8.0/ilrtc.exe Game.dll --debug -o Game.stack.ilc
+ILRuntimeCompiler/bin/Release/net8.0/ilrtc.exe Game.dll --register --debug -o Game.register.ilc
+ILRuntimeCompiler/bin/Release_Neo/net8.0/ilrtc-neo.exe Game.dll --debug=Symbols/Game.pdb -o Game.neo.ilc
+```
+
+三种模式都支持两种写法。`--debug` 优先读取 DLL 内嵌的 Portable PDB，没有内嵌符号时读取同目录同名 PDB。`--debug=路径` 只读指定文件。重复指定、符号缺失、损坏或与 DLL 不匹配时编译失败。加固编译器拒绝这两个参数。
+
+运行时照常调用 `domain.LoadAssembly(stream, precompiledAsm: true)`，无需原始 DLL 或 PDB。交互调试需要启用调试服务的运行时和对应版本的源码。文件中包含源码路径、行列与变量名，发布时可省略调试参数。输入程序集已优化掉的变量和源码位置无法从符号恢复。
+
+文件头偏移 8 处标志字的 `0x02` 位表示存在调试符号。完整程序集的可选末段保存去重的路径和变量名、按方法排列的序列点和作用域。寄存器模式按指令区间引用序列点，仅在实际内联时记录调用位置、方法索引和寄存器基址。行号与地址使用变长差值编码。未指定调试参数时不写符号段，原有文件布局不变。带符号的文件需搭配支持该标志的运行时。
+
 ## ILRN v2
 
 | Mode | 指令集 ID | 目标 |
@@ -33,7 +47,9 @@ Neo 为能确定布局的类型保存实例和静态字段的偏移。开放泛�
 
 ## 紧凑存储
 
-文件头偏移 7 的字节标识文件种类。0 是原完整程序集，1 是补丁，2 是编译器生成的紧凑完整程序集。三种文件都使用 v2 文件头。`LoadAssembly(stream, precompiledAsm: true)` 仅接受种类 2 的寄存器目标。旧版 `LoadILC` 调用方需要迁移并重新编译。加固构建在首次加载前调用一次 `domain.SetAssemblyMetadataKey(metadataKey)`，同域后续加载共用此密钥。省略开关或传入 false 时按 DLL 读取。
+文件头偏移 7 的字节标识文件种类。0 是原完整程序集，1 是补丁，2 是编译器生成的紧凑完整程序集。三种文件都使用 v2 文件头。`LoadAssembly(stream, precompiledAsm: true)` 接受种类 2 的 StackVM、RegisterVM 和 Neo 文件。三种模式均在定义段保存运行时元数据，独立于调试符号。旧版 StackVM 文件缺少这些元数据，需要从原 DLL 重新编译后才能执行。
+
+旧版 `LoadILC` 调用方需要迁移并重新编译。加固构建在首次加载前调用一次 `domain.SetAssemblyMetadataKey(metadataKey)`，同域后续加载共用此密钥。省略开关或传入 false 时按 DLL 读取。
 
 编译器按首次出现顺序为类型、方法、字段和字符串引用分配索引，虚表和显式重写也使用同一方法表。所有元数据段共享字符串池和类型签名池。每个池的编号从 1 开始，用 7 位变长整数保存。编号 0 表示在此处写入新记录，新类型先占用编号再写子类型。读取时拒绝前向引用和循环签名。
 

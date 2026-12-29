@@ -2,7 +2,11 @@
 
 ## 部署
 
-使用 [独立编译器](../ILRuntimeCompiler/README.md) 生成 ILRN v2。Neo 选 `Debug_Neo` 或 `Release_Neo`，预编译客户端选 `Debug_Neo_AOT` 或 `Release_Neo_AOT`。两种 AOT 配置定义 `ENABLE_NEO_MODE` 和 `ILRUNTIME_PRECOMPILED_ONLY`，执行原 IL 时会抛出异常。Legacy RegisterVM 选 `Debug` 或 `Release`，编译输入时传入 `--register`。Legacy StackVM 只保留编译和读写。
+使用 [独立编译器](../ILRuntimeCompiler/README.md) 生成 ILRN v2。Neo 选 `Debug_Neo` 或 `Release_Neo`，预编译客户端选 `Debug_Neo_AOT` 或 `Release_Neo_AOT`。两种 AOT 配置定义 `ENABLE_NEO_MODE` 和 `ILRUNTIME_PRECOMPILED_ONLY`，执行原 IL 时会抛出异常。
+
+Legacy 选 `Debug` 或 `Release`。默认生成 StackVM 文件，传入 `--register` 生成 RegisterVM 文件。两者都可以独立加载执行，调试符号可选。旧版 StackVM 文件缺少运行时元数据，仍可反序列化和写回。执行前请用新版编译器从原 DLL 重新生成文件，并同步更新运行时。
+
+非加固构建可使用 [内嵌调试符号](../ILRuntimeCompiler/README.md#内嵌调试符号)。运行时只需加载生成的 `.ilc`，无需提供 PDB 或原始 DLL。使用断点、单步和变量查看时，运行时需定义 `DEBUG` 且未定义 `DISABLE_ILRUNTIME_DEBUG`。
 
 Unity 源码工程需设置相同宏，加固另加 `ILRUNTIME_HARDENED` 并包含匹配的生成源码。使用项目文件构建时对应 `-p:ILRuntimeHardened=true`。仓库中的私有 Cecil 增加了外部元数据堆和特性枚举读取接口。统一使用 `Dependencies/netstandard2.0/ILRuntime.Mono.Cecil.dll`，避免 Unity 工程、宿主或插件加载旧副本。修改私有 Cecil 后运行以下命令。
 

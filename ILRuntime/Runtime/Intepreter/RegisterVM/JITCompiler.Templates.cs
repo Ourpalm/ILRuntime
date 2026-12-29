@@ -76,7 +76,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 if (compiled.TryGetValue(definition, out var body)) return body;
                 var entry = methods[definition];
                 active.Add(definition);
-                body = new SymbolicBody { Set = this };
+                body = new SymbolicBody { Set = this, Debug = assembly.DebugSymbols?.Begin(definition) };
                 try { CompileTemplate(ref entry.Owner.Methods[entry.Index], switches, body); }
                 catch (Exception error) { throw new InvalidProgramException("Cannot compile " + definition.FullName, error); }
                 active.Remove(definition);
@@ -92,7 +92,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     ? (int)attribute.ConstructorArguments[0].Value : ILRuntimeJITFlags.None;
             }
 
-            internal bool TryInline(MethodDefinition caller, MethodReference reference, CodeBasicBlock block,
+            internal int DebugSlots(MethodDefinition method) => assembly.DebugSymbols.SlotCount(method);
+
+            internal bool TryInline(MethodDefinition caller, Instruction call, MethodReference reference, CodeBasicBlock block,
                 short start, bool returns, ref Dictionary<int, int[]> tables, Dictionary<Instruction, NeoPatchOperand> references)
             {
                 if (!(reference is MethodDefinition callee) || !methods.ContainsKey(callee) || active.Contains(callee) ||
@@ -118,7 +120,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 if (assembly.HasDefinitionMetadata)
                     foreach (var token in assembly.Tokens[callee])
                         assembly.Tokens[caller][token.Key] = token.Value;
-                Optimizer.InlineMethod(block, null, null, ref tables, start, returns, code, body.Sources);
+                var link = body.Debug == null ? null : new RegisterVMSymbolLink {
+                    BaseRegisterIndex = start, Value = new RegisterVMSymbol { Instruction = call }
+                };
+                if (link != null)
+                    assembly.DebugSymbols.ReserveInlineSlots(caller, callee, start);
+                Optimizer.InlineMethod(block, null, link, ref tables, start, returns, code, body.Sources, body.Debug);
                 return true;
             }
         }
@@ -126,6 +133,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         sealed class SymbolicBody
         {
             internal TemplateSet Set;
+            internal List<RegisterVMSymbol> Debug;
             internal readonly List<Instruction> Sources = new List<Instruction>();
             internal readonly Dictionary<Instruction, NeoPatchOperand> References = new Dictionary<Instruction, NeoPatchOperand>();
             internal readonly List<NeoPatchOperand> Output = new List<NeoPatchOperand>();
@@ -133,6 +141,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             internal void Record(OpCodeR op, RegisterVMSymbol source)
             {
                 Sources.Add(source.Instruction);
+                Debug?.Add(source);
                 if (op.Code == OpCodeREnum.EnterCatch)
                     Output.Add(new NeoPatchOperand { Kind = NeoRelocation.Catch, Index = op.Operand });
                 else if (op.Code == OpCodeREnum.Initobj && op.Operand2 == 1)

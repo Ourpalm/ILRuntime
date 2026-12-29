@@ -66,6 +66,14 @@ try {
                 if (Compare-Object $expected $actual -CaseSensitive) { throw "ILC results differ for $client" }
             }
         }
+        if ($config -eq 'Release') {
+            $stack = "$work/Stack.ilc"
+            Invoke-RegressionCommand $compiler "$cases/TestCases.dll" -r $cases -o $stack
+            $plain = Invoke-TestCases $config $stack '-' 'Stack'
+            Invoke-RegressionCommand $compiler "$cases/TestCases.dll" -r $cases --debug -o "$work/StackDebug.ilc"
+            $symbols = Invoke-TestCases $config "$work/StackDebug.ilc" '-' 'StackDebug'
+            if (Compare-Object $plain $symbols -CaseSensitive) { throw 'StackVM results differ with debug symbols' }
+        }
         # Compare discovery without the separate patch suite, then run it as well.
         $dll = Invoke-TestCases $config "$cases/TestCases.dll" '-' 'DLL'
         if (Compare-Object $dll $expected -CaseSensitive) { throw "DLL and ILC results differ for $config" }

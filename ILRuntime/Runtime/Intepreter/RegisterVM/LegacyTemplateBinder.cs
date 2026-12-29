@@ -84,10 +84,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #endif
                 }
             }
+            var symbols = template.Symbols?.Bind(method);
             if (before != null || omitted != null)
-                code = ExpandTemplate(code, before, null, omitted, switches, handlers);
+                code = ExpandTemplate(code, before, null, omitted, switches, handlers, symbols);
             ObserveRegisters?.Invoke(method, (Array)code.Clone());
             destination = new CompiledFrame {
+                Symbols = symbols,
                 CodeBody = code, SwitchTargets = switches, TemplateHandlers = handlers,
                 StackRegisterCount = info.RegisterCount - def.Parameters.Count - (def.HasThis ? 1 : 0) - def.Body.Variables.Count
             };

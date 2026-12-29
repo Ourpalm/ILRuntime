@@ -17,8 +17,22 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         public const int MaximalInlineInstructionCount = 20;
         public static void InlineMethod(CodeBasicBlock block, ILMethod method, RegisterVMSymbolLink symbolLink,
             ref Dictionary<int, int[]> jumpTables, short baseRegIdx, bool hasReturn,
-            OpCodeR[] template = null, List<Instruction> sources = null)
+            OpCodeR[] template = null, List<Instruction> sources = null, List<RegisterVMSymbol> debug = null)
         {
+            RegisterVMSymbolLink Rebase(RegisterVMSymbolLink parent)
+            {
+                if (parent == null) return symbolLink;
+                var caller = parent.Value;
+                caller.ParentSymbol = Rebase(caller.ParentSymbol);
+                return new RegisterVMSymbolLink { Value = caller, BaseRegisterIndex = parent.BaseRegisterIndex + baseRegIdx };
+            }
+            void Map(int index, int pc)
+            {
+                var source = debug[index];
+                if (source.Instruction == null) return;
+                source.ParentSymbol = Rebase(source.ParentSymbol);
+                block.InstructionMapping.Add(pc, source);
+            }
             var ins = block.FinalInstructions;
             var body = template ?? method.BodyRegister;
             OpCodeR start = new OpCodeR();
@@ -74,6 +88,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             opcode.Code = OpCodeREnum.Move;
                             opcode.Register2 = opcode.Register1;
                             opcode.Register1 = baseRegIdx;
+                            if (debug != null) Map(i, ins.Count);
                             ins.Add(opcode);
                             branchOffset++;
                         }
@@ -147,7 +162,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         block.InstructionMapping.Add(ins.Count, oriIns);
                     }
 #endif
-                    if (sources != null && sources[i] != null)
+                    if (debug != null) Map(i, ins.Count);
+                    else if (sources != null && sources[i] != null)
                         block.InstructionMapping.Add(ins.Count, new RegisterVMSymbol { Instruction = sources[i] });
                     ins.Add(opcode);
                 }

@@ -11,17 +11,24 @@ namespace ILRuntime
     public static partial class AssemblyCompiler
     {
 #if ENABLE_NEO_MODE
-        public static PrecompiledAssembly Compile(ModuleDefinition module)
+        public static PrecompiledAssembly Compile(ModuleDefinition module) => Compile(module, false);
+        public static PrecompiledAssembly Compile(ModuleDefinition module, bool debug)
 #else
-        public static PrecompiledAssembly Compile(ModuleDefinition module, bool register)
+        public static PrecompiledAssembly Compile(ModuleDefinition module, bool register) => Compile(module, register, false);
+        public static PrecompiledAssembly Compile(ModuleDefinition module, bool register, bool debug)
 #endif
         {
+#if ILRUNTIME_HARDENED
+            if (debug) throw new NotSupportedException("Hardened ILC cannot contain symbols");
+#endif
+            if (debug && !module.HasSymbols) throw new InvalidOperationException("Missing input symbols");
             var output = new PrecompiledAssembly {
                 Name = module.Assembly.Name.FullName, HasDefinitionMetadata = true, UsesMetadataPools = true
             };
 #if !ENABLE_NEO_MODE
             output.Mode = (byte)(register ? 1 : 0);
 #endif
+            if (debug) output.DebugSymbols = new EmbeddedSymbols();
             var members = new HashSet<MemberReference>();
             var fieldIds = new Dictionary<FieldDefinition, int>();
             var definitions = module.GetTypes().Where(t => t.Name != "<Module>" || t.HasMethods || t.HasFields).ToArray();
@@ -111,7 +118,8 @@ namespace ILRuntime
             BuildMethods(output, output.Types, members, fieldIds, null, methods);
 #endif
             output.MethodReferences = methods.ToArray();
-            if (output.Mode != 0) output.BuildMetadata(module);
+            if (debug) output.DebugSymbols.Encode(output);
+            output.BuildMetadata(module);
             return output;
         }
 

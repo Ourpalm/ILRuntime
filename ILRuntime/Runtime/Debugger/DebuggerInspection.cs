@@ -77,7 +77,8 @@ namespace ILRuntime.Runtime.Debugger
 #endif
             if (command != "disasm") throw new InvalidDataException(command);
             var il = m.Definition.Body?.Instructions;
-            if (cil && (il == null || il.Count == 0)) throw new InvalidOperationException("CIL unavailable.");
+            bool template = Hybrid.NeoPatchBody.Bodies.TryGetValue(m.Definition, out _);
+            if (cil && (template || il == null || il.Count == 0)) throw new InvalidOperationException("CIL unavailable.");
             string mode = cil ? "CIL" : neo ? "NEO" : code != null ? "RegisterVM" : "StackVM";
             int total = cil ? il.Count : code != null ? code.Length : m.DiagnosticStackBody.Length;
             if (offset > total) throw new ArgumentOutOfRangeException(nameof(offset));
@@ -103,7 +104,7 @@ namespace ILRuntime.Runtime.Debugger
                 if (code == null)
                 {
                     var op = m.DiagnosticStackBody[i];
-                    return new { index = i, opcode = op.Code.ToString(), op.TokenInteger, op.TokenLong, cil = ins?.ToString(), source };
+                    return new { index = i, opcode = op.Code.ToString(), op.TokenInteger, op.TokenLong, cil = template ? null : ins?.ToString(), source };
                 }
                 var reg = code[i];
                 return new { index = i, opcode = reg.Code.ToString(), text = Describe(m, reg), reg.Register1,

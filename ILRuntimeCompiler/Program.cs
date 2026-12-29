@@ -1,12 +1,14 @@
 using System;
 using System.IO;
+using System.Linq;
 using ILRuntime;
 using ILRuntime.Mono.Cecil;
+using ILRuntime.Mono.Cecil.Cil;
 
 #if ENABLE_NEO_MODE
-const string usage = "ilrtc-neo.exe input.dll [-o output.ilc] [-r directory]...";
+const string usage = "ilrtc-neo.exe input.dll [-o output.ilc] [-r directory]... [--debug[=path.pdb]]";
 #else
-const string usage = "ilrtc.exe input.dll [--register] [-o output.ilc] [-r directory]...";
+const string usage = "ilrtc.exe input.dll [--register] [-o output.ilc] [-r directory]... [--debug[=path.pdb]]";
 #endif
 try
 {
@@ -22,12 +24,16 @@ try
         Console.WriteLine(usage);
 #if ILRUNTIME_HARDENED
         Console.WriteLine("Required: --metadata-key <32-byte key file>");
+        Console.WriteLine("--debug is incompatible with hardened builds.");
 #else
+        Console.WriteLine("--debug embeds symbols from embedded or adjacent PDB. --debug=path.pdb selects an external PDB.");
         Console.WriteLine("Generate a build-specific opcode map: --generate-opcodes <ILRuntime directory> <32-byte PSK file>");
 #endif
         return 0;
     }
     string input = null, output = null;
+    bool debug = false;
+    string pdb = null;
 #if !ENABLE_NEO_MODE
     bool register = false;
 #endif
@@ -37,6 +43,16 @@ try
     {
         switch (args[i])
         {
+            case "--debug":
+            case string option when option.StartsWith("--debug=", StringComparison.Ordinal):
+#if ILRUNTIME_HARDENED
+                throw new ArgumentException("--debug is incompatible with hardened builds");
+#else
+                if (debug) throw new ArgumentException("Duplicate --debug");
+                debug = true;
+                if (args[i] != "--debug") pdb = Path.GetFullPath(args[i].Substring(8));
+                break;
+#endif
 #if !ENABLE_NEO_MODE
             case "--register" when !register:
                 register = true;
@@ -67,6 +83,14 @@ try
     resolver.AddSearchDirectory(Path.GetDirectoryName(input));
     resolver.AddSearchDirectory(Path.GetDirectoryName(typeof(object).Assembly.Location));
     using var module = ModuleDefinition.ReadModule(input, new ReaderParameters { AssemblyResolver = resolver });
+    if (debug && metadataKey != null) throw new ArgumentException("--debug cannot be combined with --metadata-key");
+    using var symbols = debug && (pdb != null || !module.GetDebugHeader().Entries.Any(e =>
+        e.Directory.Type == ImageDebugType.EmbeddedPortablePdb))
+        ? File.OpenRead(pdb ?? Path.ChangeExtension(input, ".pdb")) : null;
+    if (debug)
+        module.ReadSymbols(symbols == null
+            ? new EmbeddedPortablePdbReaderProvider().GetSymbolReader(module, input)
+            : new ILRuntime.Mono.Cecil.Pdb.PdbReaderProvider().GetSymbolReader(module, symbols));
 #if ENABLE_NEO_MODE
     // The Neo layout engine resolves CLR types against the assemblies loaded
     // when the domain is created. Never load the input DLL as a CLR assembly.
@@ -78,9 +102,9 @@ try
         System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(
             Path.GetFullPath(dependency.MainModule.FileName));
     }
-    var assembly = AssemblyCompiler.Compile(module);
+    var assembly = AssemblyCompiler.Compile(module, debug);
 #else
-    var assembly = AssemblyCompiler.Compile(module, register);
+    var assembly = AssemblyCompiler.Compile(module, register, debug);
 #endif
     using var data = new MemoryStream();
     using var writer = new BinaryWriter(data);

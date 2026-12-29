@@ -1,6 +1,9 @@
 #if ENABLE_NEO_MODE
 using System;
 using System.Text;
+using System.Collections.Generic;
+using ILRuntime.CLR.Method;
+using ILRuntime.Runtime.Intepreter.RegisterVM;
 using ILRuntime.CLR.TypeSystem;
 using ILRuntime.Runtime.Enviorment;
 using ILRuntime.Runtime.Intepreter;
@@ -18,10 +21,12 @@ namespace ILRuntime.Runtime.Debugger
             var method = frame.Method;
             ref readonly var layout = ref method.CompiledFrame;
             int local = register - layout.ParamInfos.Length;
-            if (register < 0 || local >= method.LocalVariableCount)
+            if (register < 0 || register >= layout.LocalInfos.Length)
                 throw new ArgumentOutOfRangeException(nameof(register));
 
-            if (local >= 0)
+            if (local >= method.LocalVariableCount)
+                type = layout.LocalTypes[register];
+            else if (local >= 0)
                 type = interpreter.AppDomain.GetType(method.Variables[local].VariableType,
                     method.DeclearingType, method);
             else if (register == 0 && method.HasThis)
@@ -63,20 +68,30 @@ namespace ILRuntime.Runtime.Debugger
         }
 
         // The wire address is opaque. Negative handles encode a physical frame and
-        // a declared register, never an address supplied by the debugger client.
+        // a register in the active frame or one of its inline scopes.
         static object ResolveNeoVariable(ILIntepreter interpreter, long address)
         {
             long key = ~address;
             var frame = interpreter.Stack.Frames.ToArray()[(int)(key >> 32)];
             if (!IsNeoFrame(frame))
                 throw new InvalidOperationException("The variable belongs to an incompatible stack frame.");
-            return ReadNeoVariable(interpreter, frame, unchecked((int)key), out _);
+            int register = unchecked((int)key);
+            var symbol = NeoSymbol(frame);
+            while (true)
+            {
+                var method = symbol.Method;
+                int start = symbol.ParentSymbol == null ? 0 : symbol.ParentSymbol.BaseRegisterIndex;
+                int length = method.ParameterCount + (method.HasThis ? 1 : 0) + method.LocalVariableCount;
+                if (register >= start && register < start + length)
+                    return ReadNeoVariable(interpreter, frame, register, out _);
+                if (symbol.ParentSymbol == null) throw new ArgumentOutOfRangeException(nameof(address));
+                symbol = symbol.ParentSymbol.Value;
+            }
         }
 
-        static string NeoVariableName(StackFrame frame, int register)
+        static string NeoVariableName(ILMethod method, int register)
         {
-            var method = frame.Method;
-            int local = register - method.CompiledFrame.ParamInfos.Length;
+            int local = register - method.ParameterCount - (method.HasThis ? 1 : 0);
             if (local >= 0)
             {
                 var variable = method.Variables[local];
@@ -89,22 +104,49 @@ namespace ILRuntime.Runtime.Debugger
             return string.IsNullOrEmpty(parameter) ? "arg" + index : parameter;
         }
 
-        StackFrameInfo NeoFrameInfo(ILIntepreter interpreter, StackFrame frame, int index)
+        static RegisterVMSymbol NeoSymbol(StackFrame frame)
         {
             var method = frame.Method;
-            Mono.Cecil.Cil.Instruction instruction = null;
             if (frame.Address != null && method.RegisterVMSymbols != null &&
                 method.RegisterVMSymbols.TryGetValue(frame.Address.Value, out var symbol))
-                instruction = symbol.Instruction;
-            var info = CreateStackFrameInfo(method, instruction);
-            info.ArgumentCount = method.CompiledFrame.ParamInfos.Length;
+                return symbol;
+            return new RegisterVMSymbol { Method = method };
+        }
+
+        static int NeoStepDepth(ILIntepreter interpreter)
+        {
+            int depth = interpreter.Stack.Frames.Count;
+            foreach (var frame in interpreter.Stack.Frames)
+                if (IsNeoFrame(frame))
+                    for (var parent = NeoSymbol(frame).ParentSymbol; parent != null; parent = parent.Value.ParentSymbol)
+                        depth++;
+            return depth;
+        }
+
+        IEnumerable<StackFrameInfo> NeoFrames(ILIntepreter interpreter, StackFrame frame, int index)
+        {
+            var symbol = NeoSymbol(frame);
+            while (true)
+            {
+                yield return NeoFrameInfo(interpreter, frame, index, symbol);
+                if (symbol.ParentSymbol == null) yield break;
+                symbol = symbol.ParentSymbol.Value;
+            }
+        }
+
+        StackFrameInfo NeoFrameInfo(ILIntepreter interpreter, StackFrame frame, int index, RegisterVMSymbol symbol)
+        {
+            var method = symbol.Method;
+            var info = CreateStackFrameInfo(method, symbol.Instruction);
+            int start = symbol.ParentSymbol == null ? 0 : symbol.ParentSymbol.BaseRegisterIndex;
+            info.ArgumentCount = method.ParameterCount + (method.HasThis ? 1 : 0);
             info.LocalVariables = new VariableInfo[info.ArgumentCount + method.LocalVariableCount];
             for (int i = 0; i < info.LocalVariables.Length; i++)
             {
-                object value = ReadNeoVariable(interpreter, frame, i, out var type);
+                object value = ReadNeoVariable(interpreter, frame, start + i, out var type);
                 var variable = VariableInfo.FromObject(value);
-                variable.Address = ~(((long)index << 32) | (uint)i);
-                variable.Name = NeoVariableName(frame, i);
+                variable.Address = ~(((long)index << 32) | (uint)(start + i));
+                variable.Name = NeoVariableName(method, i);
                 variable.TypeName = type.FullName;
                 variable.ValueObjType = type.ReflectionType;
                 info.LocalVariables[i] = variable;
@@ -131,7 +173,7 @@ namespace ILRuntime.Runtime.Debugger
             for (int i = 0; i < frame.Method.LocalVariableCount; i++)
             {
                 object value = ReadNeoVariable(interpreter, frame, start + i, out var type);
-                text.AppendFormat("{0} {1} = {2}", type.Name, NeoVariableName(frame, start + i), DiagnosticValue(value)).AppendLine();
+                text.AppendFormat("{0} {1} = {2}", type.Name, NeoVariableName(frame.Method, start + i), DiagnosticValue(value)).AppendLine();
             }
             return text.ToString();
         }

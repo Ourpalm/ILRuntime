@@ -52,6 +52,15 @@ try {
             Invoke-CheckedProgram dotnet build $PSScriptRoot -c $client @build '-clp:ErrorsOnly'
             $test = "$PSScriptRoot/bin/$client/net8.0/ILRuntimeCompiler.Tests.exe"
             $output = "$work/$config-$hardened.ilc"
+            if ($hardened) {
+                $binary = if ($config -eq 'Release') { 'ILRuntimeCompiler/bin/Release/net8.0/ilrtc.exe' } else { $compiler }
+                foreach ($flag in '--debug', "--debug=$([IO.Path]::ChangeExtension($fixture, '.pdb'))") {
+                    $failure = & $binary $fixture @options $flag -o "$work/rejected.ilc" 2>&1
+                    if ($LASTEXITCODE -ne 1 -or "$failure" -notmatch 'incompatible with hardened builds') {
+                        throw "Hardened compiler did not reject $flag"
+                    }
+                }
+            }
             if ($config -eq 'Release') {
                 Invoke-CheckedProgram ILRuntimeCompiler/bin/Release/net8.0/ilrtc.exe $fixture --register @options -o $output
                 Invoke-CheckedProgram $test --execute $output $key

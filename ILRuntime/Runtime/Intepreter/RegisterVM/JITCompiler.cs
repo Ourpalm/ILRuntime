@@ -472,9 +472,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         {
                             if (!inlineAddressSet)
                             {
-                                while (oriIns.ParentSymbol != null)
-                                    oriIns = oriIns.ParentSymbol.Value;
-                                addr[oriIns.Instruction] = curIndex;
+                                var caller = oriIns;
+                                while (caller.ParentSymbol != null)
+                                    caller = caller.ParentSymbol.Value;
+                                addr[caller.Instruction] = curIndex;
                                 inlineAddressSet = true;
                             }
                         }
@@ -578,12 +579,13 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             frame.SwitchTargets = jumptables;
             frame.Symbols = symbols;
 #if ENABLE_NEO_MODE
-            // BuildInitialRegisterTypes and the debugger both index declared locals
-            // immediately after parameters. Only compact evaluation temporaries.
-            var totalRegCnt = Optimizer.CleanupRegister(res, baseRegStart, hasReturn);
+            int reserved = baseRegStart;
 #else
-            var totalRegCnt = Optimizer.CleanupRegister(res, locVarRegStart, hasReturn);
+            int reserved = locVarRegStart;
 #endif
+            // Preserve contiguous parameter and local slots for each inline frame.
+            if (symbolic?.Debug != null) reserved = symbolic.Set.DebugSlots(def);
+            var totalRegCnt = Optimizer.CleanupRegister(res, reserved, hasReturn);
             frame.StackRegisterCount = Math.Max(totalRegCnt - baseRegStart, 0);
             if (symbolic != null)
             {
@@ -1518,7 +1520,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         needInline = false;
 #else
                         if (symbolic != null && ins.Previous?.OpCode.Code != Code.Constrained &&
-                            symbolic.Set.TryInline(def, (MethodReference)token, block, checked((short)(baseRegIdx - pCnt)),
+                            symbolic.Set.TryInline(def, ins, (MethodReference)token, block, checked((short)(baseRegIdx - pCnt)),
                                 hasRet, ref jumptables, symbolic.References))
                         {
                             baseRegIdx = checked((short)(baseRegIdx - pCnt + (hasRet ? 1 : 0)));
@@ -1604,6 +1606,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             link.BaseRegisterIndex = baseRegIdx;
                             link.Value.Instruction = ins;
                             link.Value.Method = method;
+                            // The callee may never execute separately. Resolve its first
+                            // surviving sequence points before copying its symbols.
+                            toInline.FixRegisterVMSymbol();
 #else
                             RegisterVMSymbol vmS = new RegisterVMSymbol()
                             {
@@ -2105,7 +2110,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         // inside the call's region and outside any branch to the following instruction.
         static OpCodeR[] ExpandTemplate(OpCodeR[] code, Dictionary<int, List<OpCodeR>> before,
             Dictionary<int, OpCodeR> after, HashSet<int> omitted, Dictionary<int, int[]> switches,
-            CLR.Method.ExceptionHandler[] handlers)
+            CLR.Method.ExceptionHandler[] handlers, Dictionary<int, RegisterVMSymbol> symbols)
         {
             var result = new List<OpCodeR>(code.Length);
             var address = new int[code.Length + 1];
@@ -2118,6 +2123,21 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 if (after != null && after.TryGetValue(i, out var suffix)) result.Add(suffix);
             }
             address[code.Length] = result.Count;
+            if (symbols != null)
+            {
+                var original = symbols.ToArray();
+                symbols.Clear();
+                foreach (var item in original)
+                {
+                    var value = item.Value;
+                    for (int pc = address[item.Key]; pc < address[item.Key + 1]; pc++)
+                    {
+                        if (pc != address[item.Key] && (value.Instruction.Offset & 1) != 0)
+                            value.Instruction = value.Instruction.Next;
+                        symbols.Add(pc, value);
+                    }
+                }
+            }
             var expanded = result.ToArray();
             foreach (ref var op in expanded.AsSpan())
             {

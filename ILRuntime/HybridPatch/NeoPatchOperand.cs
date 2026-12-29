@@ -35,5 +35,6 @@ namespace ILRuntime.Hybrid
         internal object[] Bindings;
         internal TypeReference[] Constraints;
         internal TypeReference[] CatchTypes;
+        internal EmbeddedSymbols.MethodMap Symbols;
     }
 }

@@ -22,6 +22,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             Dictionary<int, OpCodeR> after = null;
             HashSet<int> omitted = null;
             var frame = new CompiledFrame {
+                Symbols = template.Symbols?.Bind(method),
                 SwitchTargets = new Dictionary<int,int[]>(),
                 NeoExceptionHandlers = info.ExceptionHandlers.Length == 0 ? null : new ExceptionHandler[info.ExceptionHandlers.Length]
             };
@@ -174,7 +175,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 code[i] = op;
             }
             if (before != null || after != null || omitted != null)
-                code = ExpandTemplate(code, before, after, omitted, frame.SwitchTargets, frame.NeoExceptionHandlers);
+                code = ExpandTemplate(code, before, after, omitted, frame.SwitchTargets, frame.NeoExceptionHandlers, frame.Symbols);
             short locals = checked((short)(def.Parameters.Count + (def.HasThis ? 1 : 0)));
             short bottom = checked((short)(locals + def.Body.Variables.Count));
             destination = frame;

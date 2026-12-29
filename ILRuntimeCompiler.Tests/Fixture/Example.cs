@@ -61,6 +61,27 @@ namespace Example
         public class Nested<T> { public T Item; }
         public static T Identity<T>(T value) => value;
         public static int Sum(int a, int b) => a + b;
+        public static int DebugLeaf(int number)
+        {
+#line 701 "DebugFixture.cs"
+            int doubled = number * 2;
+            doubled += number;
+            return doubled + 1;
+        }
+#line default
+        public static int DebugCaller(int input)
+        {
+#line 711 "DebugFixture.cs"
+            int first = DebugLeaf(input);
+            return first + DebugLeaf(input + 1);
+        }
+#line default
+        public static int DebugThrow(int number)
+        {
+#line 721 "DebugFixture.cs"
+            throw new InvalidOperationException(number.ToString());
+        }
+#line default
         public static Type TypeOfChild() => typeof(Child);
         public static Type SameType() => typeof(Child);
         public static int Twice(Child value) => Identity(value.Number) + Identity(value.Number);

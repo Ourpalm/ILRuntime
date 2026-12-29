@@ -17,20 +17,16 @@ try {
         foreach ($mode in $modes) {
             $flags = @()
             if ($mode -eq 1) { $flags += '--register' }
-            if ($mode -ne 0) {
-                & $compiler 'ILRuntimeCompiler.Tests/Minimal/bin/Release/netstandard2.1/Minimal.dll' @flags -o "$fixture/minimal.ilc"
-                if ($LASTEXITCODE) { throw 'Minimal compilation failed' }
-                & "ILRuntimeCompiler.Tests/bin/$config/net8.0/ILRuntimeCompiler.Tests.exe" --execute "$fixture/minimal.ilc" --minimal
-                if ($LASTEXITCODE) { throw 'Minimal execution failed' }
-            }
+            & $compiler 'ILRuntimeCompiler.Tests/Minimal/bin/Release/netstandard2.1/Minimal.dll' @flags -o "$fixture/minimal.ilc"
+            if ($LASTEXITCODE) { throw 'Minimal compilation failed' }
+            & "ILRuntimeCompiler.Tests/bin/$config/net8.0/ILRuntimeCompiler.Tests.exe" --execute "$fixture/minimal.ilc" --minimal
+            if ($LASTEXITCODE) { throw 'Minimal execution failed' }
             & $compiler "$fixture/Fixture.dll" @flags -r $fixture -o "$fixture/$mode.ilc"
             if ($LASTEXITCODE) { throw "Compilation failed for mode $mode" }
             & "ILRuntimeCompiler.Tests/bin/$config/net8.0/ILRuntimeCompiler.Tests.exe" "$fixture/Fixture.dll" "$fixture/$mode.ilc" $mode
             if ($LASTEXITCODE) { throw "Verification failed for mode $mode" }
-            if ($mode -ne 0) {
-                & "ILRuntimeCompiler.Tests/bin/$config/net8.0/ILRuntimeCompiler.Tests.exe" --execute "$fixture/$mode.ilc"
-                if ($LASTEXITCODE) { throw "Execution failed for mode $mode" }
-            }
+            & "ILRuntimeCompiler.Tests/bin/$config/net8.0/ILRuntimeCompiler.Tests.exe" --execute "$fixture/$mode.ilc"
+            if ($LASTEXITCODE) { throw "Execution failed for mode $mode" }
         }
     }
 } finally {

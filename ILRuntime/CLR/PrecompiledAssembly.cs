@@ -12,12 +12,15 @@ namespace ILRuntime
     {
         const uint Magic = 0x4e524c49;
         const ushort Version = 2;
+        internal EmbeddedSymbols DebugSymbols;
+        const uint SymbolFlag = 2;
 #if ENABLE_NEO_MODE
         public byte Mode { get; private set; } = 2;
 #else
         public byte Mode { get; internal set; }
 #endif
-        enum Section : byte { Identity, Types, Methods, Fields, Strings, Branches, Definitions, Instructions, Patch }
+        // Assemblies and patches use the same final slot, distinguished by header flags.
+        enum Section : byte { Identity, Types, Methods, Fields, Strings, Branches, Definitions, Instructions, Patch, Symbols = Patch }
         const int EntrySize = 20;
 #if ILRUNTIME_HARDENED
         const int HeaderSize = 32;
@@ -98,14 +101,16 @@ namespace ILRuntime
 #endif
             Validate();
             var patch = this as AssemblyPatchInfo;
-            int count = (int)Section.Patch + (patch == null ? 0 : 1);
+            if (DebugSymbols != null && (patch != null || protection != null || !UsesMetadataPools))
+                throw new InvalidOperationException("Invalid debug symbol combination");
+            int count = (int)Section.Patch + (patch != null || DebugSymbols != null ? 1 : 0);
             using var data = new MemoryStream();
             using BinaryWriter w = UsesMetadataPools ? new PooledMetadataWriter(data, protection) : new MetadataWriter(data, protection);
             w.Write(Magic);
             w.Write(Version);
             w.Write(Mode);
             w.Write((byte)(patch != null ? FileKind.Patch : UsesMetadataPools ? FileKind.PooledAssembly : FileKind.Assembly));
-            w.Write(ProtectionFlag | (Mode == 1 ? 1u : 0u));
+            w.Write(ProtectionFlag | (Mode == 1 ? 1u : 0u) | (DebugSymbols != null ? SymbolFlag : 0));
             w.Write(count);
 #if ILRUNTIME_HARDENED
             w.Write(OpCodeREnum.TableId);
@@ -148,12 +153,13 @@ namespace ILRuntime
                 WriteTable(w, Types, x => x.WriteToStream(w, bodies));
                 if (HasDefinitionMetadata)
                     foreach (var type in Types) type.WriteMetadata(w);
-                if (UsesMetadataPools && Mode != 0)
+                if (UsesMetadataPools && Metadata != null)
                 {
                     WriteMetadataImage(w, protection);
                 }
             });
             Emit(Section.Instructions, () => code.WriteTo(data));
+            if (DebugSymbols != null) Emit(Section.Symbols, () => w.Write(DebugSymbols.Data));
             if (patch != null)
                 Emit(Section.Patch, () =>
                 {
@@ -234,7 +240,10 @@ namespace ILRuntime
 #endif
             bool patch = kind == FileKind.Patch;
             var pools = kind == FileKind.PooledAssembly ? new MetadataPools() : null;
-            if (input.ReadUInt32() != (ProtectionFlag | (mode == 1 ? 1u : 0u)))
+            var flags = input.ReadUInt32();
+            bool debug = (flags & SymbolFlag) != 0;
+            if (debug && (pools == null || protection != null)) throw new InvalidDataException();
+            if ((flags & ~SymbolFlag) != (ProtectionFlag | (mode == 1 ? 1u : 0u)))
 #if DEBUG
                 throw new NotSupportedException("Unknown instruction set");
 #else
@@ -247,7 +256,7 @@ namespace ILRuntime
                 throw new NotSupportedException();
 #endif
             int count = input.ReadInt32();
-            if (count != (int)Section.Patch + (patch ? 1 : 0))
+            if (count != (int)Section.Patch + (patch || debug ? 1 : 0))
 #if DEBUG
                 throw new InvalidDataException("Invalid ILRN directory");
 #else
@@ -343,7 +352,10 @@ namespace ILRuntime
                 result.HasDefinitionMetadata = true;
                 foreach (var type in result.Types) type.ReadMetadata(defs);
             }
-            if (pools != null && mode != 0)
+            // Older StackVM files ended after the definition table. Preserve their
+            // serialization round trip, but CreateModule requires a metadata image.
+            bool legacyStack = mode == 0 && !debug && defs.BaseStream.Position == defs.BaseStream.Length;
+            if (pools != null && !legacyStack)
             {
                 if (protection != null) result.heaps = ExternalHeaps.Read(defs, protection);
                 int length = Count(defs);
@@ -357,6 +369,12 @@ namespace ILRuntime
             }
             Finish(defs);
             Finish(code);
+            if (debug)
+            {
+                using var symbols = Open(Section.Symbols);
+                result.DebugSymbols = new EmbeddedSymbols { Data = symbols.ReadBytes(lengths[(int)Section.Symbols]) };
+                result.DebugSymbols.Decode(result);
+            }
             if (result is AssemblyPatchInfo info)
             {
                 using var extension = Open(Section.Patch);

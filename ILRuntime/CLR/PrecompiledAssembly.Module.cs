@@ -11,7 +11,7 @@ namespace ILRuntime
 {
     public partial class PrecompiledAssembly
     {
-        byte[] Metadata;
+        internal byte[] Metadata { get; private set; }
         internal readonly Dictionary<MethodDefinition, Dictionary<(NeoRelocation, int), MemberReference>> Tokens =
             new Dictionary<MethodDefinition, Dictionary<(NeoRelocation, int), MemberReference>>();
 
@@ -19,7 +19,8 @@ namespace ILRuntime
         // A token manifest per method preserves that context, including !n vs !!n.
         internal void BuildMetadata(ModuleDefinition module)
         {
-            var original = Tokens.Keys.ToDictionary(m => m, m => m.Body);
+            var original = Types.SelectMany(t => t.Methods).Select(m => m.Definition)
+                .Where(m => m.HasBody).ToDictionary(m => m, m => m.Body);
             try
             {
                 foreach (var info in Types.SelectMany(t => t.Methods))
@@ -46,7 +47,12 @@ namespace ILRuntime
                         }
                         il.Emit(OpCodes.Pop);
                     }
-                    for (int i = 0; i < info.Relocations.Length; i++)
+                    if (!info.IsRegisterVM)
+                    {
+                        foreach (var ins in source.Instructions)
+                            if (ins.Operand is MemberReference member) Record(member);
+                    }
+                    else for (int i = 0; i < info.Relocations.Length; i++)
                     {
                         var fix = info.Relocations[i];
                         if (fix.Kind == NeoRelocation.Type || fix.Kind == NeoRelocation.Method || fix.Kind == NeoRelocation.Field)
@@ -74,9 +80,9 @@ namespace ILRuntime
 
         internal ModuleDefinition CreateModule(IAssemblyResolver resolver)
         {
-            if (!UsesMetadataPools || Mode == 0)
+            if (!UsesMetadataPools || Metadata == null)
 #if DEBUG
-                throw new NotSupportedException("Expected a complete register ILC");
+                throw new NotSupportedException("Missing runtime metadata. Recompile the assembly with the current compiler.");
 #else
                 throw new NotSupportedException();
 #endif
@@ -94,6 +100,7 @@ namespace ILRuntime
 #else
                 throw new InvalidDataException();
 #endif
+            int methodId = 0;
             for (int i = 0; i < Types.Length; i++)
             {
                 var type = definitions[i];
@@ -133,16 +140,17 @@ namespace ILRuntime
                         field.InitialValue = data.InitialValues;
                     }
                 }
-                for (int j = 0; j < type.Methods.Count; j++) Attach(type.Methods[j], info.Methods[j]);
+                for (int j = 0; j < type.Methods.Count; j++, methodId++)
+                    Attach(type.Methods[j], info.Methods[j], DebugSymbols?.Maps[methodId]);
             }
             return module;
         }
 
-        void Attach(MethodDefinition method, MethodPatchInfo info)
+        void Attach(MethodDefinition method, MethodPatchInfo info, EmbeddedSymbols.MethodMap symbols)
         {
             if (method.Name != info.Name || method.Attributes != info.Attributes || method.IsStatic != info.IsStatic ||
                 method.Parameters.Count != info.Parameters.Length || method.GenericParameters.Count != info.GenericParameters.Length ||
-                method.HasBody != (info.CodeBodyRegister.Length != 0))
+                method.HasBody != ((info.IsRegisterVM ? info.CodeBodyRegister.Length : info.CodeBody.Length) != 0))
 #if DEBUG
                 throw new InvalidDataException(method.FullName);
 #else
@@ -169,9 +177,34 @@ namespace ILRuntime
                 cursor += 2;
                 return value;
             }
-            var tokens = new object[info.Relocations.Length];
+            var tokens = new object[info.IsRegisterVM ? info.Relocations.Length : info.CodeBody.Length];
             var constraints = new TypeReference[tokens.Length];
-            for (int i = 0; i < tokens.Length; i++)
+            if (!info.IsRegisterVM)
+            {
+                for (int i = 0; i < tokens.Length; i++)
+                {
+                    var op = info.CodeBody[i];
+                    switch (op.Code)
+                    {
+                        case OpCodeEnum.Switch: tokens[i] = JumpTables[op.TokenInteger]; break;
+                        case OpCodeEnum.Ldstr: tokens[i] = Literal(checked((int)op.TokenLong)); break;
+                        case OpCodeEnum.Call: case OpCodeEnum.Callvirt: case OpCodeEnum.Newobj:
+                        case OpCodeEnum.Ldftn: case OpCodeEnum.Ldvirtftn:
+                            tokens[i] = Next<MethodReference>(); break;
+                        case OpCodeEnum.Ldfld: case OpCodeEnum.Stfld: case OpCodeEnum.Ldflda:
+                        case OpCodeEnum.Ldsfld: case OpCodeEnum.Stsfld: case OpCodeEnum.Ldsflda:
+                            tokens[i] = Next<FieldReference>(); break;
+                        case OpCodeEnum.Ldtoken: tokens[i] = Next<MemberReference>(); break;
+                        case OpCodeEnum.Constrained: case OpCodeEnum.Box: case OpCodeEnum.Unbox:
+                        case OpCodeEnum.Unbox_Any: case OpCodeEnum.Initobj: case OpCodeEnum.Isinst:
+                        case OpCodeEnum.Newarr: case OpCodeEnum.Stobj: case OpCodeEnum.Ldobj:
+                        case OpCodeEnum.Castclass: case OpCodeEnum.Cpobj: case OpCodeEnum.Sizeof:
+                        case OpCodeEnum.Ldelem_Any: case OpCodeEnum.Stelem_Any: case OpCodeEnum.Ldelema:
+                            tokens[i] = Next<TypeReference>(); break;
+                    }
+                }
+            }
+            else for (int i = 0; i < tokens.Length; i++)
             {
                 var fix = info.Relocations[i];
                 switch (fix.Kind)
@@ -224,8 +257,9 @@ namespace ILRuntime
                 throw new InvalidDataException();
 #endif
             body.Instructions.Clear();
+            symbols?.Attach(method);
             NeoPatchBody.Bodies.Add(method, new NeoPatchBody {
-                Info = info, Bindings = tokens, Constraints = constraints, CatchTypes = catches
+                Info = info, Bindings = tokens, Constraints = constraints, CatchTypes = catches, Symbols = symbols
             });
         }
 
@@ -293,6 +327,10 @@ namespace ILRuntime.Runtime.Enviorment
             if (loadedModules.Any(m => m.Assembly.Name.FullName == assembly.Name))
                 throw new InvalidOperationException("Already loaded " + assembly.Name);
             var module = assembly.CreateModule(new IlcResolver(loadedModules));
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+            if (assembly.DebugSymbols != null)
+                DebugModuleStreams.Add(module.Mvid, new MemoryStream(assembly.Metadata, false));
+#endif
             module.AttributeEnumUnderlyingType = reference =>
             {
                 var type = GetType(reference, null, null);

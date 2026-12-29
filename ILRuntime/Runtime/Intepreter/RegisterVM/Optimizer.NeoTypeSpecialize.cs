@@ -229,7 +229,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             renameMap[dstOrig] = newReg;
                             if (destinations != null) destinations[dstOrig] = newReg;
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
-                            if (dstOrig < localRegEnd)
+                            // Inlined parameters and locals occupy caller temporaries.
+                            if (dstOrig < localRegEnd || frame.Symbols != null && frame.Symbols.Count > 0)
                                 (frame.DebugLocalMoves ??= new List<(int, int, int)>()).Add((i, dstOrig, newReg));
 #endif
                             op.Register1 = newReg;

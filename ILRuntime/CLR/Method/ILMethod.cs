@@ -65,7 +65,7 @@ namespace ILRuntime.CLR.Method
 #if ENABLE_NEO_MODE
             InitCodeBody(true);
 #else
-            InitCodeBody(jitImmediately);
+            InitCodeBody(NeoPatchBody.Bodies.TryGetValue(def, out var template) ? template.Info.IsRegisterVM : jitImmediately);
 #endif
         }
 
@@ -219,8 +219,9 @@ namespace ILRuntime.CLR.Method
                 }
                 else
                 {
-                    if (Hybrid.NeoPatchBody.Bodies.TryGetValue(def, out _))
+                    if (Hybrid.NeoPatchBody.Bodies.TryGetValue(def, out var template))
                     {
+                        if (!template.Info.IsRegisterVM) return false;
                         InitCodeBody(true);
                         return true;
                     }
@@ -314,7 +315,18 @@ namespace ILRuntime.CLR.Method
             jitImmediately = (jitFlags & ILRuntimeJITFlags.JITImmediately) == ILRuntimeJITFlags.JITImmediately;
             jitOnDemand = (jitFlags & ILRuntimeJITFlags.JITOnDemand) == ILRuntimeJITFlags.JITOnDemand;
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
-            if (def.HasBody && def.Body.Instructions.Count > 0)
+            if (Hybrid.NeoPatchBody.Bodies.TryGetValue(def, out var precompiled) && precompiled.Symbols != null)
+            {
+                localVarCnt = def.Body.Variables.Count;
+                variables = def.Body.Variables;
+                var visible = def.DebugInformation.SequencePoints.Where(p => !p.IsHidden).ToArray();
+                if (visible.Length > 0)
+                {
+                    StartLine = visible.Min(p => p.StartLine);
+                    EndLine = visible.Max(p => p.EndLine);
+                }
+            }
+            else if (def.HasBody && def.Body.Instructions.Count > 0)
             {
                 var sp = GetValidSequence(0, 1);
                 if (sp != null)
@@ -764,8 +776,15 @@ namespace ILRuntime.CLR.Method
                 localVarCnt = def.Body.Variables.Count;
                 if (Hybrid.NeoPatchBody.Bodies.TryGetValue(def, out var template))
                 {
+                    if (!template.Info.IsRegisterVM)
+                    {
+                        BindStackTemplate(template);
+                        return;
+                    }
                     if (!register) throw new InvalidOperationException("Precompiled template requires the register VM");
                     new JITCompiler(appdomain, declaringType, this).BindTemplate(template, ref compiledFrame);
+                    registerSymbols = compiledFrame.Symbols;
+                    symbolFixed = template.Symbols != null;
                     stackRegisterCnt = compiledFrame.StackRegisterCount;
                     jumptablesR = compiledFrame.SwitchTargets;
 #if ENABLE_NEO_MODE
@@ -881,6 +900,45 @@ namespace ILRuntime.CLR.Method
                 bodyRegister = new OpCodeR[0];
 #endif
             }
+        }
+
+        void BindStackTemplate(NeoPatchBody template)
+        {
+            variables = def.Body.Variables;
+            var code = (OpCode[])template.Info.CodeBody.Clone();
+            for (int i = 0; i < code.Length; i++)
+            {
+                var token = template.Bindings[i];
+                if (token == null) continue;
+                ref var op = ref code[i];
+                if (token is int[] targets)
+                {
+                    (jumptables ??= new Dictionary<int, int[]>())[op.TokenInteger] = targets;
+                }
+                else
+                {
+                    op.TokenInteger = 0;
+                    op.TokenLong = 0;
+                    InitToken(ref op, token, null);
+                    if (i > 0 && code[i - 1].Code == OpCodeEnum.Constrained)
+                        code[i - 1].TokenLong = op.TokenInteger;
+                }
+            }
+            var clauses = template.Info.ExceptionHandlers;
+            if (clauses.Length > 0)
+            {
+                exceptionHandler = new ExceptionHandler[clauses.Length];
+                for (int i = 0; i < clauses.Length; i++)
+                {
+                    var e = clauses[i];
+                    exceptionHandler[i] = new ExceptionHandler {
+                        HandlerType = (ExceptionHandlerType)e.HandlerType, TryStart = e.TryStart, TryEnd = e.TryEnd,
+                        HandlerStart = e.HandlerStart, HandlerEnd = e.HandlerEnd,
+                        CatchType = template.CatchTypes[i] == null ? null : appdomain.GetType(template.CatchTypes[i], declaringType, this)
+                    };
+                }
+            }
+            body = code;
         }
 
         void InitStackCodeBody(Dictionary<Mono.Cecil.Cil.Instruction, int> addr)

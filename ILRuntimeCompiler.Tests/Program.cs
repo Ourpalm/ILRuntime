@@ -3,6 +3,12 @@ using ILRuntime;
 using ILRuntime.Hybrid;
 using ILRuntime.Runtime;
 
+if (args[0] == "--symbols")
+{
+    EmbeddedSymbolTests.Run(args[1], int.Parse(args[2]));
+    return;
+}
+
 if (args[0] == "--code")
 {
     CodeComparison.Run(args);
@@ -130,7 +136,8 @@ if (args[0] == "--execute")
         Array Handlers(string name, int count)
         {
             var method = runtime.GetType("Example.Child").GetMethod(name, count);
-            return (Array)method.GetType().GetProperty("ExceptionHandlerRegister",
+            return (Array)method.GetType().GetProperty(((ILRuntime.CLR.Method.ILMethod)method).ShouldUseRegisterVM
+                ? "ExceptionHandlerRegister" : "ExceptionHandler",
                 BindingFlags.Instance | BindingFlags.NonPublic).GetValue(method);
         }
         Check(Handlers("Sum", 2) == null, "Method without handlers must not allocate a handler table");

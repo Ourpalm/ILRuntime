@@ -850,6 +850,15 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                     }
                                     Array.Resize(ref body, body.Length - 1);
                                     FixBranchTargetsAfterRemove(body, scanIdx, frame.SwitchTargets, frame.Symbols);
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+                                    if (frame.DebugLocalMoves != null)
+                                        for (int k = 0; k < frame.DebugLocalMoves.Count; k++)
+                                        {
+                                            var move = frame.DebugLocalMoves[k];
+                                            if (move.Instruction > scanIdx)
+                                                frame.DebugLocalMoves[k] = (move.Instruction - 1, move.Local, move.Register);
+                                        }
+#endif
                                     if (frame.NeoExceptionHandlers != null)
                                         foreach (var eh in frame.NeoExceptionHandlers)
                                         {

@@ -449,7 +449,7 @@ namespace ILRuntime.Runtime.Debugger
                         intp.CurrentStepType = type;
                         intp.LastStepInstructionIndex = intp.Stack.Frames.Count > 0 ? intp.Stack.Frames.Peek().Address.Value : 0;
 #if ENABLE_NEO_MODE
-                        intp.LastStepDepth = intp.Stack.Frames.Count;
+                        intp.LastStepDepth = NeoStepDepth(intp);
 #endif
                         intp.LastStepFrameBase = intp.Stack.Frames.Count > 0 ? ResolveCurrentFrameBasePointer(intp) : (StackObject*)0;
                     }
@@ -522,6 +522,7 @@ namespace ILRuntime.Runtime.Debugger
                 else
                 {
                     md = method.Definition;
+                    if (md.Body.Instructions.Count == 0) return; // Stack template without source symbols.
                     ins = md.Body.Instructions[ip];
                 }
                 StackObject* basePointer = ResolveCurrentFrameBasePointer(intp, method, ip);
@@ -564,7 +565,7 @@ namespace ILRuntime.Runtime.Debugger
                         // Empty Neo frames can share the same byte address.
                         if (IsNeoFrame(intp.Stack.Frames.Peek()))
                         {
-                            int depth = intp.Stack.Frames.Count;
+                            int depth = NeoStepDepth(intp);
                             if (intp.CurrentStepType == StepTypes.Into ||
                                 (intp.CurrentStepType == StepTypes.Out && depth < intp.LastStepDepth) ||
                                 (intp.CurrentStepType == StepTypes.Over && (depth < intp.LastStepDepth ||
@@ -686,7 +687,8 @@ namespace ILRuntime.Runtime.Debugger
                 }
                 else
                 {
-                    ins = m.Definition.Body.Instructions[f.Address.Value];
+                    if (m.Definition.Body.Instructions.Count != 0)
+                        ins = m.Definition.Body.Instructions[f.Address.Value];
                     var info = CreateStackFrameInfo(m, ins);
                     AddStackFrameInfoVariables(intp, info, m, frameBasePointer);
                     frameInfos.Add(info);
@@ -806,7 +808,7 @@ namespace ILRuntime.Runtime.Debugger
 #if ENABLE_NEO_MODE
                 if (IsNeoFrame(frames[j]))
                 {
-                    frameInfos.Add(NeoFrameInfo(intp, frames[j], j));
+                    frameInfos.AddRange(NeoFrames(intp, frames[j], j));
                     continue;
                 }
 #endif
