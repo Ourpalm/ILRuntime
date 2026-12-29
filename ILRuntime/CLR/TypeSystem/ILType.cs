@@ -119,6 +119,9 @@ namespace ILRuntime.CLR.TypeSystem
         bool isDelegate;
         ILRuntimeType reflectionType;
         ILType genericDefinition;
+        // Method definitions and their immutable templates are shared by closed generic types.
+        internal Hybrid.NeoPatchBody[] PrecompiledBodies;
+        internal EmbeddedSymbols DebugSymbols;
         IType firstCLRBaseType, firstCLRInterface;
         int hashCode = -1;
         int tIdx = -1;
@@ -1374,19 +1377,20 @@ namespace ILRuntime.CLR.TypeSystem
                     }
                 }
             }
-            foreach (var i in definition.Methods)
+            for (int index = 0; index < definition.Methods.Count; index++)
             {
+                var i = definition.Methods[index];
+                var m = new ILMethod(i, i, this, appdomain, jitFlags, index);
                 if (i.IsConstructor)
                 {
                     if (i.IsStatic)
-                        staticConstructor = new ILMethod(i, i, this, appdomain, jitFlags);
+                        staticConstructor = m;
                     else
-                        constructors.Add(new ILMethod(i, i, this, appdomain, jitFlags));
+                        constructors.Add(m);
                 }
                 else
                 {
                     List<ILMethod> lst;
-                    var m = new ILMethod(i, i, this, appdomain, jitFlags);
                     if (!methods.TryGetValue(i.Name, out lst))
                     {
                         lst = new List<ILMethod>();
@@ -2596,6 +2600,8 @@ namespace ILRuntime.CLR.TypeSystem
             }
             var res = new ILType ( def, appdomain );
             res.genericDefinition = this;
+            res.PrecompiledBodies = PrecompiledBodies;
+            res.DebugSymbols = DebugSymbols;
             res.genericArguments = genericArguments;
             foreach (var i in genericArguments)
             {

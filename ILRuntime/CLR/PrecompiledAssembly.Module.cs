@@ -78,7 +78,7 @@ namespace ILRuntime
             }
         }
 
-        internal ModuleDefinition CreateModule(IAssemblyResolver resolver)
+        internal ModuleDefinition CreateModule(IAssemblyResolver resolver, Dictionary<TypeDefinition, NeoPatchBody[]> templates)
         {
             if (!UsesMetadataPools || Metadata == null)
 #if DEBUG
@@ -140,14 +140,18 @@ namespace ILRuntime
                         field.InitialValue = data.InitialValues;
                     }
                 }
-                for (int j = 0; j < type.Methods.Count; j++, methodId++)
-                    Attach(type.Methods[j], info.Methods[j], DebugSymbols?.Maps[methodId]);
+                if (!type.HasMethods) continue;
+                var bodies = new NeoPatchBody[type.Methods.Count];
+                for (int j = 0; j < bodies.Length; j++, methodId++)
+                    bodies[j] = Attach(type.Methods[j], info.Methods[j], methodId);
+                templates.Add(type, bodies);
             }
             return module;
         }
 
-        void Attach(MethodDefinition method, MethodPatchInfo info, EmbeddedSymbols.MethodMap symbols)
+        NeoPatchBody Attach(MethodDefinition method, MethodPatchInfo info, int methodId)
         {
+            if (DebugSymbols != null && method.MetadataToken.RID != methodId + 1) throw new InvalidDataException();
             if (method.Name != info.Name || method.Attributes != info.Attributes || method.IsStatic != info.IsStatic ||
                 method.Parameters.Count != info.Parameters.Length || method.GenericParameters.Count != info.GenericParameters.Length ||
                 method.HasBody != ((info.IsRegisterVM ? info.CodeBodyRegister.Length : info.CodeBody.Length) != 0))
@@ -156,7 +160,7 @@ namespace ILRuntime
 #else
                 throw new InvalidDataException();
 #endif
-            if (!method.HasBody) return;
+            if (!method.HasBody) return null;
             var body = method.Body;
             if (body.Variables.Count != info.LocalVariables.Length)
 #if DEBUG
@@ -257,10 +261,9 @@ namespace ILRuntime
                 throw new InvalidDataException();
 #endif
             body.Instructions.Clear();
-            symbols?.Attach(method);
-            NeoPatchBody.Bodies.Add(method, new NeoPatchBody {
-                Info = info, Bindings = tokens, Constraints = constraints, CatchTypes = catches, Symbols = symbols
-            });
+            return new NeoPatchBody {
+                Info = info, Bindings = tokens, Constraints = constraints, CatchTypes = catches
+            };
         }
 
     }
@@ -320,13 +323,14 @@ namespace ILRuntime.Runtime.Enviorment
             return GetType(forwarded);
         }
 
-        ModuleDefinition ReadPrecompiledModule(Stream stream)
+        void LoadPrecompiledModule(Stream stream)
         {
             using var reader = new BinaryReader(stream, System.Text.Encoding.UTF8, true);
             var assembly = PrecompiledAssembly.FromStream(reader, assemblyMetadataKey);
             if (loadedModules.Any(m => m.Assembly.Name.FullName == assembly.Name))
                 throw new InvalidOperationException("Already loaded " + assembly.Name);
-            var module = assembly.CreateModule(new IlcResolver(loadedModules));
+            var templates = new Dictionary<TypeDefinition, NeoPatchBody[]>();
+            var module = assembly.CreateModule(new IlcResolver(loadedModules), templates);
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
             if (assembly.DebugSymbols != null)
                 DebugModuleStreams.Add(module.Mvid, new MemoryStream(assembly.Metadata, false));
@@ -344,7 +348,7 @@ namespace ILRuntime.Runtime.Enviorment
                     return il.TypeDefinition.Fields.Single(field => !field.IsStatic).FieldType;
                 return module.ImportReference(Enum.GetUnderlyingType(type.TypeForCLR));
             };
-            return module;
+            InitializeFromModule(module, templates, assembly.DebugSymbols);
         }
     }
 }

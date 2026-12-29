@@ -15,11 +15,24 @@ namespace ILRuntime
     internal sealed class EmbeddedSymbols
     {
         internal byte[] Data;
-        readonly Dictionary<MethodDefinition, int> slots = new Dictionary<MethodDefinition, int>();
+        readonly Dictionary<MethodDefinition, int> slots;
+        readonly Dictionary<MethodDefinition, List<RegisterVMSymbol>> sources;
+
+        internal EmbeddedSymbols()
+        {
+            slots = new Dictionary<MethodDefinition, int>();
+            sources = new Dictionary<MethodDefinition, List<RegisterVMSymbol>>();
+        }
+
+        internal EmbeddedSymbols(byte[] data, PrecompiledAssembly assembly)
+        {
+            Data = data;
+            BuildIndex(assembly);
+        }
+
         internal int SlotCount(MethodDefinition method) => slots[method];
         internal void ReserveInlineSlots(MethodDefinition caller, MethodDefinition callee, int start) =>
             slots[caller] = Math.Max(slots[caller], checked(start + slots[callee]));
-        readonly Dictionary<MethodDefinition, List<RegisterVMSymbol>> sources = new Dictionary<MethodDefinition, List<RegisterVMSymbol>>();
         internal List<RegisterVMSymbol> Begin(MethodDefinition method)
         {
             var list = new List<RegisterVMSymbol>();
@@ -161,163 +174,222 @@ namespace ILRuntime
             slots.Clear();
         }
 
-        internal sealed class MethodMap
+        // The section is sequential. Index record boundaries and validate references
+        // without creating Cecil objects or decoding the shared strings.
+        struct Entry
         {
-            internal MethodDefinition Definition;
-            internal readonly List<SequencePoint> Points = new List<SequencePoint>();
-            internal readonly List<(int Start, int End, List<(int Index, string Name)> Variables)> Scopes =
-                new List<(int, int, List<(int, string)>)>();
-            internal readonly List<(int Parent, int Call, MethodMap Method, int Base)> Contexts =
-                new List<(int, int, MethodMap, int)>();
-            internal readonly List<(int Pc, int Context, int Point)> Runs = new List<(int, int, int)>();
-            internal int Length;
-            internal int Anchors;
-            internal void Attach(MethodDefinition definition)
+            internal int Source, Registers;
+        }
+
+        Entry[] entries;
+        int[] names;
+        Dictionary<int, Document> documents;
+
+        static int Id(MethodDefinition method) => checked((int)method.MetadataToken.RID - 1);
+
+        BinaryReader Open(int offset)
+        {
+            var stream = new MemoryStream(Data, false) { Position = offset };
+            return new BinaryReader(stream);
+        }
+
+        static int Count(BinaryReader r)
+        {
+            int n = Get(r);
+            if (n > r.BaseStream.Length - r.BaseStream.Position) throw new InvalidDataException();
+            return n;
+        }
+
+        static int Index(BinaryReader r, int length)
+        {
+            int n = Get(r);
+            if (n >= length) throw new InvalidDataException();
+            return n;
+        }
+
+        string ReadName(BinaryReader reader, int id)
+        {
+            long position = reader.BaseStream.Position;
+            reader.BaseStream.Position = names[id];
+            string value = reader.ReadString();
+            reader.BaseStream.Position = position;
+            return value;
+        }
+
+        void BuildIndex(PrecompiledAssembly assembly)
+        {
+            using var r = Open(0);
+            names = new int[Count(r)];
+            for (int i = 0; i < names.Length; i++)
             {
-                Definition = definition;
-                var body = definition.Body;
-                var il = body.Instructions;
-                for (int i = 0; i < Anchors; i++)
+                names[i] = (int)r.BaseStream.Position;
+                int length = Count(r);
+                r.BaseStream.Position += length;
+            }
+            entries = new Entry[assembly.Types.Sum(t => t.Methods.Length)];
+            var bounds = new (int Anchors, int Slots)[entries.Length];
+            int id = -1;
+            foreach (var type in assembly.Types)
+            foreach (var method in type.Methods)
+            {
+                id++;
+                int length = method.IsRegisterVM ? method.CodeBodyRegister.Length : method.CodeBody.Length;
+                if (length == 0) continue;
+                entries[id].Source = (int)r.BaseStream.Position;
+                bounds[id].Anchors = ReadSource(r, method, null);
+                bounds[id].Slots = method.Parameters.Length + method.LocalVariables.Length + (method.IsStatic ? 0 : 1);
+            }
+            if (assembly.Mode != 0)
+            {
+                var contexts = new List<int>();
+                id = -1;
+                foreach (var type in assembly.Types)
+                foreach (var method in type.Methods)
+                {
+                    id++;
+                    if (entries[id].Source == 0) continue;
+                    entries[id].Registers = (int)r.BaseStream.Position;
+                    contexts.Clear();
+                    contexts.Add(bounds[id].Anchors);
+                    for (int n = Count(r); n > 0; n--)
+                    {
+                        int parent = Index(r, contexts.Count);
+                        Index(r, contexts[parent]);
+                        var callee = bounds[Index(r, entries.Length)];
+                        int start = Index(r, method.RegisterCount + 1);
+                        if (callee.Anchors == 0 || start + callee.Slots > method.RegisterCount) throw new InvalidDataException();
+                        contexts.Add(callee.Anchors);
+                    }
+                    int pc = 0, point = 0;
+                    int runs = Count(r);
+                    for (int i = 0; i < runs; i++)
+                    {
+                        int delta = Get(r);
+                        pc = checked(pc + delta);
+                        int ctx = contexts.Count == 1 ? 0 : Index(r, contexts.Count);
+                        point = checked(point + Signed(Get(r)));
+                        if (pc >= method.CodeBodyRegister.Length || delta == 0 && i != 0 ||
+                            (uint)point >= contexts[ctx]) throw new InvalidDataException();
+                    }
+                }
+            }
+            if (r.BaseStream.Position != Data.Length) throw new InvalidDataException();
+        }
+
+        int ReadSource(BinaryReader r, MethodPatchInfo method, MethodDefinition definition)
+        {
+            int count = Count(r);
+            int anchors = method.IsRegisterVM ? checked(2 * count + 1) : method.CodeBody.Length;
+            var il = definition?.Body.Instructions;
+            var debug = definition?.DebugInformation;
+            if (il != null)
+            {
+                for (int i = 0; i < anchors; i++)
                 {
                     var ins = Instruction.Create(OpCodes.Nop);
                     ins.Offset = i;
                     il.Add(ins);
                 }
-                var debug = definition.DebugInformation;
-                foreach (var point in Points) debug.SequencePoints.Add(point);
-                if (Scopes.Count == 0) return;
-                debug.Scope = new ScopeDebugInformation(il[0], null);
-                foreach (var scope in Scopes)
+            }
+            int index = 0, line = 0, doc = -1;
+            for (int i = 0; i < count; i++)
+            {
+                int next = method.IsRegisterVM ? i * 2 + 1 : checked(index + Get(r));
+                if (next >= anchors || i > 0 && next <= index) throw new InvalidDataException();
+                index = next;
+                int flags = Get(r);
+                if (flags > 1) doc = (flags >> 1) - 1;
+                if ((uint)doc >= names.Length) throw new InvalidDataException();
+                int start = 0xFEEFEE, end = start, column = 0, endColumn = 0;
+                if ((flags & 1) == 0)
                 {
-                    var child = new ScopeDebugInformation(il[scope.Start], scope.End < 0 ? null : il[scope.End]);
-                    foreach (var v in scope.Variables)
-                        child.Variables.Add(new VariableDebugInformation(body.Variables[v.Index], v.Name));
+                    start = line = checked(line + Signed(Get(r)));
+                    column = Get(r);
+                    end = checked(line + Get(r));
+                    endColumn = checked(column + Signed(Get(r)));
+                    if (line < 0 || endColumn < 0) throw new InvalidDataException();
+                }
+                if (debug == null) continue;
+                documents ??= new Dictionary<int, Document>();
+                if (!documents.TryGetValue(doc, out var file)) documents.Add(doc, file = new Document(ReadName(r, doc)));
+                debug.SequencePoints.Add(new SequencePoint(il[index], file) {
+                    StartLine = start, EndLine = end, StartColumn = column, EndColumn = endColumn
+                });
+            }
+            for (int n = Count(r); n > 0; n--)
+            {
+                int start = Index(r, anchors), end = Index(r, anchors + 1) - 1;
+                if (end >= 0 && end < start) throw new InvalidDataException();
+                ScopeDebugInformation child = null;
+                if (debug != null)
+                {
+                    debug.Scope ??= new ScopeDebugInformation(il[0], null);
+                    child = new ScopeDebugInformation(il[start], end < 0 ? null : il[end]);
                     debug.Scope.Scopes.Add(child);
                 }
+                for (int v = Count(r); v > 0; v--)
+                {
+                    int slot = Index(r, method.LocalVariables.Length), name = Index(r, names.Length);
+                    child?.Variables.Add(new VariableDebugInformation(definition.Body.Variables[slot], ReadName(r, name)));
+                }
             }
+            return anchors;
+        }
 
-            internal Dictionary<int, RegisterVMSymbol> Bind(ILMethod root)
+        internal void EnsureSource(ILMethod method)
+        {
+            lock (this)
             {
-                var symbols = new Dictionary<int, RegisterVMSymbol>();
-                var frames = new RegisterVMSymbol[Contexts.Count];
-                frames[0].Method = root;
-                for (int i = 1; i < frames.Length; i++)
-                {
-                    var ctx = Contexts[i];
-                    var caller = frames[ctx.Parent];
-                    caller.Instruction = caller.Method.Definition.Body.Instructions[ctx.Call];
-                    frames[i].Method = (ILMethod)root.AppDomain.GetMethod(ctx.Method.Definition, (CLR.TypeSystem.ILType)root.DeclearingType, root, out _);
-                    frames[i].ParentSymbol = new RegisterVMSymbolLink { Value = caller, BaseRegisterIndex = ctx.Base };
-                }
-                for (int i = 0; i < Runs.Count; i++)
-                {
-                    var run = Runs[i];
-                    var symbol = frames[run.Context];
-                    int end = i + 1 < Runs.Count ? Runs[i + 1].Pc : Length;
-                    for (int pc = run.Pc; pc < end; pc++)
-                    {
-                        int anchor = pc == run.Pc ? run.Point : run.Point + (run.Point & 1);
-                        symbol.Instruction = symbol.Method.Definition.Body.Instructions[anchor];
-                        symbols.Add(pc, symbol);
-                    }
-                }
-                return symbols;
+                var definition = method.Definition;
+                if (!definition.HasBody || definition.Body.Instructions.Count != 0) return;
+                using var reader = Open(entries[Id(definition)].Source);
+                ReadSource(reader, method.Template.Info, definition);
             }
         }
 
-        internal MethodMap[] Maps;
-        internal void Decode(PrecompiledAssembly assembly)
+        internal bool HasInline(MethodDefinition definition)
         {
-            using var r = new BinaryReader(new MemoryStream(Data, false));
-            int Count()
+            int offset = entries[Id(definition)].Registers;
+            return offset != 0 && Data[offset] != 0;
+        }
+
+        internal Dictionary<int, RegisterVMSymbol> Bind(ILMethod root, int[] address)
+        {
+            var definition = root.Definition;
+            EnsureSource(root);
+            using var r = Open(entries[Id(definition)].Registers);
+            var frames = new RegisterVMSymbol[Get(r) + 1];
+            frames[0].Method = root;
+            for (int i = 1; i < frames.Length; i++)
             {
-                int n = Get(r);
-                if (n > Data.Length - r.BaseStream.Position) throw new InvalidDataException();
-                return n;
+                var caller = frames[Get(r)];
+                caller.Instruction = caller.Method.Definition.Body.Instructions[Get(r)];
+                var target = (MethodDefinition)definition.Module.LookupToken(new MetadataToken(TokenType.Method, Get(r) + 1));
+                frames[i].Method = (ILMethod)root.AppDomain.GetMethod(target, (CLR.TypeSystem.ILType)root.DeclearingType, root, out _);
+                frames[i].Method.EnsureSource();
+                frames[i].ParentSymbol = new RegisterVMSymbolLink { Value = caller, BaseRegisterIndex = Get(r) };
             }
-            int Index(int length)
+            var symbols = new Dictionary<int, RegisterVMSymbol>();
+            int runs = Get(r);
+            if (runs == 0) return symbols;
+            int length = root.Template.Info.CodeBodyRegister.Length;
+            int pc = Get(r), point = 0;
+            for (int i = 0; i < runs; i++)
             {
-                int n = Get(r);
-                if (n >= length) throw new InvalidDataException();
-                return n;
+                var symbol = frames[frames.Length == 1 ? 0 : Get(r)];
+                point += Signed(Get(r));
+                int end = i + 1 < runs ? pc + Get(r) : length;
+                int first = address == null ? pc : address[pc];
+                int last = address == null ? end : address[end];
+                for (int j = first; j < last; j++)
+                {
+                    int anchor = j == first ? point : point + (point & 1);
+                    symbol.Instruction = symbol.Method.Definition.Body.Instructions[anchor];
+                    symbols.Add(j, symbol);
+                }
+                pc = end;
             }
-            var names = new string[Count()];
-            for (int i = 0; i < names.Length; i++) names[i] = r.ReadString();
-            var documents = new Dictionary<int, Document>();
-            var methods = assembly.Types.SelectMany(t => t.Methods).ToArray();
-            Maps = new MethodMap[methods.Length];
-            for (int id = 0; id < methods.Length; id++)
-            {
-                var method = methods[id];
-                int length = method.IsRegisterVM ? method.CodeBodyRegister.Length : method.CodeBody.Length;
-                if (length == 0) continue;
-                int count = Count();
-                var map = Maps[id] = new MethodMap { Length = length, Anchors = method.IsRegisterVM ? checked(2 * count + 1) : length };
-                int index = 0, line = 0, doc = -1;
-                for (int i = 0; i < count; i++)
-                {
-                    int next = method.IsRegisterVM ? i * 2 + 1 : checked(index + Get(r));
-                    if (next >= map.Anchors || i > 0 && next <= index) throw new InvalidDataException();
-                    index = next;
-                    int flags = Get(r);
-                    if (flags > 1) doc = (flags >> 1) - 1;
-                    if ((uint)doc >= names.Length) throw new InvalidDataException();
-                    if (!documents.TryGetValue(doc, out var file)) documents.Add(doc, file = new Document(names[doc]));
-                    var anchor = Instruction.Create(OpCodes.Nop);
-                    anchor.Offset = index;
-                    var point = new SequencePoint(anchor, file);
-                    if ((flags & 1) != 0) point.StartLine = point.EndLine = 0xFEEFEE;
-                    else
-                    {
-                        point.StartLine = line = checked(line + Signed(Get(r)));
-                        point.StartColumn = Get(r);
-                        point.EndLine = checked(line + Get(r));
-                        point.EndColumn = checked(point.StartColumn + Signed(Get(r)));
-                        if (line < 0 || point.EndColumn < 0) throw new InvalidDataException();
-                    }
-                    map.Points.Add(point);
-                }
-                for (int n = Count(); n > 0; n--)
-                {
-                    int start = Index(map.Anchors), end = Index(map.Anchors + 1) - 1;
-                    if (end >= 0 && end < start) throw new InvalidDataException();
-                    var locals = new List<(int, string)>();
-                    for (int v = Count(); v > 0; v--)
-                        locals.Add((Index(method.LocalVariables.Length), names[Index(names.Length)]));
-                    map.Scopes.Add((start, end, locals));
-                }
-            }
-            if (assembly.Mode != 0)
-            for (int id = 0; id < Maps.Length; id++)
-            {
-                var map = Maps[id];
-                if (map == null) continue;
-                map.Contexts.Add((0, 0, map, 0));
-                for (int n = Count(); n > 0; n--)
-                {
-                    int parent = Index(map.Contexts.Count);
-                    int call = Index(map.Contexts[parent].Method.Anchors);
-                    int target = Index(Maps.Length);
-                    var callee = Maps[target] ?? throw new InvalidDataException();
-                    var signature = methods[target];
-                    int start = Index(methods[id].RegisterCount + 1);
-                    int count = signature.Parameters.Length + signature.LocalVariables.Length + (signature.IsStatic ? 0 : 1);
-                    if (start + count > methods[id].RegisterCount) throw new InvalidDataException();
-                    map.Contexts.Add((parent, call, callee, start));
-                }
-                int pc = 0, point = 0;
-                for (int n = Count(); n > 0; n--)
-                {
-                    int delta = Get(r);
-                    pc = checked(pc + delta);
-                    int ctx = map.Contexts.Count == 1 ? 0 : Index(map.Contexts.Count);
-                    point = checked(point + Signed(Get(r)));
-                    if (pc >= map.Length || delta == 0 && map.Runs.Count != 0 ||
-                        (uint)point >= map.Contexts[ctx].Method.Anchors) throw new InvalidDataException();
-                    map.Runs.Add((pc, ctx, point));
-                }
-            }
-            if (r.BaseStream.Position != Data.Length) throw new InvalidDataException();
+            return symbols;
         }
     }
 }

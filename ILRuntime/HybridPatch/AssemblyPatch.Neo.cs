@@ -10,7 +10,7 @@ namespace ILRuntime.Hybrid
 {
     public partial class AssemblyPatch
     {
-        void BindNeoBody(TypeDefinition owner, MethodPatchInfo info, MethodDefinition method, Domain domain)
+        NeoPatchBody BindNeoBody(TypeDefinition owner, MethodPatchInfo info, MethodDefinition method, Domain domain)
         {
             var bindings = new object[info.Relocations.Length];
             var constraints = new TypeReference[bindings.Length];
@@ -54,11 +54,11 @@ namespace ILRuntime.Hybrid
 #endif
                 }
             }
-            NeoPatchBody.Bodies.Add(method, new NeoPatchBody {
+            return new NeoPatchBody {
                 Info = info, Bindings = bindings, Constraints = constraints,
                 CatchTypes = info.ExceptionHandlers.Select(e => e.CatchTypeIndex == -1 ? null :
                     ResolveType(patchInfo.TypeReferences[e.CatchTypeIndex], domain, owner)).ToArray()
-            });
+            };
         }
     }
 }

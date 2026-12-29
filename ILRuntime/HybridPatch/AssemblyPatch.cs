@@ -165,6 +165,9 @@ namespace ILRuntime.Hybrid
                     }
                 }
                 ILType type = new ILType(td, domain);
+#if ENABLE_NEO_MODE
+                type.PrecompiledBodies = new NeoPatchBody[i.Methods.Length];
+#endif
                 domain.AddType(type);
                 types.Add(type);
                 defs.Add(td);
@@ -231,7 +234,8 @@ namespace ILRuntime.Hybrid
                         patchedMethods.Add(new KeyValuePair<ILMethod, int>((ILMethod)m, mi.Index));
 
 #if ENABLE_NEO_MODE
-                    BindNeoBody(td, mi, ((ILMethod)m).Definition, domain);
+                    var method = (ILMethod)m;
+                    type.PrecompiledBodies[method.DefinitionIndex] = BindNeoBody(td, mi, method.Definition, domain);
 #else
                     if (td.HasGenericParameters || (mi.GenericParameters != null && mi.GenericParameters.Length > 0))
                     {

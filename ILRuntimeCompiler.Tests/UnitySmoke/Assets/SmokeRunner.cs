@@ -36,13 +36,10 @@ public static class SmokeRunner
     static Lazy<string> SecretLiteral(ILRuntime.Runtime.Enviorment.AppDomain domain)
     {
         var method = (ILRuntime.CLR.Method.ILMethod)domain.GetType("Example.Data").GetMethod("Secret", 0);
-        var templateType = typeof(AssemblyPatch).Assembly.GetType("ILRuntime.Hybrid.NeoPatchBody", true);
-        var bodies = templateType.GetField("Bodies", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
-        object[] lookup = { method.Definition, null };
-        if (!(bool)bodies.GetType().GetMethod("TryGetValue").Invoke(bodies, lookup))
-            throw new Exception("Missing template");
-        var bindings = (object[])templateType.GetField("Bindings", BindingFlags.NonPublic | BindingFlags.Instance)
-            .GetValue(lookup[1]);
+        var template = method.GetType().GetProperty("Template", BindingFlags.NonPublic | BindingFlags.Instance)
+            .GetValue(method) ?? throw new Exception("Missing template");
+        var bindings = (object[])template.GetType().GetField("Bindings", BindingFlags.NonPublic | BindingFlags.Instance)
+            .GetValue(template);
         return (Lazy<string>)Array.Find(bindings, value => value is Lazy<string>)
             ?? throw new Exception("Missing encrypted literal");
     }

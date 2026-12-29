@@ -1,5 +1,4 @@
 using System.IO;
-using System.Runtime.CompilerServices;
 using ILRuntime.Mono.Cecil;
 
 namespace ILRuntime.Hybrid
@@ -29,12 +28,9 @@ namespace ILRuntime.Hybrid
 
     internal sealed class NeoPatchBody
     {
-        internal static readonly ConditionalWeakTable<MethodDefinition, NeoPatchBody> Bodies =
-            new ConditionalWeakTable<MethodDefinition, NeoPatchBody>();
         internal MethodPatchInfo Info;
         internal object[] Bindings;
         internal TypeReference[] Constraints;
         internal TypeReference[] CatchTypes;
-        internal EmbeddedSymbols.MethodMap Symbols;
     }
 }

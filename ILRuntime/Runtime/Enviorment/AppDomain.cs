@@ -120,7 +120,9 @@ namespace ILRuntime.Runtime.Enviorment
         }
 #endif
         ThreadSafeDictionary<int, Exception> mapException = new ThreadSafeDictionary<int, Exception>();
-        ThreadSafeDictionary<long, string> mapString = new ThreadSafeDictionary<long, string>();
+        // Negative tokens refer to encrypted literals. Keep the Lazy<string>
+        // itself in the existing token table until ldstr needs its value.
+        ThreadSafeDictionary<long, object> mapString = new ThreadSafeDictionary<long, object>();
         Dictionary<System.Reflection.MethodBase, CLRRedirectionDelegate> redirectMap = new Dictionary<System.Reflection.MethodBase, CLRRedirectionDelegate>();
         Dictionary<System.Reflection.MethodBase, CLRRedirectionDelegateNeo> redirectMapNeo = new Dictionary<System.Reflection.MethodBase, CLRRedirectionDelegateNeo>();
         Dictionary<System.Reflection.FieldInfo, CLRFieldGetterDelegate> fieldGetterMap = new Dictionary<System.Reflection.FieldInfo, CLRFieldGetterDelegate>();
@@ -802,7 +804,7 @@ namespace ILRuntime.Runtime.Enviorment
 
         public void LoadAssembly(System.IO.Stream stream, bool precompiledAsm = false)
         {
-            if (precompiledAsm) InitializeFromModule(ReadPrecompiledModule(stream));
+            if (precompiledAsm) LoadPrecompiledModule(stream);
             else LoadAssembly(stream, null, null);
         }
 
@@ -834,7 +836,8 @@ namespace ILRuntime.Runtime.Enviorment
             mapTypeToken[type.TypeDefinition.GetHashCode()] = type;
         }
 
-        internal void InitializeFromModule(ModuleDefinition module)
+        internal void InitializeFromModule(ModuleDefinition module, Dictionary<TypeDefinition, NeoPatchBody[]> templates = null,
+            EmbeddedSymbols symbols = null)
         {
             loadedModules.Add(module);
             if (module.HasAssemblyReferences) //如果此模块引用了其他模块
@@ -856,6 +859,11 @@ namespace ILRuntime.Runtime.Enviorment
                     if (t.IsPrimitive)
                         continue;
                     ILType type = new ILType(t, this);
+                    if (templates != null && t.HasMethods)
+                    {
+                        type.PrecompiledBodies = templates[t];
+                        type.DebugSymbols = symbols;
+                    }
 
                     AddType(type);
 
@@ -2324,19 +2332,19 @@ namespace ILRuntime.Runtime.Enviorment
         }
 #endif
 
-        readonly Dictionary<Lazy<string>, long> literalIds = new Dictionary<Lazy<string>, long>();
-        readonly Dictionary<long, Lazy<string>> lazyLiterals = new Dictionary<long, Lazy<string>>();
-
         internal long CacheString(object token)
         {
             if (token is Lazy<string> literal)
             {
-                lock (lazyLiterals)
+                lock (mapString)
                 {
-                    if (literalIds.TryGetValue(literal, out long existing)) return existing;
-                    long id = -1L - lazyLiterals.Count;
-                    literalIds.Add(literal, id);
-                    lazyLiterals.Add(id, literal);
+                    long id = long.MinValue | (uint)System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(literal);
+                    while (mapString.TryGetValue(id, out var existing))
+                    {
+                        if (ReferenceEquals(existing, literal)) return id;
+                        id++;
+                    }
+                    mapString[id] = literal;
                     return id;
                 }
             }
@@ -2360,9 +2368,8 @@ namespace ILRuntime.Runtime.Enviorment
 
         bool CheckStringCollision(long hashCode, string newStr)
         {
-            string oldVal;
-            if (mapString.TryGetValue(hashCode, out oldVal))
-                return oldVal != newStr;
+            if (mapString.TryGetValue(hashCode, out var oldVal))
+                return (string)oldVal != newStr;
             return false;
         }
 
@@ -2371,13 +2378,10 @@ namespace ILRuntime.Runtime.Enviorment
             if (hashCode < 0)
             {
                 Lazy<string> literal;
-                lock (lazyLiterals) literal = lazyLiterals[hashCode];
+                lock (mapString) literal = (Lazy<string>)mapString[hashCode];
                 return literal.Value;
             }
-            string res = null;
-            if (mapString.TryGetValue(hashCode, out res))
-                return res;
-            return res;
+            return (string)mapString[hashCode];
         }
 
         public void RegisterCrossBindingAdaptor(CrossBindingAdaptor adaptor)

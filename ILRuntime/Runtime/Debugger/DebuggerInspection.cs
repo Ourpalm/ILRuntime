@@ -76,8 +76,9 @@ namespace ILRuntime.Runtime.Debugger
             const bool neo = false;
 #endif
             if (command != "disasm") throw new InvalidDataException(command);
+            if (!cil && code == null) m.EnsureSource();
             var il = m.Definition.Body?.Instructions;
-            bool template = Hybrid.NeoPatchBody.Bodies.TryGetValue(m.Definition, out _);
+            bool template = m.Template != null;
             if (cil && (template || il == null || il.Count == 0)) throw new InvalidOperationException("CIL unavailable.");
             string mode = cil ? "CIL" : neo ? "NEO" : code != null ? "RegisterVM" : "StackVM";
             int total = cil ? il.Count : code != null ? code.Length : m.DiagnosticStackBody.Length;

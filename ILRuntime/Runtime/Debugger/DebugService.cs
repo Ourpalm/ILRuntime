@@ -155,7 +155,7 @@ namespace ILRuntime.Runtime.Debugger
                     if (currentMethod.BodyRegister != null && addr >= 0 && addr < currentMethod.BodyRegister.Length)
                         sb.AppendLine($"{ins}(JIT_{addr:0000}:{currentMethod.BodyRegister[addr].ToString(currentMethod)})");
                 }
-                else if (frames[0].Method.Definition.Body.Instructions.Count > 0)
+                else if (frames[0].Method.HasSourceInstructions)
                 {
                     ins = frames[0].Method.Definition.Body.Instructions[frames[0].Address.Value];
                     sb.AppendLine(ins.ToString());
@@ -201,7 +201,7 @@ namespace ILRuntime.Runtime.Debugger
                 else
                 {
                     ins = null;
-                    if (f.Address != null && m.Definition.Body.Instructions.Count > 0)
+                    if (f.Address != null && m.HasSourceInstructions)
                     {
                         ins = m.Definition.Body.Instructions[f.Address.Value];
                         var md = m.Definition;
@@ -279,6 +279,7 @@ namespace ILRuntime.Runtime.Debugger
         {
             StackFrame topFrame = intepreter.Stack.Frames.Peek();
             var m = topFrame.Method;
+            m.EnsureSource();
             StringBuilder sb = new StringBuilder();
 #if ENABLE_NEO_MODE
             if (IsNeoFrame(topFrame))
@@ -503,6 +504,16 @@ namespace ILRuntime.Runtime.Debugger
             if (evaluatingCli) return;
             if (server != null && server.IsAttached)
             {
+                if (intp.CurrentStepType == StepTypes.None)
+                {
+                    lock (activeBreakpoints)
+                    {
+                        if (activeBreakpoints.Count == 0) return;
+                        int hash = method.IsGenericInstance ? method.GenericDefinition.GetHashCode() : method.GetHashCode();
+                        if (!activeBreakpoints.ContainsKey(hash) && method.DebugSymbols?.HasInline(method.Definition) == false)
+                            return;
+                    }
+                }
                 RegisterVMSymbol vmSymbol;
                 Mono.Cecil.Cil.Instruction ins = null;
                 Mono.Cecil.MethodDefinition md = null;
@@ -522,7 +533,7 @@ namespace ILRuntime.Runtime.Debugger
                 else
                 {
                     md = method.Definition;
-                    if (md.Body.Instructions.Count == 0) return; // Stack template without source symbols.
+                    if (!method.HasSourceInstructions) return;
                     ins = md.Body.Instructions[ip];
                 }
                 StackObject* basePointer = ResolveCurrentFrameBasePointer(intp, method, ip);
@@ -687,7 +698,7 @@ namespace ILRuntime.Runtime.Debugger
                 }
                 else
                 {
-                    if (m.Definition.Body.Instructions.Count != 0)
+                    if (m.HasSourceInstructions)
                         ins = m.Definition.Body.Instructions[f.Address.Value];
                     var info = CreateStackFrameInfo(m, ins);
                     AddStackFrameInfoVariables(intp, info, m, frameBasePointer);

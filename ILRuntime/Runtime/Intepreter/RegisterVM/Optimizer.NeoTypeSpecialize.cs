@@ -82,10 +82,15 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             int totalRegCnt,
             IType[] initialTypes,
             Enviorment.AppDomain appdomain,
+            CLR.Method.ILMethod method,
             ref CompiledFrame frame,
             out int newTotalRegCnt)
         {
             short[] renameMap = new short[totalRegCnt];
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+            bool trackInline = frame.Symbols != null && frame.Symbols.Count > 0 ||
+                method.DebugSymbols?.HasInline(method.Definition) == true;
+#endif
             for (int i = 0; i < totalRegCnt; i++)
                 renameMap[i] = (short)i;
             List<IType> currentTypes = new List<IType>(initialTypes);
@@ -230,7 +235,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             if (destinations != null) destinations[dstOrig] = newReg;
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
                             // Inlined parameters and locals occupy caller temporaries.
-                            if (dstOrig < localRegEnd || frame.Symbols != null && frame.Symbols.Count > 0)
+                            if (dstOrig < localRegEnd || trackInline)
                                 (frame.DebugLocalMoves ??= new List<(int, int, int)>()).Add((i, dstOrig, newReg));
 #endif
                             op.Register1 = newReg;

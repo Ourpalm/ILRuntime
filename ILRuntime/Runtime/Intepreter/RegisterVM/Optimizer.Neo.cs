@@ -78,7 +78,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
         }
 
-        public static void LowerNeoOffsets(ref CompiledFrame frame, Enviorment.AppDomain domain, bool hasReturn)
+        public static void LowerNeoOffsets(ref CompiledFrame frame, Enviorment.AppDomain domain, CLR.Method.ILMethod method, bool hasReturn)
         {
             if (frame.TotalStructSize > ushort.MaxValue)
             {
@@ -850,6 +850,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                     }
                                     Array.Resize(ref body, body.Length - 1);
                                     FixBranchTargetsAfterRemove(body, scanIdx, frame.SwitchTargets, frame.Symbols);
+                                    method.RemoveSymbolAddress(scanIdx, body.Length + 1);
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
                                     if (frame.DebugLocalMoves != null)
                                         for (int k = 0; k < frame.DebugLocalMoves.Count; k++)

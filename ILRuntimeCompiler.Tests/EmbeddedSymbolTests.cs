@@ -10,9 +10,10 @@ static class EmbeddedSymbolTests
 {
     public static void Run(string path, int mode)
     {
-        var domain = new ILRuntime.Runtime.Enviorment.AppDomain(new[] {
+        var flags = new[] {
             ILRuntimeJITFlags.NoJIT, ILRuntimeJITFlags.JITImmediately, ILRuntimeJITFlags.JITNeo
-        }[mode]);
+        }[mode];
+        var domain = new ILRuntime.Runtime.Enviorment.AppDomain(flags);
         try
         {
             using var input = File.OpenRead(path);
@@ -27,10 +28,38 @@ static class EmbeddedSymbolTests
                 CheckCorruption(path);
                 domain.LoadAssembly(input, precompiledAsm: true);
                 input.Close();
+                // Bind and execute before attaching. Allow related methods to share
+                // debug data, but a normal call must not expand the entire module.
+                if ((int)domain.Invoke("Example.Child", "DebugCaller", null, 4) != 29)
+                    throw new Exception("Unexpected result before debugger attachment");
+                var caller = (ILRuntime.CLR.Method.ILMethod)domain.GetType("Example.Child").GetMethod("DebugCaller", 1);
+                var methods = caller.Definition.Module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody);
+                if (methods.All(m => m.Body.Instructions.Count != 0))
+                    throw new Exception("Ordinary execution expanded all embedded symbols");
+                CheckIsolation(path, flags, domain);
                 Verify(domain);
+                if (methods.All(m => m.Body.Instructions.Count != 0))
+                    throw new Exception("Debugging a few methods expanded all embedded symbols");
             }
         }
         finally { domain.Dispose(); }
+    }
+
+    static void CheckIsolation(string path, int flags, ILRuntime.Runtime.Enviorment.AppDomain first)
+    {
+        var second = new ILRuntime.Runtime.Enviorment.AppDomain(flags);
+        try
+        {
+            using (var input = File.OpenRead(path)) second.LoadAssembly(input, precompiledAsm: true);
+            var a = (ILRuntime.CLR.Method.ILMethod)first.GetType("Example.Child").GetMethod("DebugThrow", 1);
+            var b = (ILRuntime.CLR.Method.ILMethod)second.GetType("Example.Child").GetMethod("DebugThrow", 1);
+            int before = a.Definition.Body.Instructions.Count;
+            CheckException(second);
+            if (ReferenceEquals(a.Definition, b.Definition) || a.Definition.Body.Instructions.Count != before ||
+                !b.Definition.DebugInformation.HasSequencePoints)
+                throw new Exception("Symbol decoding crossed AppDomain boundaries");
+        }
+        finally { second.Dispose(); }
     }
 
     static void CheckCorruption(string path)
@@ -131,11 +160,16 @@ static class EmbeddedSymbolTests
             if (!task.Wait(5000) || (int)task.Result != 29) throw new Exception("Resume failed");
         }
         finally { domain.DebugService.StopDebugService(); }
-        try { domain.Invoke(type, "DebugThrow", null, 42); throw new Exception("Expected exception"); }
+        CheckException(domain);
+        Console.WriteLine("Embedded symbol checks passed");
+    }
+
+    static void CheckException(ILRuntime.Runtime.Enviorment.AppDomain domain)
+    {
+        try { domain.Invoke("Example.Child", "DebugThrow", null, 42); throw new Exception("Expected exception"); }
         catch (ILRuntime.Runtime.Intepreter.ILRuntimeException e)
         {
             if (!e.ToString().Contains("DebugFixture.cs:721")) throw;
         }
-        Console.WriteLine("Embedded symbol checks passed");
     }
 }

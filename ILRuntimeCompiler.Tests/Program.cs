@@ -169,11 +169,9 @@ if (args[0] == "--execute")
         Check(((ObsoleteAttribute)reflected.GetCustomAttributes(typeof(ObsoleteAttribute), false).Single()).Message ==
             "fixture attribute", "Attribute");
         var secret = (ILRuntime.CLR.Method.ILMethod)runtime.GetType("Example.Data").GetMethod("Secret", 0);
-        var bodies = typeof(PrecompiledAssembly).Assembly.GetType("ILRuntime.Hybrid.NeoPatchBody")
-            .GetField("Bodies", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
-        object[] lookup = { secret.Definition, null };
-        Check((bool)bodies.GetType().GetMethod("TryGetValue").Invoke(bodies, lookup), "Missing template");
-        var bindings = (object[])lookup[1].GetType().GetField("Bindings", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(lookup[1]);
+        var template = secret.GetType().GetProperty("Template", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(secret);
+        Check(template != null, "Missing template");
+        var bindings = (object[])template.GetType().GetField("Bindings", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(template);
         Lazy<string> lazy = key == null ? null : bindings.OfType<Lazy<string>>().Single();
         Check(lazy == null || !lazy.IsValueCreated, "Premature literal decryption");
         Check((string)Data("Secret") == "uninvoked-literal-7ac8", "Lazy string");

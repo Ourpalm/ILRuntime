@@ -251,7 +251,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         public void Compile(Dictionary<Instruction, int> addr, ref CompiledFrame frame)
         {
 #if ENABLE_NEO_MODE
-            if (Hybrid.NeoPatchBody.Bodies.TryGetValue(def, out _))
+            if (method.Template != null)
                 throw new InvalidOperationException($"Precompiled patch entered JIT: {method}");
             foreach (var clause in def.Body.ExceptionHandlers)
                 if (clause.HandlerType != Mono.Cecil.Cil.ExceptionHandlerType.Catch &&
@@ -602,7 +602,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             var initialTypes = BuildInitialRegisterTypes(locVarRegStart, totalRegCnt);
             int newTotalRegCnt;
             var registerTypes = Optimizer.TypeSpecializeAndRenameNeoRegisters(
-                res, locVarRegStart, baseRegStart, totalRegCnt, initialTypes, appdomain, ref frame, out newTotalRegCnt);
+                res, locVarRegStart, baseRegStart, totalRegCnt, initialTypes, appdomain, method, ref frame, out newTotalRegCnt);
             frame.StackRegisterCount = Math.Max(newTotalRegCnt - baseRegStart, 0);
 #endif
 #if OUTPUT_JIT_RESULT
@@ -774,7 +774,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             frame.NeoExecuteBody = (OpCodeR[])frame.CodeBody.Clone();
             if (addr != null) BuildNeoExceptionHandlers(ref frame, addr);
             else if (frame.NeoExceptionHandlers != null) SetHandlerOffsets(ref frame, frame.NeoExceptionHandlers);
-            Optimizer.LowerNeoOffsets(ref frame, appdomain, method.ReturnType != appdomain.VoidType);
+            Optimizer.LowerNeoOffsets(ref frame, appdomain, method, method.ReturnType != appdomain.VoidType);
             Async.AsyncTemporaries.Mark(method, ref frame);
             // CodeBody exists only to feed Optimizer.InlineMethod when this method is later
             // considered as an inline callee. Methods above the inline threshold will never
@@ -2110,7 +2110,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         // inside the call's region and outside any branch to the following instruction.
         static OpCodeR[] ExpandTemplate(OpCodeR[] code, Dictionary<int, List<OpCodeR>> before,
             Dictionary<int, OpCodeR> after, HashSet<int> omitted, Dictionary<int, int[]> switches,
-            CLR.Method.ExceptionHandler[] handlers, Dictionary<int, RegisterVMSymbol> symbols)
+            CLR.Method.ExceptionHandler[] handlers, ILMethod method)
         {
             var result = new List<OpCodeR>(code.Length);
             var address = new int[code.Length + 1];
@@ -2123,21 +2123,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 if (after != null && after.TryGetValue(i, out var suffix)) result.Add(suffix);
             }
             address[code.Length] = result.Count;
-            if (symbols != null)
-            {
-                var original = symbols.ToArray();
-                symbols.Clear();
-                foreach (var item in original)
-                {
-                    var value = item.Value;
-                    for (int pc = address[item.Key]; pc < address[item.Key + 1]; pc++)
-                    {
-                        if (pc != address[item.Key] && (value.Instruction.Offset & 1) != 0)
-                            value.Instruction = value.Instruction.Next;
-                        symbols.Add(pc, value);
-                    }
-                }
-            }
+            method.SetSymbolAddresses(address);
             var expanded = result.ToArray();
             foreach (ref var op in expanded.AsSpan())
             {

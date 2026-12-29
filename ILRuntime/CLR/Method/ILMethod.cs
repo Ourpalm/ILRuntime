@@ -20,7 +20,7 @@ namespace ILRuntime.CLR.Method
     {
         OpCode[] body;
         OpCodeR[] bodyRegister;
-        Dictionary<int, RegisterVMSymbol> registerSymbols;
+        volatile int[] symbolAddresses;
         bool symbolFixed;
         MethodReference reference;
         MethodDefinition def;
@@ -65,7 +65,7 @@ namespace ILRuntime.CLR.Method
 #if ENABLE_NEO_MODE
             InitCodeBody(true);
 #else
-            InitCodeBody(NeoPatchBody.Bodies.TryGetValue(def, out var template) ? template.Info.IsRegisterVM : jitImmediately);
+            InitCodeBody(Template?.Info.IsRegisterVM ?? jitImmediately);
 #endif
         }
 
@@ -88,7 +88,48 @@ namespace ILRuntime.CLR.Method
         public Dictionary<int, int[]> JumpTables { get { return jumptables; } }
         public Dictionary<int, int[]> JumpTablesRegister { get { return jumptablesR; } }
 
-        internal Dictionary<int, RegisterVMSymbol> RegisterVMSymbols { get { return registerSymbols; } }
+        internal Dictionary<int, RegisterVMSymbol> RegisterVMSymbols
+        {
+            get
+            {
+                var address = symbolAddresses;
+                if (compiledFrame.Symbols == null && symbolFixed)
+                {
+                    System.Threading.Interlocked.CompareExchange(ref compiledFrame.Symbols, DebugSymbols.Bind(this, address), null);
+                    symbolAddresses = null;
+                }
+                return compiledFrame.Symbols;
+            }
+        }
+
+        internal int DefinitionIndex { get; }
+        internal NeoPatchBody Template => declaringType.PrecompiledBodies?[DefinitionIndex];
+        internal EmbeddedSymbols DebugSymbols => declaringType.DebugSymbols;
+        internal void EnsureSource() => DebugSymbols?.EnsureSource(this);
+
+        // Lowering changes PCs separately for each closed method. Only retain the
+        // boundaries until the first lookup has built the final register map.
+        internal void SetSymbolAddresses(int[] address)
+        {
+            if (DebugSymbols != null) symbolAddresses = address;
+        }
+
+        internal void RemoveSymbolAddress(int pc, int oldLength)
+        {
+            if (DebugSymbols == null) return;
+            symbolAddresses ??= Enumerable.Range(0, oldLength + 1).ToArray();
+            for (int i = 0; i < symbolAddresses.Length; i++)
+                if (symbolAddresses[i] > pc) symbolAddresses[i]--;
+        }
+
+        internal bool HasSourceInstructions
+        {
+            get
+            {
+                EnsureSource();
+                return def.Body.Instructions.Count != 0;
+            }
+        }
 
         internal int JITFlags { get { return jitFlags; } }
 
@@ -96,9 +137,24 @@ namespace ILRuntime.CLR.Method
 
         internal IDelegateAdapter DelegateAdapter { get; set; }
 
-        internal int StartLine { get; set; }
+        int startLine, endLine;
+        internal int StartLine { get { EnsureLineRange(); return startLine; } }
+        internal int EndLine { get { EnsureLineRange(); return endLine; } }
 
-        internal int EndLine { get; set; }
+        void EnsureLineRange()
+        {
+            if (startLine != -1) return;
+            EnsureSource();
+            int first = int.MaxValue, last = 0;
+            foreach (var point in def.DebugInformation.SequencePoints)
+            {
+                if (point.IsHidden) continue;
+                first = Math.Min(first, point.StartLine);
+                last = Math.Max(last, point.EndLine);
+            }
+            endLine = last;
+            startLine = first == int.MaxValue ? 0 : first;
+        }
 
         public ILRuntime.Runtime.Enviorment.AppDomain AppDomain { get { return appdomain; } }
 
@@ -205,7 +261,7 @@ namespace ILRuntime.CLR.Method
 #if ENABLE_NEO_MODE
                 // Bind a precompiled template or compile ordinary IL before the first invocation.
                 if (compiledFrame.NeoExecuteBody == null && def.HasBody &&
-                    (Hybrid.NeoPatchBody.Bodies.TryGetValue(def, out _) || def.Body.Instructions.Count > 0))
+                    (Template != null || def.Body.Instructions.Count > 0))
                     InitCodeBody(true);
                 body = null;
                 exceptionHandler = null;
@@ -219,7 +275,7 @@ namespace ILRuntime.CLR.Method
                 }
                 else
                 {
-                    if (Hybrid.NeoPatchBody.Bodies.TryGetValue(def, out var template))
+                    if (Template is NeoPatchBody template)
                     {
                         if (!template.Info.IsRegisterVM) return false;
                         InitCodeBody(true);
@@ -250,7 +306,13 @@ namespace ILRuntime.CLR.Method
             }
         }
         public ILMethod(MethodReference reference, MethodDefinition md, ILType type, ILRuntime.Runtime.Enviorment.AppDomain domain, int flags)
+            : this(reference, md, type, domain, flags, type.TypeDefinition.Methods.IndexOf(md))
         {
+        }
+
+        internal ILMethod(MethodReference reference, MethodDefinition md, ILType type, ILRuntime.Runtime.Enviorment.AppDomain domain, int flags, int definitionIndex)
+        {
+            DefinitionIndex = definitionIndex;
             this.reference = reference;
             def = md;
             if (type.HasGenericParameter && !type.IsGenericInstance)
@@ -315,27 +377,22 @@ namespace ILRuntime.CLR.Method
             jitImmediately = (jitFlags & ILRuntimeJITFlags.JITImmediately) == ILRuntimeJITFlags.JITImmediately;
             jitOnDemand = (jitFlags & ILRuntimeJITFlags.JITOnDemand) == ILRuntimeJITFlags.JITOnDemand;
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
-            if (Hybrid.NeoPatchBody.Bodies.TryGetValue(def, out var precompiled) && precompiled.Symbols != null)
+            if (def.HasBody && DebugSymbols != null)
             {
                 localVarCnt = def.Body.Variables.Count;
                 variables = def.Body.Variables;
-                var visible = def.DebugInformation.SequencePoints.Where(p => !p.IsHidden).ToArray();
-                if (visible.Length > 0)
-                {
-                    StartLine = visible.Min(p => p.StartLine);
-                    EndLine = visible.Max(p => p.EndLine);
-                }
+                startLine = -1;
             }
             else if (def.HasBody && def.Body.Instructions.Count > 0)
             {
                 var sp = GetValidSequence(0, 1);
                 if (sp != null)
                 {
-                    StartLine = sp.StartLine;
+                    startLine = sp.StartLine;
                     sp = GetValidSequence(def.Body.Instructions.Count - 1, -1);
                     if (sp != null)
                     {
-                        EndLine = sp.EndLine;
+                        endLine = sp.EndLine;
                     }
                 }
             }
@@ -344,10 +401,10 @@ namespace ILRuntime.CLR.Method
 
         public void FixRegisterVMSymbol()
         {
-            if (!symbolFixed && registerSymbols != null)
+            if (!symbolFixed && compiledFrame.Symbols != null)
             {
                 symbolFixed = true;
-                JITCompiler.FixSymbol(registerSymbols);
+                JITCompiler.FixSymbol(compiledFrame.Symbols);
             }
         }
 
@@ -760,6 +817,7 @@ namespace ILRuntime.CLR.Method
             catch
             {
                 compiledFrame = default;
+                symbolAddresses = null;
                 exceptionHandlerR = null;
                 Compiling = false;
                 throw;
@@ -774,7 +832,7 @@ namespace ILRuntime.CLR.Method
             if (def.HasBody)
             {
                 localVarCnt = def.Body.Variables.Count;
-                if (Hybrid.NeoPatchBody.Bodies.TryGetValue(def, out var template))
+                if (Template is NeoPatchBody template)
                 {
                     if (!template.Info.IsRegisterVM)
                     {
@@ -783,8 +841,7 @@ namespace ILRuntime.CLR.Method
                     }
                     if (!register) throw new InvalidOperationException("Precompiled template requires the register VM");
                     new JITCompiler(appdomain, declaringType, this).BindTemplate(template, ref compiledFrame);
-                    registerSymbols = compiledFrame.Symbols;
-                    symbolFixed = template.Symbols != null;
+                    symbolFixed = DebugSymbols != null;
                     stackRegisterCnt = compiledFrame.StackRegisterCount;
                     jumptablesR = compiledFrame.SwitchTargets;
 #if ENABLE_NEO_MODE
@@ -811,7 +868,6 @@ namespace ILRuntime.CLR.Method
 #endif
                     stackRegisterCnt = compiledFrame.StackRegisterCount;
                     jumptablesR = compiledFrame.SwitchTargets;
-                    registerSymbols = compiledFrame.Symbols;
                 }
                 else
                 {
@@ -1290,7 +1346,7 @@ namespace ILRuntime.CLR.Method
                 }
                 gim.GenericArguments.Add(tRef);
             }
-            ILMethod m = new ILMethod(gim, def, declaringType, appdomain, jitFlags);
+            ILMethod m = new ILMethod(gim, def, declaringType, appdomain, jitFlags, DefinitionIndex);
             m.genericParameters = genericParameters;
             m.genericArguments = genericArguments;
             m.genericDefinition = this;

@@ -300,7 +300,7 @@ namespace ILRuntime
                 lengths[i] = length;
                 offset = checked(offset + length);
             }
-            BinaryReader Open(Section kind)
+            byte[] ReadSection(Section kind)
             {
                 int length = lengths[(int)kind];
                 if (input.BaseStream.CanSeek && length > input.BaseStream.Length - input.BaseStream.Position)
@@ -314,7 +314,11 @@ namespace ILRuntime
 #else
                     throw new InvalidDataException();
 #endif
-                var section = new MemoryStream(bytes, false);
+                return bytes;
+            }
+            BinaryReader Open(Section kind)
+            {
+                var section = new MemoryStream(ReadSection(kind), false);
                 return pools != null && kind != Section.Instructions
                     ? new PooledMetadataReader(section, pools, protection) : new MetadataReader(section, protection);
             }
@@ -371,9 +375,7 @@ namespace ILRuntime
             Finish(code);
             if (debug)
             {
-                using var symbols = Open(Section.Symbols);
-                result.DebugSymbols = new EmbeddedSymbols { Data = symbols.ReadBytes(lengths[(int)Section.Symbols]) };
-                result.DebugSymbols.Decode(result);
+                result.DebugSymbols = new EmbeddedSymbols(ReadSection(Section.Symbols), result);
             }
             if (result is AssemblyPatchInfo info)
             {
