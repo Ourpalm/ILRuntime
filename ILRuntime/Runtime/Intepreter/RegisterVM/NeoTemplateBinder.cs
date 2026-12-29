@@ -23,7 +23,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             HashSet<int> omitted = null;
             var frame = new CompiledFrame {
                 SwitchTargets = new Dictionary<int,int[]>(),
-                NeoExceptionHandlers = new ExceptionHandler[info.ExceptionHandlers.Length]
+                NeoExceptionHandlers = info.ExceptionHandlers.Length == 0 ? null : new ExceptionHandler[info.ExceptionHandlers.Length]
             };
             for (int i = 0; i < info.ExceptionHandlers.Length; i++)
             {
@@ -111,6 +111,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             }
                             if (prefix != null) (before ??= new Dictionary<int, List<OpCodeR>>()).Add(i - pushes, prefix);
                         }
+                        BindRedirection(ref op, target, false);
                         break;
                     case NeoRelocation.Field:
                         if (token is MethodReference)
@@ -148,11 +149,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             case OpCodeREnum.Stelem_Any: case OpCodeREnum.Ldelem_Any: case OpCodeREnum.Ldelema:
                                 op.Operand2 = type; break;
                             case OpCodeREnum.Sizeof:
-                                var measured = appdomain.GetType(type);
-                                if (!measured.IsValueType || measured.NeoValueLayout.ReferenceCount != 0)
-                                    throw new NotSupportedException(measured.FullName);
                                 op.Code = OpCodeREnum.Ldc_I4;
-                                op.Operand = measured.NeoValueLayout.Size;
+                                op.Operand = Measure(appdomain.GetType(type));
                                 break;
                             case OpCodeREnum.Initobj: case OpCodeREnum.Ldobj: case OpCodeREnum.Stobj:
                             case OpCodeREnum.Cpobj: case OpCodeREnum.Box: case OpCodeREnum.Unbox:
@@ -179,20 +177,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 code = ExpandTemplate(code, before, after, omitted, frame.SwitchTargets, frame.NeoExceptionHandlers);
             short locals = checked((short)(def.Parameters.Count + (def.HasThis ? 1 : 0)));
             short bottom = checked((short)(locals + def.Body.Variables.Count));
-            var slots = new List<IType>(BuildInitialRegisterTypes(locals, registerCount));
-            for (int i = 0; i < code.Length; i++)
-            {
-                var op = code[i];
-                if (Optimizer.BindSlotType(ref op, slots, appdomain,
-                    op.Code == OpCodeREnum.Initobj && op.Operand2 == 1, out var type) && op.Register1 >= bottom)
-                    slots[op.Register1] = type;
-                code[i] = op;
-            }
-            frame.StackRegisterCount = registerCount - bottom;
-            frame.CodeBody = code;
             destination = frame;
             // Recursive calls need the parameter layout while lowering the caller.
-            BindFrame(ref destination, slots.ToArray(), null);
+            FinishRegisters(new List<OpCodeR>(code), locals, bottom, registerCount, ref destination, null);
         }
 
         // Leading arguments use Push, the final three live in the call instruction.

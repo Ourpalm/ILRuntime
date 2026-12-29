@@ -71,7 +71,10 @@ namespace ILRuntimeTest.TestBase
                     _app.AddReferenceAssembly(typeof(HotfixClass).Assembly);
                     var key = Environment.GetEnvironmentVariable("ILRUNTIME_TEST_METADATA_KEY");
                     using (fs)
-                        _app.LoadILC(fs, key == null ? null : File.ReadAllBytes(key));
+                    {
+                        if (key != null) _app.SetAssemblyMetadataKey(File.ReadAllBytes(key));
+                        _app.LoadAssembly(fs, precompiledAsm: true);
+                    }
                 }
                 else
                 {

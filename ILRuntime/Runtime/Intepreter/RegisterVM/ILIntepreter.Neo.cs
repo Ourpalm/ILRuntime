@@ -1919,7 +1919,9 @@ namespace ILRuntime.Runtime.Intepreter
                                     (ip->Operand4 == 4 ? *(int*)(frameBase + ip->OperandOffset) : *(long*)(frameBase + ip->OperandOffset));
                                 break;
                             case OpCodeREnum.Mul_I8:
-                                *(long*)(frameBase + ip->DstOffset) = *(long*)(frameBase + ip->SrcOffset) * *(long*)(frameBase + ip->OperandOffset);
+                                // Native pointer scaling can multiply a native int by a 32-bit sizeof result.
+                                *(long*)(frameBase + ip->DstOffset) = *(long*)(frameBase + ip->SrcOffset) *
+                                    (ip->Operand4 == 4 ? *(int*)(frameBase + ip->OperandOffset) : *(long*)(frameBase + ip->OperandOffset));
                                 break;
                             case OpCodeREnum.Div_I8:
                                 *(long*)(frameBase + ip->DstOffset) = *(long*)(frameBase + ip->SrcOffset) / *(long*)(frameBase + ip->OperandOffset);

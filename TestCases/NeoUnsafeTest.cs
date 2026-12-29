@@ -24,6 +24,15 @@ namespace TestCases
         struct Boundary { public int Value; }
         struct Escape { public int Value; }
 
+        static int SizeOfValue<T>() where T : unmanaged => sizeof(T);
+
+        public static void NeoUnsafeGenericSize()
+        {
+            if (SizeOfValue<Packet>() != sizeof(Packet) || SizeOfValue<int>() != 4 ||
+                SizeOfValue<Union>() != sizeof(Union) || SizeOfValue<Packet>() != 5)
+                throw new Exception("generic sizeof");
+        }
+
         static int Increment(int* data, int index)
         {
             data[index] += 7;

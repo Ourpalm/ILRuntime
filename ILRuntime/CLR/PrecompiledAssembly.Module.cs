@@ -286,10 +286,10 @@ namespace ILRuntime.Runtime.Enviorment
             return GetType(forwarded);
         }
 
-        public void LoadILC(Stream stream, byte[] metadataKey = null)
+        ModuleDefinition ReadPrecompiledModule(Stream stream)
         {
             using var reader = new BinaryReader(stream, System.Text.Encoding.UTF8, true);
-            var assembly = PrecompiledAssembly.FromStream(reader, metadataKey);
+            var assembly = PrecompiledAssembly.FromStream(reader, assemblyMetadataKey);
             if (loadedModules.Any(m => m.Assembly.Name.FullName == assembly.Name))
                 throw new InvalidOperationException("Already loaded " + assembly.Name);
             var module = assembly.CreateModule(new IlcResolver(loadedModules));
@@ -306,7 +306,7 @@ namespace ILRuntime.Runtime.Enviorment
                     return il.TypeDefinition.Fields.Single(field => !field.IsStatic).FieldType;
                 return module.ImportReference(Enum.GetUnderlyingType(type.TypeForCLR));
             };
-            InitializeFromModule(module);
+            return module;
         }
     }
 }

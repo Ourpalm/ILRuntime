@@ -93,7 +93,7 @@ namespace ILRuntimeTest.TestFramework
             using var bytes = new MemoryStream();
             module.Write(bytes);
             bytes.Position = 0;
-            var app = new ILRuntime.Runtime.Enviorment.AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
+            var app = NeoFixture.CreateDomain();
             try
             {
                 NeoFixture.Load(app, bytes);

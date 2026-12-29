@@ -29,7 +29,7 @@ namespace ILRuntimeTest.TestFramework
                 il.Emit(ILRuntime.Mono.Cecil.Cil.OpCodes.Ldloca, method.Body.Variables[0]);
                 il.Emit(ILRuntime.Mono.Cecil.Cil.OpCodes.Ret);
                 module.Write(bytes); bytes.Position = 0;
-                var app = new ILRuntime.Runtime.Enviorment.AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
+                var app = NeoFixture.CreateDomain();
                 NeoFixture.Load(app, bytes);
                 try { app.Invoke("Tests.Pointers", "Escape", null, new object[0]); }
                 catch (ILRuntime.Runtime.Intepreter.ILRuntimeException ex)

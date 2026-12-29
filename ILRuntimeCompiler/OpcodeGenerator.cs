@@ -17,8 +17,17 @@ namespace ILRuntime
             var names = Enum.GetNames(type);
             if (names.Length > 1024) throw new InvalidOperationException("Opcode space exhausted");
             using var mac = new HMACSHA256(psk);
-            var ids = Enumerable.Range(0, 1024).OrderBy(i => Convert.ToBase64String(
-                mac.ComputeHash(Encoding.ASCII.GetBytes("ILRN2/opcodes/v1/" + i.ToString("X4")))), StringComparer.Ordinal).ToArray();
+            // Keep Legacy's dispatch dense too. The typed Neo extensions follow
+            // Call_Redirect, except for EnterCatch which both interpreters use.
+            int legacyEnd = (int)Enum.Parse(type, "Call_Redirect");
+            int enterCatch = (int)Enum.Parse(type, "EnterCatch");
+            var order = Enumerable.Range(0, names.Length)
+                .OrderBy(i => i > legacyEnd && i != enterCatch)
+                .ThenBy(i => Convert.ToBase64String(mac.ComputeHash(
+                    Encoding.ASCII.GetBytes("ILRN2/opcodes/v1/" + i.ToString("X4")))), StringComparer.Ordinal);
+            var ids = new int[names.Length];
+            int next = 0;
+            foreach (var index in order) ids[index] = next++;
             var text = new StringBuilder();
             for (int i = 0; i < names.Length; i++)
                 text.Append("        internal const int ").Append(names[i]).Append(" = ").Append(ids[i]).Append(";\n");
@@ -26,9 +35,7 @@ namespace ILRuntime
             var hash = sha.ComputeHash(Encoding.ASCII.GetBytes(text.ToString()));
             text.Insert(0, "#if ILRUNTIME_HARDENED\nusing ILRuntime.Mono.Cecil.Cil;\nnamespace ILRuntime.Runtime.Intepreter.OpCodes\n{\n    internal static class OpCodeREnum\n    {\n");
             text.Append("        internal static readonly byte[] TableId = { ").Append(string.Join(", ", hash.Take(16))).Append(" };\n");
-            text.Append("        internal static bool IsDefined(int value)\n        {\n            switch (value)\n            {\n");
-            foreach (var name in names) text.Append("                case ").Append(name).Append(":\n");
-            text.Append("                    return true;\n                default: return false;\n            }\n        }\n");
+            text.Append("        internal static bool IsDefined(int value) => (uint)value < ").Append(names.Length).Append(";\n");
             text.Append("#if !ILRUNTIME_PRECOMPILED_ONLY\n        internal static int FromCecil(Code code)\n        {\n            switch (code)\n            {\n");
             foreach (Code code in Enum.GetValues(typeof(Code)))
                 text.Append("                case Code.").Append(code).Append(": return ").Append(names[(int)code]).Append(";\n");

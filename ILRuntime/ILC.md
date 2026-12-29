@@ -25,15 +25,15 @@ try
 {
     // 按宿主实际情况注册 CLR 程序集、适配器、重定向和委托。
     using (var library = File.OpenRead("Shared.ilc"))
-        domain.LoadILC(library);
+        domain.LoadAssembly(library, precompiledAsm: true);
     using (var business = File.OpenRead("Game.ilc"))
-        domain.LoadILC(business);
+        domain.LoadAssembly(business, precompiledAsm: true);
     var result = domain.Invoke("Game.Math", "Sum", null, 17, 25);
 }
 finally { domain.Dispose(); }
 ```
 
-加固模式改为 `domain.LoadILC(stream, metadataKey)`，传入宿主管理的 32 字节密钥。每个流提供一个完整文件。业务依赖应先加载，外部 CLR 依赖可用 `AddReferenceAssembly` 登记。程序集身份包含版本、区域性及公钥标记。更新完整 ILC 时使用新运行域。已加载的 ILC 不接收增量补丁。Neo 可以在同一域内对已注入的宿主程序集使用 [HybridPatch](../PatchTool/README.md)。
+加固模式在加载前调用一次 `domain.SetAssemblyMetadataKey(metadataKey)`，传入宿主管理的 32 字节密钥。域持有独立副本，重复设置会抛出异常。每个流提供一个完整文件。业务依赖应先加载，外部 CLR 依赖可用 `AddReferenceAssembly` 登记。程序集身份包含版本、区域性及公钥标记。更新完整 ILC 时使用新运行域。已加载的 ILC 不接收增量补丁。Neo 可以在同一域内对已注入的宿主程序集使用 [HybridPatch](../PatchTool/README.md)。
 
 定义段附带由私有 Cecil 生成的内存模块。编译时将业务方法替换为局部变量签名和令牌清单，保留泛型上下文、布局、常量、FieldRVA、属性、事件和特性。加载器读取并清除清单，绑定以 MethodDefinition 为键的模板。业务调用不执行清单和原 IL。闭合方法分别缓存执行帧，异常区间的右端由绑定器从排他位置转为包含位置。Neo 静态构造沿用原有静态字段访问时机，单独调用不访问静态字段的方法可能不会触发初始化。
 

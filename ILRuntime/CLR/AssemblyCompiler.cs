@@ -60,12 +60,12 @@ namespace ILRuntime
                 owner.Name = name;
             }
             using var methods = new ReferenceTable<MethodReferencePatchInfo>(true, (w, x) => x.WriteToStream(w));
-            BuildMethods(output, output.Types, members, fieldIds, null, methods);
 #if ENABLE_NEO_MODE
             var domain = new Runtime.Enviorment.AppDomain { SuppressStaticConstructor = true, ComputingPrecompiledLayout = true };
             try
             {
                 domain.InitializeFromModule(module);
+                BuildMethods(output, output.Types, members, fieldIds, null, methods, domain);
                 var bindings = new Dictionary<TypeDefinition, bool>();
                 bool RequiresBinding(TypeDefinition definition)
                 {
@@ -107,6 +107,8 @@ namespace ILRuntime
                 }
             }
             finally { domain.Dispose(); }
+#else
+            BuildMethods(output, output.Types, members, fieldIds, null, methods);
 #endif
             output.MethodReferences = methods.ToArray();
             if (output.Mode != 0) output.BuildMetadata(module);

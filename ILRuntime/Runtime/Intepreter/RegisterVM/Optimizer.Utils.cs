@@ -546,6 +546,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case OpCodeREnum.Ldc_I4_8:
                 case OpCodeREnum.Ldc_I4_M1:
                 case OpCodeREnum.EnterCatch:
+                case OpCodeREnum.Sizeof:
                 case OpCodeREnum.Ldnull:
                 case OpCodeREnum.Ldc_I4:
                 case OpCodeREnum.Ldc_I4_S:
@@ -773,6 +774,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case OpCodeREnum.Ldc_I4_8:
                 case OpCodeREnum.Ldc_I4_M1:
                 case OpCodeREnum.EnterCatch:
+                case OpCodeREnum.Sizeof:
                 case OpCodeREnum.Ldnull:
                 case OpCodeREnum.Ldc_I4:
                 case OpCodeREnum.Ldc_I4_S:
@@ -1310,6 +1312,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case OpCodeREnum.Ldc_I4_8:
                 case OpCodeREnum.Ldc_I4_M1:
                 case OpCodeREnum.EnterCatch:
+                case OpCodeREnum.Sizeof:
                 case OpCodeREnum.Ldnull:
                 case OpCodeREnum.Ldc_I4:
                 case OpCodeREnum.Ldc_I4_S:

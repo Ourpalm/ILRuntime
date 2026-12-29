@@ -269,7 +269,7 @@ namespace ILRuntime
             if (required != entry.Kind || required == NeoRelocation.Switch && op.Operand != id ||
                 required == NeoRelocation.Catch && op.Operand != id)
 #if DEBUG
-                throw new InvalidDataException($"Invalid binding for {op.Code} at instruction {pc}");
+                throw new InvalidDataException($"Invalid {entry.Kind} binding for {op.Code} in {method.Name} at instruction {pc}");
 #else
                 throw new InvalidDataException();
 #endif
@@ -334,7 +334,12 @@ namespace ILRuntime
 #else
                 Index(op.Operand, n);
 #endif
-            if (op.Code == OpCodeREnum.Sizeof) op.Code = OpCodeREnum.Ldc_I4;
+            if (Optimizer.IsIntermediateBranching(op.Code))
+#if DEBUG
+                Index(op.Operand4, n, "immediate branch");
+#else
+                Index(op.Operand4, n);
+#endif
             if (Optimizer.GetOpcodeDestRegister(ref op, out var dest) && dest != -1)
 #if DEBUG
                 Index(dest, method.RegisterCount, "result");

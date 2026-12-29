@@ -158,6 +158,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
     }
     partial struct JITCompiler
     {
+        [ThreadStatic] internal static Action<ILMethod, Array> ObserveRegisters;
         public const int CallRegisterParamCount = 3;
         Enviorment.AppDomain appdomain;
         ILType declaringType;
@@ -166,6 +167,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         bool hasReturn;
         Dictionary<Instruction, int> entryMapping;
         Dictionary<int, int[]> jumptables;
+        SymbolicBody symbolic;
 
         public JITCompiler(Enviorment.AppDomain appDomain, ILType declaringType, ILMethod method)
         {
@@ -176,6 +178,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             hasReturn = method.ReturnType != appdomain.VoidType;
             entryMapping = null;
             jumptables = null;
+            symbolic = null;
         }
 
         bool CheckNeedInitObj(CodeBasicBlock block, short reg, bool hasReturn, HashSet<CodeBasicBlock> visited)
@@ -284,7 +287,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         void CompileCore(Dictionary<Instruction, int> addr, ref CompiledFrame frame)
         {
             var body = def.Body;
-            method.Compiling = true;
+            if (symbolic == null) method.Compiling = true;
             Dictionary<int, RegisterVMSymbol> symbols = new Dictionary<int, RegisterVMSymbol>();
             short locVarRegStart = (short)def.Parameters.Count;
             if (!def.IsStatic)
@@ -292,7 +295,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             short baseRegIdx = (short)(locVarRegStart + body.Variables.Count);
             short baseRegStart = baseRegIdx;
 
-            var blocks = CodeBasicBlock.BuildBasicBlocks(body, out entryMapping);
+            var blocks = CodeBasicBlock.BuildBasicBlocks(body, out entryMapping, template: symbolic != null);
 
             foreach (var i in blocks)
             {
@@ -302,12 +305,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #if ENABLE_NEO_MODE
                     var clause = body.ExceptionHandlers.First(e =>
                         e.HandlerStart == i.Instructions[0] || e.FilterStart == i.Instructions[0]);
-                    if (clause.HandlerType == Mono.Cecil.Cil.ExceptionHandlerType.Filter)
+                    if (symbolic == null && clause.HandlerType == Mono.Cecil.Cil.ExceptionHandlerType.Filter)
                         appdomain.CacheType(appdomain.ObjectType);
                     i.FinalInstructions.Add(new OpCodeR {
                         Code = OpCodeREnum.EnterCatch, Register1 = baseRegIdx,
                         Operand = body.ExceptionHandlers.IndexOf(clause),
-                        Operand2 = clause.HandlerType == Mono.Cecil.Cil.ExceptionHandlerType.Filter
+                        Operand2 = symbolic != null ? 0 : clause.HandlerType == Mono.Cecil.Cil.ExceptionHandlerType.Filter
                             ? appdomain.ObjectType.GetHashCode() : method.GetTypeTokenHashCode(clause.CatchType)
                     });
 #endif
@@ -330,6 +333,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 foreach (var ins in i.Instructions)
                 {
                     Translate(i, ins, locVarRegStart, ref baseRegIdx);
+                    if (symbolic != null && baseRegIdx < baseRegStart)
+                        throw new InvalidProgramException(def.FullName + " " + ins);
                 }
                 i.EndRegister = baseRegIdx;
             }
@@ -348,7 +353,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     {
                         var lt = def.Body.Variables[r - locVarRegStart];
                         bool needInitOjb = false;
-                        if (lt.VariableType.IsGenericParameter)
+                        if (symbolic != null && (lt.VariableType.IsByReference ||
+                            lt.VariableType is PinnedType pinned && pinned.ElementType.IsByReference)) break;
+                        if (symbolic != null && lt.VariableType.IsGenericParameter)
+                            needInitOjb = true;
+                        else if (lt.VariableType.IsGenericParameter)
                         {
                             var gt = method.FindGenericArgument(lt.VariableType.Name);
                             needInitOjb = gt.IsValueType && !gt.IsPrimitive;
@@ -357,25 +366,26 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             needInitOjb = lt.VariableType.IsValueType && !lt.VariableType.IsPrimitive;
 #if ENABLE_NEO_MODE
                         // A boxed local fully defined on every incoming path needs no temporary default box.
-                        if (needInitOjb && appdomain.GetType(lt.VariableType, declaringType, method)
+                        if (symbolic == null && needInitOjb && appdomain.GetType(lt.VariableType, declaringType, method)
                             is CLRType { StructStorage: StructStorage.Boxed })
                             needInitOjb = false;
 #endif
-                        if (needInitOjb || CheckNeedInitObj(b, r, method.ReturnType != method.AppDomain.VoidType, visitedBlocks))
+                        if (needInitOjb || CheckNeedInitObj(b, r, hasReturn, visitedBlocks))
                         {
                             OpCodeR code = new OpCodeR();
                             code.Code = OpCodeREnum.Initobj;
                             code.Register1 = r;
+                            if (symbolic != null) code.Operand = idx;
+                            else
+                            {
 #if ENABLE_NEO_MODE
-                            // EH roots have no normal predecessor. Reference locals still start
-                            // as null, never as a newly allocated instance of their declared type.
-                            var localType = appdomain.GetType(lt.VariableType, declaringType, method);
-                            if (!localType.IsValueType && !localType.IsByRef)
-                                code.Code = OpCodeREnum.Ldnull;
-                            code.Operand = method.GetTypeTokenHashCode(lt.VariableType);
-#else
-                            code.Operand = method.GetTypeTokenHashCode(body.Variables[idx].VariableType);
+                                // EH roots have no normal predecessor. Reference locals start as null.
+                                var localType = appdomain.GetType(lt.VariableType, declaringType, method);
+                                if (!localType.IsValueType && !localType.IsByRef)
+                                    code.Code = OpCodeREnum.Ldnull;
 #endif
+                                code.Operand = method.GetTypeTokenHashCode(lt.VariableType);
+                            }
                             code.Operand2 = 1;
                             first.FinalInstructions.Insert(appendIdx++, code);
                             break;
@@ -393,22 +403,28 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
                     if (first.InstructionMapping.TryGetValue(idx - appendIdx, out symbol))
                     {
-                        first.InstructionMapping[idx] = first.InstructionMapping[idx - appendIdx];
+                        first.InstructionMapping[idx] = symbol;
                     }
+                    else first.InstructionMapping.Remove(idx);
                 }
                 else
                     first.InstructionMapping.Remove(idx);
             }
 
 #if OUTPUT_JIT_RESULT
-            int cnt = 1;
-            Console.WriteLine($"JIT Results for {method}:");
-            foreach (var b in blocks)
+            if (symbolic == null) DumpBlocks("JIT", blocks, method, appdomain);
+            static void DumpBlocks(string stage, List<CodeBasicBlock> items, ILMethod owner, Enviorment.AppDomain domain)
             {
-                Console.WriteLine($"Block {cnt++}, Instructions:{b.FinalInstructions.Count}");
-                for (int i = 0; i < b.FinalInstructions.Count; i++)
+                int cnt = 1;
+                Console.WriteLine($"{stage} Results for {owner}:");
+                foreach (var b in items)
                 {
-                    Console.WriteLine($"    {i}:{b.FinalInstructions[i].ToString(appdomain)}");
+                    Console.WriteLine($"Block {cnt++}, Instructions:{b.FinalInstructions.Count}");
+                    for (int i = 0; i < b.FinalInstructions.Count; i++)
+                    {
+                        string canRemove = b.CanRemove.Contains(i) ? "(x)" : "";
+                        Console.WriteLine($"    {i}:{canRemove}{b.FinalInstructions[i].ToString(domain)}");
+                    }
                 }
             }
 #endif
@@ -417,7 +433,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             // Resolve adjacent box/type-test patterns while both operands still carry
             // their concrete metadata tokens. The pass only performs transformations
             // that preserve Neo's flat-value/reference-slot representation.
-            Optimizer.FoldBoxTypeTests(blocks, appdomain);
+            Optimizer.FoldBoxTypeTests(blocks, appdomain, symbolic?.Set);
 #endif
             Optimizer.ForwardCopyPropagation(blocks, hasReturn, baseRegStart);
             Optimizer.BackwardsCopyPropagation(blocks, hasReturn, baseRegStart);
@@ -432,17 +448,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #endif
 
 #if OUTPUT_JIT_RESULT
-            cnt = 1;
-            Console.WriteLine($"Optimizer Results for {method}:");
-            foreach (var b in blocks)
-            {
-                Console.WriteLine($"Block {cnt++}, Instructions:{b.FinalInstructions.Count}");
-                for (int i = 0; i < b.FinalInstructions.Count; i++)
-                {
-                    string canRemove = b.CanRemove.Contains(i) ? "(x)" : "";
-                    Console.WriteLine($"    {i}:{canRemove}{b.FinalInstructions[i].ToString(appdomain)}");
-                }
-            }
+            if (symbolic == null) DumpBlocks("Optimizer", blocks, method, appdomain);
 #endif
 
             List<OpCodeR> res = new List<OpCodeR>();
@@ -519,11 +525,14 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         if (hasOri)
                             symbols.Add(res.Count, oriIns);
                         curIndex++;
+                        symbolic?.Record(ins, oriIns);
                         res.Add(ins);
                     }
                 }
             }
-#if ENABLE_NEO_MODE
+#if !ENABLE_NEO_MODE
+            if (symbolic != null)
+#endif
             foreach (var clause in body.ExceptionHandlers)
             {
                 addr[clause.TryStart] = jumpTargets[entryMapping[clause.TryStart]];
@@ -532,7 +541,6 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 if (clause.FilterStart != null) addr[clause.FilterStart] = jumpTargets[entryMapping[clause.FilterStart]];
                 if (clause.HandlerEnd != null) addr[clause.HandlerEnd] = jumpTargets[entryMapping[clause.HandlerEnd]];
             }
-#endif
             for (int i = 0; i < res.Count; i++)
             {
                 var op = res[i];
@@ -556,8 +564,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 }
                 else if(op.Code == OpCodeREnum.Leave || op.Code == OpCodeREnum.Leave_S)
                 {
-                    var oriIns = symbols[i];
-                    op.Operand = addr[(Instruction)oriIns.Instruction.Operand];
+                    var target = (Instruction)symbols[i].Instruction.Operand;
+                    op.Operand = symbolic == null ? addr[target] : jumpTargets[entryMapping[target]];
                     res[i] = op;
                 }
             }
@@ -577,6 +585,17 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             var totalRegCnt = Optimizer.CleanupRegister(res, locVarRegStart, hasReturn);
 #endif
             frame.StackRegisterCount = Math.Max(totalRegCnt - baseRegStart, 0);
+            if (symbolic != null)
+            {
+                frame.CodeBody = res.ToArray();
+                return;
+            }
+            FinishRegisters(res, locVarRegStart, baseRegStart, totalRegCnt, ref frame, addr);
+        }
+
+        void FinishRegisters(List<OpCodeR> res, short locVarRegStart, short baseRegStart,
+            int totalRegCnt, ref CompiledFrame frame, Dictionary<Instruction, int> addr)
+        {
 #if ENABLE_NEO_MODE
             var initialTypes = BuildInitialRegisterTypes(locVarRegStart, totalRegCnt);
             int newTotalRegCnt;
@@ -595,6 +614,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #endif
             method.Compiling = false;
             frame.CodeBody = res.ToArray();
+#if !ENABLE_NEO_MODE
+            ObserveRegisters?.Invoke(method, (Array)frame.CodeBody.Clone());
+#endif
 #if ENABLE_NEO_MODE
             BindFrame(ref frame, registerTypes, addr);
 #if OUTPUT_JIT_RESULT
@@ -607,6 +629,13 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         }
 
 #if ENABLE_NEO_MODE
+
+        static int Measure(IType type)
+        {
+            if (!type.IsValueType || type.NeoValueLayout.ReferenceCount != 0)
+                throw new NotSupportedException(type.FullName);
+            return type.NeoValueLayout.Size;
+        }
 
         void BindLdfld(ref OpCodeR op, object token)
         {
@@ -733,6 +762,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
         void BindFrame(ref CompiledFrame frame, IType[] registerTypes, Dictionary<Instruction,int> addr)
         {
+            ObserveRegisters?.Invoke(method, (Array)frame.CodeBody.Clone());
             AllocateLocalStackSpaces(ref frame, registerTypes);
             PropagateByRefReferentOffsets(ref frame);
             // Keep frame.CodeBody in register-index form (used by inliner,
@@ -741,7 +771,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             // byte offsets after LowerNeoOffsets.
             frame.NeoExecuteBody = (OpCodeR[])frame.CodeBody.Clone();
             if (addr != null) BuildNeoExceptionHandlers(ref frame, addr);
-            else SetHandlerOffsets(ref frame, frame.NeoExceptionHandlers);
+            else if (frame.NeoExceptionHandlers != null) SetHandlerOffsets(ref frame, frame.NeoExceptionHandlers);
             Optimizer.LowerNeoOffsets(ref frame, appdomain, method.ReturnType != appdomain.VoidType);
             Async.AsyncTemporaries.Mark(method, ref frame);
             // CodeBody exists only to feed Optimizer.InlineMethod when this method is later
@@ -1263,12 +1293,15 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     break;
 #if ENABLE_NEO_MODE
                 case Code.Sizeof:
-                    op.Code = OpCodeREnum.Ldc_I4;
                     op.Register1 = baseRegIdx++;
-                    var measured = appdomain.GetType(token, declaringType, method);
-                    if (measured.NeoValueLayout.ReferenceCount != 0 || !measured.IsValueType)
-                        throw new NotSupportedException(measured.FullName);
-                    op.Operand = measured.NeoValueLayout.Size;
+                    if (symbolic != null)
+                    {
+                        if (!symbolic.Set.TryMeasure((TypeReference)token, out int size)) break;
+                        symbolic.References[ins] = default;
+                        op.Operand = size;
+                    }
+                    else op.Operand = Measure(appdomain.GetType(token, declaringType, method));
+                    op.Code = OpCodeREnum.Ldc_I4;
                     break;
                 case Code.Localloc:
                     op.Register1 = op.Register2 = (short)(baseRegIdx - 1);
@@ -1296,7 +1329,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     break;
                 case Code.Ldstr:
                     op.Register1 = baseRegIdx++;
-                    op.OperandLong = appdomain.CacheString(token);
+                    if (symbolic == null) op.OperandLong = appdomain.CacheString(token);
                     break;
                 case Code.Newobj:
                     {
@@ -1333,18 +1366,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         baseRegIdx -= (short)pCnt;
                         op.Register1 = baseRegIdx++;
 #if !ENABLE_NEO_MODE
-                        if (m is CLRMethod cm && cm.Redirection != null)
-                        {
-                            if (!cm.DeclearingType.IsDelegate)
-                            {
-                                op.Code = OpCodeREnum.Call_Redirect;
-                                op.Operand4 = 0x2;
-                                var rCnt = cm.ParameterCount;
-                                rCnt = rCnt - Math.Max((rCnt - CallRegisterParamCount), 0);
-
-                                op.Operand4 |= (short)rCnt << 16;
-                            }
-                        }
+                        BindRedirection(ref op, m, false);
 #endif
                     }
                     break;
@@ -1359,14 +1381,28 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             typeFromHandle.Name == "GetTypeFromHandle" && !typeFromHandle.HasThis &&
                             typeFromHandle.Parameters.Count == 1 &&
                             typeFromHandle.Parameters[0].ParameterType.FullName == typeof(RuntimeTypeHandle).FullName &&
-                            appdomain.GetType(typeFromHandle.DeclaringType, declaringType, method) is CLRType systemType &&
-                            systemType.TypeForCLR == typeof(Type))
+                            (symbolic != null ? typeFromHandle.DeclaringType.FullName == typeof(Type).FullName :
+                                appdomain.GetType(typeFromHandle.DeclaringType, declaringType, method) is CLRType systemType &&
+                                systemType.TypeForCLR == typeof(Type)))
                             return;
 #endif
                         bool canInline, isILMethod;
                         ILMethod toInline;
                         IMethod m;
                         var pCnt = InitializeFunctionParam(ref op, token, out hasRet, out canInline, out m, out toInline, out isILMethod);
+                        if (symbolic != null)
+                        {
+                            var target = (MethodReference)token;
+                            if (symbolic.References[ins].Kind == Hybrid.NeoRelocation.Constructor ||
+                                target.Name == ".ctor" && target.Parameters.Count == 0 &&
+                                (target.DeclaringType.FullName == "System.Object" || target.DeclaringType.FullName == "System.Attribute"))
+                            {
+                                baseRegIdx -= checked((short)pCnt);
+                                return;
+                            }
+                            if (ins.Previous?.OpCode.Code == Code.Constrained)
+                                op.Operand4 = checked(symbolic.References[ins.Previous].Index + 1);
+                        }
                         bool hasConstrained = false;
                         int constrainIdx = -1;
                         if (lst.Count > 0)
@@ -1480,6 +1516,14 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #if ENABLE_NEO_MODE && DEBUG && !DISABLE_ILRUNTIME_DEBUG
                         // Inlined temporaries have no stable parameter/local layout after SSA.
                         needInline = false;
+#else
+                        if (symbolic != null && ins.Previous?.OpCode.Code != Code.Constrained &&
+                            symbolic.Set.TryInline(def, (MethodReference)token, block, checked((short)(baseRegIdx - pCnt)),
+                                hasRet, ref jumptables, symbolic.References))
+                        {
+                            baseRegIdx = checked((short)(baseRegIdx - pCnt + (hasRet ? 1 : 0)));
+                            return;
+                        }
 #endif
                         if (needInline)
                         {
@@ -1500,7 +1544,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                     op.Code = OpCodeREnum.Call;
                             }
 #if ENABLE_NEO_MODE
-                            if (code.Code == Code.Callvirt && op.Code == OpCodeREnum.Callvirt && !hasConstrained)
+                            if (symbolic == null && code.Code == Code.Callvirt && op.Code == OpCodeREnum.Callvirt && !hasConstrained)
                             {
                                 InitializeCallvirtDispatch(ref op, m);
                             }
@@ -1549,29 +1593,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 op.Register1 = baseRegIdx++;
                             else
                                 op.Register1 = -1;
-                            if (m is CLRMethod cm &&
-#if ENABLE_NEO_MODE
-                                !cm.IsConstructor && cm.NullableBinding == null && cm.RedirectionNeo == null &&
-#endif
-                                cm.Redirection != null && op.Code != OpCodeREnum.Callvirt &&
-                                op.Code != OpCodeREnum.Callvirt_IL &&
-                                op.Code != OpCodeREnum.Callvirt_CLR)
-                            {
-                                if (!cm.IsDelegateInvoke && !cm.IsDelegateDynamicInvoke)
-                                {
-                                    op.Code = OpCodeREnum.Call_Redirect;
-                                    op.Operand4 = 0;
-                                    if (hasConstrained)
-                                        op.Operand4 |= 0x1;
-                                    if (cm.ReturnType != appdomain.VoidType && !cm.IsConstructor)
-                                        op.Operand4 |= 0x4;
-
-                                    var rCnt = cm.HasThis ? cm.ParameterCount + 1 : cm.ParameterCount;
-                                    rCnt = rCnt - Math.Max((rCnt - CallRegisterParamCount), 0);
-
-                                    op.Operand4 |= (short)rCnt << 16;
-                                }
-                            }
+                            BindRedirection(ref op, m, hasConstrained);
                         }
                         else
                         {
@@ -1618,30 +1640,30 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case Code.Ldsfld:
                     op.Register1 = baseRegIdx++;
 #if ENABLE_NEO_MODE
-                    EncodeNeoStaticField(ref op, token);
+                    if (symbolic == null) EncodeNeoStaticField(ref op, token);
 #else
-                    op.OperandLong = appdomain.GetStaticFieldIndex(token, declaringType, method);
+                    if (symbolic == null) op.OperandLong = appdomain.GetStaticFieldIndex(token, declaringType, method);
 #endif
                     break;
                 case Code.Ldsflda:
                     op.Register1 = baseRegIdx++;
 #if ENABLE_NEO_MODE
-                    BindLdsflda(ref op, token);
+                    if (symbolic == null) BindLdsflda(ref op, token);
 #else
-                    op.OperandLong = appdomain.GetStaticFieldIndex(token, declaringType, method);
+                    if (symbolic == null) op.OperandLong = appdomain.GetStaticFieldIndex(token, declaringType, method);
 #endif
                     break;
                 case Code.Stsfld:
                     op.Register1 = --baseRegIdx;
 #if ENABLE_NEO_MODE
-                    EncodeNeoStaticField(ref op, token);
+                    if (symbolic == null) EncodeNeoStaticField(ref op, token);
 #else
-                    op.OperandLong = appdomain.GetStaticFieldIndex(token, declaringType, method);
+                    if (symbolic == null) op.OperandLong = appdomain.GetStaticFieldIndex(token, declaringType, method);
 #endif
                     break;
                 case Code.Initobj:
                     op.Register1 = --baseRegIdx;
-                    op.Operand = method.GetTypeTokenHashCode(token);
+                    if (symbolic == null) op.Operand = method.GetTypeTokenHashCode(token);
                     break;
                 case Code.Ret:
                     if (hasReturn)
@@ -1697,7 +1719,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     op.Register3 = (short)(baseRegIdx - 1);
 #if ENABLE_NEO_MODE
                     if (code.Code == Code.Ldelem_Any || code.Code == Code.Ldelema)
-                        op.Operand2 = method.GetTypeTokenHashCode(token);
+                        if (symbolic == null) op.Operand2 = method.GetTypeTokenHashCode(token);
 #endif
                     baseRegIdx--;
                     break;
@@ -1709,6 +1731,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     break;
                 case Code.Leave:
                 case Code.Leave_S:
+                    baseRegIdx = checked((short)(locVarRegStart + def.Body.Variables.Count));
                     break;
                 case Code.Stloc_0:
                     op.Code = OpCodes.OpCodeREnum.Move;
@@ -1806,7 +1829,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case Code.Newarr:
                     op.Register1 = (short)(baseRegIdx - 1);
                     op.Register2 = (short)(baseRegIdx - 1);
-                    op.Operand = method.GetTypeTokenHashCode(token);
+                    if (symbolic == null) op.Operand = method.GetTypeTokenHashCode(token);
                     break;
                 case Code.Dup:
                     op.Code = OpCodes.OpCodeREnum.Move;
@@ -1824,7 +1847,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case Code.Stelem_Any:
 #if ENABLE_NEO_MODE
                     if (code.Code == Code.Stelem_Any)
-                        op.Operand2 = method.GetTypeTokenHashCode(token);
+                        if (symbolic == null) op.Operand2 = method.GetTypeTokenHashCode(token);
 #endif
                     op.Register1 = (short)(baseRegIdx - 3);
                     op.Register2 = (short)(baseRegIdx - 2);
@@ -1849,7 +1872,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #endif
                     op.Register1 = (short)(baseRegIdx - 2);
                     op.Register2 = (short)(baseRegIdx - 1);
-                    op.Operand = method.GetTypeTokenHashCode(token);
+                    if (symbolic == null) op.Operand = method.GetTypeTokenHashCode(token);
                     baseRegIdx -= 2;
                     break;
                 case Code.Conv_I:
@@ -1905,13 +1928,15 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case Code.Ldobj:
                     op.Register1 = (short)(baseRegIdx - 1);
                     op.Register2 = (short)(baseRegIdx - 1);
-                    op.Operand = method.GetTypeTokenHashCode(token);
+                    if (symbolic == null) op.Operand = method.GetTypeTokenHashCode(token);
                     break;
                 case Code.Ldfld:
 #if ENABLE_NEO_MODE
                     op.Register1 = (short)(baseRegIdx - 1);
                     op.Register2 = (short)(baseRegIdx - 1);
-                    BindLdfld(ref op, token);
+                    if (symbolic == null) BindLdfld(ref op, token);
+                    else if (((FieldReference)token).DeclaringType is TypeDefinition { IsValueType: true, IsEnum: false })
+                        op.Operand4 = 1;
                     break;
 #endif
                 case Code.Ldflda:
@@ -1927,18 +1952,20 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     op.Register2 = (short)(baseRegIdx - 1);
                     op.Register1 = (short)(baseRegIdx - 1);
 #if ENABLE_NEO_MODE
-                    BindLdflda(ref op, token);
+                    if (symbolic == null) BindLdflda(ref op, token);
 #else
-                    op.OperandLong = appdomain.GetStaticFieldIndex(token, declaringType, method);
+                    if (symbolic == null) op.OperandLong = appdomain.GetStaticFieldIndex(token, declaringType, method);
 #endif
                     break;
                 case Code.Stfld:
                     op.Register1 = (short)(baseRegIdx - 2);
                     op.Register2 = (short)(baseRegIdx - 1);
 #if ENABLE_NEO_MODE
-                    BindStfld(ref op, token);
+                    if (symbolic == null) BindStfld(ref op, token);
+                    else if (((FieldReference)token).DeclaringType is TypeDefinition { IsValueType: true, IsEnum: false })
+                        op.Operand4 = 1;
 #else
-                    op.OperandLong = appdomain.GetStaticFieldIndex(token, declaringType, method);
+                    if (symbolic == null) op.OperandLong = appdomain.GetStaticFieldIndex(token, declaringType, method);
 #endif
                     baseRegIdx -= 2;
                     break;
@@ -1949,13 +1976,19 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case Code.Castclass:
                     op.Register1 = (short)(baseRegIdx - 1);
                     op.Register2 = (short)(baseRegIdx - 1);
-                    op.Operand = method.GetTypeTokenHashCode(token);
+                    if (symbolic == null) op.Operand = method.GetTypeTokenHashCode(token);
                     break;
                 case Code.Constrained:
+                    if (symbolic != null)
+                    {
+                        if (ins.Next.OpCode.Code != Code.Callvirt) throw new InvalidProgramException(ins.ToString());
+                        return;
+                    }
                     op.Operand = method.GetTypeTokenHashCode(token);
                     break;
                 case Code.Ldtoken:
                     op.Register1 = baseRegIdx++;
+                    if (symbolic != null) { op.Operand = token is TypeReference ? 1 : token is MethodReference ? 2 : 0; break; }
                     if (token is FieldReference)
                     {
                         op.Operand = 0;
@@ -2031,6 +2064,29 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 block.NeedLoadConstantElimination = Optimizer.IsLoadConstant(op.Code);
         }
 
+        void BindRedirection(ref OpCodeR op, IMethod target, bool constrained)
+        {
+            if (!(target is CLRMethod clr) || clr.Redirection == null) return;
+#if ENABLE_NEO_MODE
+            if (clr.IsConstructor || clr.NullableBinding != null || clr.RedirectionNeo != null) return;
+#endif
+            int count = clr.ParameterCount;
+            if (op.Code == OpCodeREnum.Newobj)
+            {
+                if (clr.DeclearingType.IsDelegate) return;
+                op.Operand4 = 2;
+            }
+            else
+            {
+                if (op.Code != OpCodeREnum.Call || clr.IsDelegateInvoke || clr.IsDelegateDynamicInvoke) return;
+                if (clr.HasThis) count++;
+                op.Operand4 = constrained ? 1 : 0;
+                if (clr.ReturnType != appdomain.VoidType && !clr.IsConstructor) op.Operand4 |= 4;
+            }
+            op.Code = OpCodeREnum.Call_Redirect;
+            op.Operand4 |= Math.Min(count, CallRegisterParamCount) << 16;
+        }
+
         IMethod ResolveCallTarget(OpCodeR op, object token, out bool invalidToken)
         {
             // A newobj requires a result even though the resolver elides object::.ctor on an existing receiver.
@@ -2069,7 +2125,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     op.Operand = address[op.Operand];
                 else if (op.Code == OpCodeREnum.Switch)
                     switches[op.Operand] = Array.ConvertAll(switches[op.Operand], target => address[target]);
+                else if (Optimizer.IsIntermediateBranching(op.Code))
+                    op.Operand4 = address[op.Operand4];
             }
+            if (handlers == null) return expanded;
             foreach (var handler in handlers)
             {
                 handler.TryStart = address[handler.TryStart];
@@ -2096,6 +2155,15 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
         int InitializeFunctionParam(ref OpCodes.OpCodeR op, object token, out bool hasReturn, out bool canInline, out IMethod m, out ILMethod toInline, out bool isILMethod)
         {
+            if (symbolic != null)
+            {
+                var reference = (MethodReference)token;
+                m = toInline = null;
+                isILMethod = canInline = false;
+                hasReturn = reference.ReturnType.MetadataType != MetadataType.Void;
+                op.Register2 = op.Register3 = op.Register4 = -1;
+                return reference.Parameters.Count + (reference.HasThis && op.Code != OpCodeREnum.Newobj ? 1 : 0);
+            }
             bool invalidToken;
             int pCnt = 0;
             m = ResolveCallTarget(op, token, out invalidToken);

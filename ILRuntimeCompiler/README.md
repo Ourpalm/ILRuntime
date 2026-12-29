@@ -29,9 +29,11 @@ v1 文件直接拒绝。升级时同步替换运行时、私有 Cecil、编译�
 
 Neo 为能确定布局的类型保存实例和静态字段的偏移。开放泛型保留签名，待实例化后确定布局。依赖外部基类或接口绑定的类型及其派生类设置 `RequiresVirtualBinding`，保留虚调用的声明引用，最终由运行时绑定虚表。执行入口和部署步骤见 [ILC 运行时接入](../ILRuntime/ILC.md)。
 
+寄存器目标和 Neo 补丁通过 JIT 的编译核心生成指令。编译器在优化和寄存器清理后记录重定位，加载时解析宿主绑定，Neo 再按当前类型和布局特化寄存器并生成执行帧。编译期可确定且不依赖指针宽度的本程序集值类型会将 `sizeof` 折叠为整数常量。开放泛型、目标指针宽度和宿主布局相关的大小在绑定时确定。文件仍使用 v2 编码，部署时请配套更新运行时、编译器和 PatchTool 并重新生成程序集及补丁。
+
 ## 紧凑存储
 
-文件头偏移 7 的字节标识文件种类。0 是原完整程序集，1 是补丁，2 是编译器生成的紧凑完整程序集。三种文件都使用 v2 文件头。`LoadILC` 仅接受种类 2 的寄存器目标。
+文件头偏移 7 的字节标识文件种类。0 是原完整程序集，1 是补丁，2 是编译器生成的紧凑完整程序集。三种文件都使用 v2 文件头。`LoadAssembly(stream, precompiledAsm: true)` 仅接受种类 2 的寄存器目标。旧版 `LoadILC` 调用方需要迁移并重新编译。加固构建在首次加载前调用一次 `domain.SetAssemblyMetadataKey(metadataKey)`，同域后续加载共用此密钥。省略开关或传入 false 时按 DLL 读取。
 
 编译器按首次出现顺序为类型、方法、字段和字符串引用分配索引，虚表和显式重写也使用同一方法表。所有元数据段共享字符串池和类型签名池。每个池的编号从 1 开始，用 7 位变长整数保存。编号 0 表示在此处写入新记录，新类型先占用编号再写子类型。读取时拒绝前向引用和循环签名。
 
@@ -50,7 +52,11 @@ dotnet build ILRuntime -c Release_Neo_AOT -f netstandard2.1 -p:ILRuntimeHardened
 & $compiler Game.dll -r Lib -o Game.neo.ilc --metadata-key $env:ILR_METADATA_KEY_FILE
 ```
 
-生成的 `ILRuntime/Runtime/Intepreter/OpCodes/OpCodeREnum.Generated.cs` 已忽略。构建系统需保留发布版本对应的 PSK 和生成器版本。生成算法对 0 至 1023 的大写四位十六进制编号加上 ASCII 前缀 `ILRN2/opcodes/v1/`，按 HMAC-SHA256 的 Base64 字符串进行 Ordinal 排序，依次分配给寄存器操作码。表标识取生成的常量声明文本 SHA-256 的前 16 字节。客户端无需 PSK。轮换 PSK 后应重新生成源码、客户端、全部 ILC 和补丁。
+生成的 `ILRuntime/Runtime/Intepreter/OpCodes/OpCodeREnum.Generated.cs` 已忽略。构建系统需保留发布版本对应的 PSK 和生成器版本。若有 N 条寄存器操作码，生成器连续分配 0 至 N−1，指令头中的操作码仍占 10 位，最多支持 1024 条。
+
+为使两个解释器都能使用密集跳转表，生成器将截至 `Call_Redirect` 的操作码和 `EnterCatch` 放在第一组，其余 Neo 扩展指令放在第二组。每组按原始序号生成排序键，使用 ASCII 前缀 `ILRN2/opcodes/v1/` 加大写四位十六进制序号，计算 HMAC-SHA256 并按结果的 Base64 字符串做 Ordinal 排序。两组依次编号。表标识取生成的常量声明文本 SHA-256 的前 16 字节。客户端无需 PSK。
+
+从旧版稀疏编号升级或轮换 PSK 时，需重新生成操作码源码，用同一张表重建编译器、PatchTool 和客户端，并重新生成全部加固程序集和补丁。
 
 Legacy 加固使用 `Release` 和 `--register`。加固工具仅接受带元数据密钥的寄存器目标。普通工具拒绝密钥。两种构建会写入相同的配置输出目录，分发时按模式隔离。补丁构建见 [PatchTool](../PatchTool/README.md)。
 

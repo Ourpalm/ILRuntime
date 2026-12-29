@@ -387,6 +387,8 @@ namespace ILRuntime.Runtime.Enviorment
 
         public void Dispose()
         {
+            if (assemblyMetadataKey != null)
+                Array.Clear(assemblyMetadataKey, 0, assemblyMetadataKey.Length);
             debugService.StopDebugService();
             jitWorker.Dispose();
         }
@@ -777,7 +779,31 @@ namespace ILRuntime.Runtime.Enviorment
         /// <param name="stream">Dll数据流</param>
         public void LoadAssembly(System.IO.Stream stream)
         {
-            LoadAssembly(stream, null, null);
+            LoadAssembly(stream, precompiledAsm: false);
+        }
+
+        byte[] assemblyMetadataKey;
+
+        public void SetAssemblyMetadataKey(byte[] metadataKey)
+        {
+            if (metadataKey == null) throw new ArgumentNullException(nameof(metadataKey));
+#if ILRUNTIME_HARDENED
+            if (metadataKey.Length != 32) throw new ArgumentException(nameof(metadataKey));
+            var copy = (byte[])metadataKey.Clone();
+            if (System.Threading.Interlocked.CompareExchange(ref assemblyMetadataKey, copy, null) != null)
+            {
+                Array.Clear(copy, 0, copy.Length);
+                throw new InvalidOperationException();
+            }
+#else
+            throw new NotSupportedException();
+#endif
+        }
+
+        public void LoadAssembly(System.IO.Stream stream, bool precompiledAsm = false)
+        {
+            if (precompiledAsm) InitializeFromModule(ReadPrecompiledModule(stream));
+            else LoadAssembly(stream, null, null);
         }
 
         /// <summary>

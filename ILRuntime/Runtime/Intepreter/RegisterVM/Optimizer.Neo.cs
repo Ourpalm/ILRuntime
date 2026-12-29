@@ -15,7 +15,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 {
     partial class Optimizer
     {
-        internal static void FoldBoxTypeTests(List<CodeBasicBlock> blocks, Enviorment.AppDomain domain)
+        internal static void FoldBoxTypeTests(List<CodeBasicBlock> blocks, Enviorment.AppDomain domain,
+            JITCompiler.TemplateSet templates)
         {
             foreach (var block in blocks)
             {
@@ -29,8 +30,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         box.Register1 != test.Register2)
                         continue;
 
-                    IType boxedType = domain.GetType(box.Operand);
-                    IType targetType = domain.GetType(test.Operand);
+                    IType boxedType = templates == null ? domain.GetType(box.Operand) : templates.ResolveTypeTest(block, i);
+                    IType targetType = templates == null ? domain.GetType(test.Operand) : templates.ResolveTypeTest(block, i + 1);
                     if (boxedType == null || targetType == null || !boxedType.IsValueType ||
                         boxedType is CLRType { IsNeoNullable: true } || targetType is CLRType { IsNeoNullable: true } ||
                         Nullable.GetUnderlyingType(boxedType.TypeForCLR) != null)
@@ -42,7 +43,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         OpCodeR unbox = body[i + 2];
                         if (unbox.Code == OpCodeREnum.Unbox_Any &&
                             unbox.Register2 == test.Register1 &&
-                            domain.GetType(unbox.Operand) == boxedType)
+                            (templates == null ? domain.GetType(unbox.Operand) : templates.ResolveTypeTest(block, i + 2)) == boxedType)
                         {
                             // The complete round trip is an identity operation over the
                             // original flat value. Keeping the original register also
@@ -122,7 +123,6 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     case OpCodeREnum.Cgt_Un_Ref:
                     case OpCodeREnum.Clt:
                     case OpCodeREnum.Clt_Un:
-                    case OpCodeREnum.Mul_I8:
                     case OpCodeREnum.Div_I8:
                     case OpCodeREnum.Div_Un_I8:
                     case OpCodeREnum.Rem_I8:
@@ -172,6 +172,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         break;
                     case OpCodeREnum.Add_I8:
                     case OpCodeREnum.Sub_I8:
+                    case OpCodeREnum.Mul_I8:
                         op.Operand4 = localInfos[op.Register3].Size;
                         LowerR1R2R3(ref op, localInfos);
                         break;
@@ -1185,7 +1186,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
             // An instruction can run twice in a frame only if control can move backward across it.
             // Exception handlers have implicit transfers, so treat those bodies conservatively.
-            bool hasHandlers = frame.NeoExceptionHandlers != null && frame.NeoExceptionHandlers.Length != 0;
+            bool hasHandlers = frame.NeoExceptionHandlers != null;
             bool mayDeriveAddress = false;
             int[] reentry = new int[body.Length];
             if (!hasHandlers)

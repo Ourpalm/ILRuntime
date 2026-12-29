@@ -3,17 +3,30 @@ using ILRuntime;
 using ILRuntime.Hybrid;
 using ILRuntime.Runtime;
 
+if (args[0] == "--code")
+{
+    CodeComparison.Run(args);
+    return;
+}
+
 if (args[0] == "--cross")
 {
     var runtime = new ILRuntime.Runtime.Enviorment.AppDomain();
     try
     {
         byte[] key = args[3] == "-" ? null : File.ReadAllBytes(args[3]);
-        foreach (string path in args[1..3])
+        if (key != null)
         {
-            using var source = File.OpenRead(path);
-            runtime.LoadILC(source, key);
+            runtime.SetAssemblyMetadataKey(key);
+            try { runtime.SetAssemblyMetadataKey(key); throw new Exception("Duplicate key accepted"); }
+            catch (InvalidOperationException) { }
+            Array.Clear(key);
         }
+        using var library = File.OpenRead(args[1]);
+        using var caller = File.OpenRead(args[2]);
+        runtime.LoadAssembly(library, precompiledAsm: args[1].EndsWith(".ilc", StringComparison.OrdinalIgnoreCase));
+        runtime.LoadAssembly(caller, precompiledAsm: args[2].EndsWith(".ilc", StringComparison.OrdinalIgnoreCase));
+        Check(library.CanRead && caller.CanRead, "Caller owns streams");
         Check((int)runtime.Invoke("Example.Call", "Cross", null) == 42, "Cross assembly call");
         Console.WriteLine("Cross assembly passed");
     }
@@ -34,8 +47,22 @@ if (args[0] == "--compare")
         if (symbols != null) runtime.LoadAssembly(file, symbols, new ILRuntime.Mono.Cecil.Pdb.PdbReaderProvider());
         else
         {
-            runtime.LoadILC(file, args.Length == 4 ? File.ReadAllBytes(args[3]) : null);
+            if (args.Length == 4) runtime.SetAssemblyMetadataKey(File.ReadAllBytes(args[3]));
+            runtime.LoadAssembly(file, precompiledAsm: true);
             file.Close();
+            if (args.Length == 3)
+            {
+                using var reader = new BinaryReader(File.OpenRead(args[2]));
+                var methods = PrecompiledAssembly.FromStream(reader).Types.Single(t => t.Name == "NeoUnsafeTest").Methods;
+                bool HasSizeof(string name)
+                {
+                    var body = (Array)typeof(MethodPatchInfo).GetProperty("CodeBodyRegister",
+                        BindingFlags.Instance | BindingFlags.NonPublic).GetValue(methods.Single(m => m.Name == name));
+                    return body.Cast<object>().Any(op => op.GetType().GetField("Code").GetValue(op).ToString() == "Sizeof");
+                }
+                Check(!HasSizeof("NeoUnsafeGenericSize") && !HasSizeof("NeoUnsafeNested"), "Fixed sizeof was not folded");
+                Check(HasSizeof("SizeOfValue"), "Open generic sizeof must retain its type reference");
+            }
         }
         host.GetType("ILRuntimeTest.TestFramework.ILRuntimeHelper").GetMethod("Init").Invoke(null, new[] { runtime });
         host.GetType("ILRuntime.Runtime.Generated.CLRBindings").GetMethod("Initialize").Invoke(null, new[] { runtime });
@@ -88,7 +115,8 @@ if (args[0] == "--execute")
         byte[] key = args.Length > 2 && args[2] != "--minimal" && args[2] != "-" ? File.ReadAllBytes(args[2]) : null;
         var timer = System.Diagnostics.Stopwatch.StartNew();
         long allocated = GC.GetAllocatedBytesForCurrentThread();
-        using (var ilc = File.OpenRead(args[1])) runtime.LoadILC(ilc, key);
+        if (key != null) runtime.SetAssemblyMetadataKey(key);
+        using (var ilc = File.OpenRead(args[1])) runtime.LoadAssembly(ilc, precompiledAsm: true);
         var loadTime = timer.Elapsed.TotalMilliseconds;
         long loadBytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
         timer.Restart();
@@ -99,10 +127,18 @@ if (args[0] == "--execute")
         for (int i = 0; i < 1000; i++) Check((int)Invoke("Sum", i, 1) == i + 1, "Warm sum");
         Console.WriteLine($"Sum passed, {new FileInfo(args[1]).Length} bytes, load {loadTime:F2} ms, allocated {loadBytes} B, first {first:F2} ms, warm {timer.Elapsed.TotalMilliseconds:F2} us/call");
         ProtectionTests.CheckAssembly(args[1], key);
+        Array Handlers(string name, int count)
+        {
+            var method = runtime.GetType("Example.Child").GetMethod(name, count);
+            return (Array)method.GetType().GetProperty("ExceptionHandlerRegister",
+                BindingFlags.Instance | BindingFlags.NonPublic).GetValue(method);
+        }
+        Check(Handlers("Sum", 2) == null, "Method without handlers must not allocate a handler table");
         if (args.Length == 3 && args[2] == "--minimal") return;
         Check((string)Invoke("NameOfField") == "Number", "String");
         foreach (var pair in new[] { (0, 5), (1, 4), (2, 7), (3, 10), (4, -1) })
             Check((int)Invoke("Select", pair.Item1) == pair.Item2, "Select " + pair.Item1);
+        Check(Handlers("Select", 1).Length == 1, "Expected one catch handler");
         object Data(string name, params object[] values) => runtime.Invoke("Example.Data", name, null, values);
         Check((int)Data("Read", 2) == 29 && (int)Data("Read", 3) == 34, "FieldRVA / cctor");
         Check((int)Data("Dispatch") == 9, "Virtual dispatch");
@@ -260,7 +296,27 @@ var domain = new ILRuntime.Runtime.Enviorment.AppDomain(mode switch {
     _ => throw new ArgumentOutOfRangeException(nameof(mode))
 });
 using var input = File.OpenRead(args[0]);
-domain.LoadAssembly(input);
+Action<Stream> load = domain.LoadAssembly;
+var api = domain.GetType();
+Check(api.GetMethod("LoadILC") == null && api.GetMethod("LoadAssembly", new[] { typeof(Stream) }) == load.Method,
+    "Single-stream binary signature");
+var format = api.GetMethod("LoadAssembly", new[] { typeof(Stream), typeof(bool) }).GetParameters()[1];
+Check(format.Name == "precompiledAsm" && Equals(format.DefaultValue, false), "Explicit format selection");
+Check(!api.GetMethods().Any(m => m.Name == "LoadAssembly" && m.GetParameters().Any(p => p.ParameterType == typeof(byte[]))),
+    "Loading must not take a key");
+try { domain.SetAssemblyMetadataKey(new byte[32]); throw new Exception("Plain build accepted key"); }
+catch (NotSupportedException) { }
+using (var wrong = new MemoryStream(bytes))
+{
+    try { load(wrong); throw new Exception("Precompiled input accepted as DLL"); }
+    catch (BadImageFormatException) { }
+    Check(wrong.CanRead, "DLL reader closed caller stream");
+}
+try { domain.LoadAssembly(input, precompiledAsm: true); throw new Exception("DLL accepted as precompiled input"); }
+catch (NotSupportedException) { }
+Check(input.CanRead && !domain.LoadedTypes.ContainsKey("Example.Child"), "Failed load mutated the domain");
+input.Position = 0;
+domain.LoadAssembly(input, precompiledAsm: false);
 if (mode == 2)
 {
     var external = assembly.Types.Single(t => t.Name == "ExternalBase");

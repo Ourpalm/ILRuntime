@@ -258,7 +258,7 @@ namespace ILRuntimeTest.TestFramework
                 module.Write(bytes);
                 bytes.Position = 0;
 
-                var app = new AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
+                var app = NeoFixture.CreateDomain();
                 NeoFixture.Load(app, bytes);
                 var target = (ILMethod)app.LoadedTypes["Tests.End"].GetMethod(method.Name, 1);
                 Same(original, Capture(() => app.Invoke(target, null, original)));
@@ -326,7 +326,7 @@ namespace ILRuntimeTest.TestFramework
                     module.Write(bytes);
                     bytes.Position = 0;
 
-                    var app = new AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
+                    var app = NeoFixture.CreateDomain();
                     NeoFixture.Load(app, bytes);
                     var target = (ILMethod)app.LoadedTypes["Tests.Clauses"].GetMethod(method.Name, 0);
                     var intp = new ILIntepreter(app);

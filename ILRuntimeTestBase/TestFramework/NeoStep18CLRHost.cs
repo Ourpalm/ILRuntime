@@ -232,7 +232,7 @@ namespace ILRuntimeTest.TestFramework
 
                 module.Write(bytes);
                 bytes.Position = 0;
-                var app = new ILRuntime.Runtime.Enviorment.AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
+                var app = NeoFixture.CreateDomain();
                 try
                 {
                     NeoFixture.Load(app, bytes);

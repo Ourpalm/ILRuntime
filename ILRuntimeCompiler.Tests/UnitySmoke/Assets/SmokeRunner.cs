@@ -56,16 +56,20 @@ public static class SmokeRunner
             var path = Path.Combine(root, "fixture.ilc");
             var wrong = (byte[])key.Clone();
             wrong[0] ^= 1;
+            var invalid = new ILRuntime.Runtime.Enviorment.AppDomain();
             try
             {
-                using (var stream = File.OpenRead(path)) domain.LoadILC(stream, wrong);
+                invalid.SetAssemblyMetadataKey(wrong);
+                using (var stream = File.OpenRead(path)) invalid.LoadAssembly(stream, precompiledAsm: true);
                 throw new Exception("Wrong key accepted");
             }
             catch (CryptographicException)
             {
                 Console.WriteLine("Rejected invalid metadata key");
             }
-            using (var stream = File.OpenRead(path)) domain.LoadILC(stream, key);
+            finally { invalid.Dispose(); }
+            domain.SetAssemblyMetadataKey(key);
+            using (var stream = File.OpenRead(path)) domain.LoadAssembly(stream, precompiledAsm: true);
             object Call(string method, params object[] args) => domain.Invoke("Example.Data", method, null, args);
             if ((int)Call("Read", 2) != 29 || (int)Call("Read", 3) != 34) throw new Exception("FieldRVA");
             var reflected = domain.GetType("Example.Data").ReflectionType;

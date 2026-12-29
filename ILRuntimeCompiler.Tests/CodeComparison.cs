@@ -1,0 +1,86 @@
+using System.Reflection;
+using ILRuntime.CLR.Method;
+using ILRuntime.Runtime;
+using Domain = ILRuntime.Runtime.Enviorment.AppDomain;
+
+static class CodeComparison
+{
+    const BindingFlags Hidden = BindingFlags.NonPublic | BindingFlags.Instance;
+
+    internal static void Run(string[] args)
+    {
+        foreach (string name in new[] { "LitJson", "HotfixAOT" })
+            Assembly.LoadFrom(Path.Combine(args[1], name + ".dll"));
+        var host = Assembly.LoadFrom(Path.Combine(args[1], "ILRuntimeTestBase.dll"));
+        var observer = typeof(Domain).Assembly.GetType("ILRuntime.Runtime.Intepreter.RegisterVM.JITCompiler")
+            .GetField("ObserveRegisters", BindingFlags.Static | BindingFlags.NonPublic);
+        Dictionary<string,string[]> Read(string path, bool compiled)
+        {
+            var result = new Dictionary<string,string[]>();
+            var domain = new Domain(ILRuntimeJITFlags.JITImmediately);
+            var snapshots = new Dictionary<ILMethod,Array>();
+            observer.SetValue(null, (Action<ILMethod,Array>)((m, code) => snapshots[m] = code));
+            try
+            {
+                using var stream = File.OpenRead(path);
+                domain.LoadAssembly(stream, precompiledAsm: compiled);
+                host.GetType("ILRuntimeTest.TestFramework.ILRuntimeHelper").GetMethod("Init").Invoke(null, new[] { domain });
+                host.GetType("ILRuntime.Runtime.Generated.CLRBindings").GetMethod("Initialize").Invoke(null, new[] { domain });
+                domain.InitializeBindings();
+                foreach (var method in domain.GetType(args[4]).GetMethods().OfType<ILMethod>())
+                {
+                    if (args.Length > 5 && !args[5..].Contains(method.Name)) continue;
+                    var id = method.Definition.FullName;
+                    if (!snapshots.ContainsKey(method))
+                        typeof(ILMethod).GetMethod("InitCodeBody", Hidden).Invoke(method, new object[] { true });
+                    var frame = typeof(ILMethod).GetField("compiledFrame", Hidden).GetValue(method);
+                    object Field(string key) => frame.GetType().GetField(key).GetValue(frame);
+                    var lines = new List<string> { $"stack={Field("StackRegisterCount")} bytes={Field("TotalStructSize")} refs={Field("TotalRefSize")}" };
+                    void Dump(string stage, Array body)
+                    {
+                        int pc = 0;
+                        foreach (object op in body)
+                        {
+                            object Get(string key) => op.GetType().GetField(key).GetValue(op);
+                            var name = Get("Code").ToString();
+                            object operand = Get("Operand"), data = Get("OperandLong");
+                            if (frame.GetType().GetField("NeoExecuteBody") == null &&
+                                name is "Ldfld" or "Ldflda" or "Stfld" or "Ldsfld" or "Ldsflda" or "Stsfld")
+                                data = $"{domain.GetType((int)Get("Operand3")).FullName} {Get("Operand2")}";
+                            if (name is "Box" or "Unbox" or "Unbox_Any" or "Newarr" or "Initobj" or "Isinst" or "Castclass")
+                                operand = domain.GetType((int)operand).FullName;
+                            if (name is "Call" or "Callvirt" or "Callvirt_IL" or "Callvirt_CLR" or "Newobj" or
+                                "Call_CLR_Bound" or "Callvirt_CLR_Bound" or "Call_Redirect" or "Ldftn" or "Ldvirtftn")
+                            {
+                                var token = (int)Get("Operand2");
+                                var target = stage == "reg"
+                                    ? typeof(Domain).GetMethod("GetMethod", Hidden, new[] { typeof(int) }).Invoke(domain, new object[] { token })
+                                    : ((Array)typeof(Domain).GetProperty("NeoMethods", Hidden).GetValue(domain)).GetValue(token);
+                                data = $"{target} {Get("Operand3")}";
+                            }
+                            lines.Add($"{stage}[{pc++}] {name} {Get("Register1")} {Get("Register2")} {operand} {data} {Get("Operand4")}");
+                        }
+                    }
+                    Dump("reg", snapshots[method]);
+                    if (frame.GetType().GetField("NeoExecuteBody") != null) Dump("exec", (Array)Field("NeoExecuteBody"));
+                    result.Add(id, lines.ToArray());
+                }
+                return result;
+            }
+            finally { observer.SetValue(null, null); domain.Dispose(); }
+        }
+        var jit = Read(args[2], false);
+        var loaded = Read(args[3], true);
+        int failed = 0;
+        foreach (var id in jit.Keys.Union(loaded.Keys))
+        {
+            if (jit[id].SequenceEqual(loaded[id])) continue;
+            failed++;
+            Console.WriteLine(id);
+            for (int i = 0; i < Math.Max(jit[id].Length, loaded[id].Length); i++)
+                Console.WriteLine($"{jit[id].ElementAtOrDefault(i),-56} | {loaded[id].ElementAtOrDefault(i)}");
+        }
+        Console.WriteLine($"Compared {jit.Count}, different {failed}");
+        if (failed != 0 || jit.Count == 0) Environment.ExitCode = 1;
+    }
+}

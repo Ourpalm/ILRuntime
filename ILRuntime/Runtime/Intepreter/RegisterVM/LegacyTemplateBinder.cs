@@ -14,11 +14,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         {
             var info = template.Info;
             var code = (OpCodeR[])info.CodeBodyRegister.Clone();
-            var handlers = new ExceptionHandler[info.ExceptionHandlers.Length];
+            var handlers = info.ExceptionHandlers.Length == 0 ? null : new ExceptionHandler[info.ExceptionHandlers.Length];
             var switches = new Dictionary<int, int[]>();
             Dictionary<int, List<OpCodeR>> before = null;
             HashSet<int> omitted = null;
-            for (int i = 0; i < handlers.Length; i++)
+            for (int i = 0; i < info.ExceptionHandlers.Length; i++)
             {
                 var clause = info.ExceptionHandlers[i];
                 handlers[i] = new ExceptionHandler {
@@ -60,6 +60,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             (before ??= new Dictionary<int, List<OpCodeR>>()).Add(i, prefix);
                             op.Operand4 = 1;
                         }
+                        BindRedirection(ref op, target, template.Constraints[i] != null);
                         break;
                     case NeoRelocation.Field:
                         op.OperandLong = appdomain.GetStaticFieldIndex(token, declaringType, method);
@@ -85,6 +86,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
             if (before != null || omitted != null)
                 code = ExpandTemplate(code, before, null, omitted, switches, handlers);
+            ObserveRegisters?.Invoke(method, (Array)code.Clone());
             destination = new CompiledFrame {
                 CodeBody = code, SwitchTargets = switches, TemplateHandlers = handlers,
                 StackRegisterCount = info.RegisterCount - def.Parameters.Count - (def.HasThis ? 1 : 0) - def.Body.Variables.Count

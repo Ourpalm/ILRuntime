@@ -6,6 +6,16 @@ namespace ILRuntimeTest.TestFramework
 {
     internal static class NeoFixture
     {
+        internal static ILRuntime.Runtime.Enviorment.AppDomain CreateDomain()
+        {
+            var domain = new ILRuntime.Runtime.Enviorment.AppDomain(ILRuntime.Runtime.ILRuntimeJITFlags.JITNeo);
+#if ILRUNTIME_PRECOMPILED_ONLY
+            string key = Environment.GetEnvironmentVariable("ILRUNTIME_TEST_METADATA_KEY");
+            if (key != null) domain.SetAssemblyMetadataKey(File.ReadAllBytes(key));
+#endif
+            return domain;
+        }
+
         internal static void Load(ILRuntime.Runtime.Enviorment.AppDomain domain, MemoryStream bytes)
         {
 #if ILRUNTIME_PRECOMPILED_ONLY
@@ -33,7 +43,7 @@ namespace ILRuntimeTest.TestFramework
                 process.WaitForExit();
                 if (process.ExitCode != 0) throw new InvalidOperationException($"Neo fixture compilation failed ({process.ExitCode}) {error}");
                 using var stream = File.OpenRead(ilc);
-                domain.LoadILC(stream, key == null ? null : File.ReadAllBytes(key));
+                domain.LoadAssembly(stream, precompiledAsm: true);
             }
             finally
             {

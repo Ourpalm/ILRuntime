@@ -15,10 +15,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
     partial class Optimizer
     {
         public const int MaximalInlineInstructionCount = 20;
-        public static void InlineMethod(CodeBasicBlock block, ILMethod method, RegisterVMSymbolLink symbolLink, ref Dictionary<int, int[]> jumpTables, short baseRegIdx, bool hasReturn)
+        public static void InlineMethod(CodeBasicBlock block, ILMethod method, RegisterVMSymbolLink symbolLink,
+            ref Dictionary<int, int[]> jumpTables, short baseRegIdx, bool hasReturn,
+            OpCodeR[] template = null, List<Instruction> sources = null)
         {
             var ins = block.FinalInstructions;
-            var body = method.BodyRegister;
+            var body = template ?? method.BodyRegister;
             OpCodeR start = new OpCodeR();
             start.Code = OpCodeREnum.InlineStart;
             ins.Add(start);
@@ -139,12 +141,14 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     }
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
                     RegisterVMSymbol oriIns;
-                    if (method.RegisterVMSymbols.TryGetValue(i, out oriIns))
+                    if (method != null && method.RegisterVMSymbols.TryGetValue(i, out oriIns))
                     {
                         oriIns.ParentSymbol = symbolLink;
                         block.InstructionMapping.Add(ins.Count, oriIns);
                     }
 #endif
+                    if (sources != null && sources[i] != null)
+                        block.InstructionMapping.Add(ins.Count, new RegisterVMSymbol { Instruction = sources[i] });
                     ins.Add(opcode);
                 }
             }

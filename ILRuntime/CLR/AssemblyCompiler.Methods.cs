@@ -13,13 +13,15 @@ namespace ILRuntime
     {
         internal static void BuildMethods(PrecompiledAssembly output, IEnumerable<TypePatchInfo> owners,
             HashSet<MemberReference> internalRefs, Dictionary<FieldDefinition, int> fieldIndices,
-            Func<FieldReference, FieldReferencePatchInfo> patchData, ReferenceTable<MethodReferencePatchInfo> methods)
+            Func<FieldReference, FieldReferencePatchInfo> patchData, ReferenceTable<MethodReferencePatchInfo> methods,
+            Runtime.Enviorment.AppDomain layoutDomain = null)
         {
             bool pool = output.HasDefinitionMetadata;
             using var types = new ReferenceTable<TypeReferencePatchInfo>(pool, (w, x) => x.WriteToStream(w));
             using var fields = new ReferenceTable<FieldReferencePatchInfo>(pool, (w, x) => x.WriteToStream(w));
             using var strings = new ReferenceTable<string>(pool, (w, x) => w.Write(x));
             var tables = new List<int[]>();
+            var templates = new JITCompiler.TemplateSet(output, tables, layoutDomain);
             int TypeIndex(TypeReference type) => types.Add(TypeReferencePatchInfo.Create(type, internalRefs));
             int MethodIndex(MethodReference method) => methods.Add(MethodReferencePatchInfo.Create(method, internalRefs));
             foreach (var owner in owners)
@@ -112,7 +114,7 @@ namespace ILRuntime
                 }
                 try
                 {
-                    if (info.IsRegisterVM) JITCompiler.CompileTemplate(ref info, tables);
+                    if (info.IsRegisterVM) templates.Add(owner, m);
                     else CompileStack(ref info);
                 }
                 catch (Exception error)
@@ -130,6 +132,7 @@ namespace ILRuntime
                     });
 #endif
             }
+            templates.CompileAll();
             output.TypeReferences = types.ToArray();
             output.FieldReferences = fields.ToArray();
             output.StringReferences = strings.ToArray();

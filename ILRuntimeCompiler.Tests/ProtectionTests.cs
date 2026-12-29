@@ -31,6 +31,17 @@ static class ProtectionTests
     public static void CheckAssembly(string path, byte[] key)
     {
         CheckFile(path, key);
+#if ILRUNTIME_HARDENED
+        var opcodes = typeof(PrecompiledAssembly).Assembly.GetType("ILRuntime.Runtime.Intepreter.OpCodes.OpCodeREnum", true);
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+        var ids = opcodes.GetFields(flags).Where(f => f.IsLiteral && f.FieldType == typeof(int))
+            .Select(f => (int)f.GetRawConstantValue()).OrderBy(i => i).ToArray();
+        if (ids.Length == 0 || !ids.SequenceEqual(Enumerable.Range(0, ids.Length)))
+            throw new Exception("Hardened opcode IDs must be a dense permutation starting at zero");
+        var isDefined = opcodes.GetMethod("IsDefined", flags).CreateDelegate<Func<int, bool>>();
+        if (isDefined(-1) || !isDefined(0) || !isDefined(ids.Length - 1) || isDefined(ids.Length))
+            throw new Exception("Invalid opcode range check");
+#endif
         // A generic exception message alone does not prove that the original
         // diagnostic strings and index labels were removed from the loader IL.
         using var module = ILRuntime.Mono.Cecil.ModuleDefinition.ReadModule(typeof(PrecompiledAssembly).Assembly.Location);
