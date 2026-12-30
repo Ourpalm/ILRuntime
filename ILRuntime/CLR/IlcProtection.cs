@@ -213,6 +213,14 @@ namespace ILRuntime
                 (byte[])Resolve(ref record, false);
         }
 
+        // During module construction, before any templates are published.
+        // Do not keep a plaintext copy of the entire declaration block in the literal pool.
+        internal ArraySegment<byte> OpenDeclarations(int index)
+        {
+            var record = records[index];
+            return DecryptSection(data, record.Offset, record.Length);
+        }
+
         object Resolve(ref Record record, bool text)
         {
             bool taken = false;

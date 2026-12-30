@@ -1,4 +1,5 @@
 using System.Reflection;
+using ILRuntime.Metadata;
 using ILRuntime;
 using ILRuntime.Hybrid;
 using ILRuntime.Runtime;
@@ -54,7 +55,14 @@ if (args[0] == "--compare")
         else
         {
             if (args.Length == 4) runtime.SetAssemblyMetadataKey(File.ReadAllBytes(args[3]));
+            bool measure = Environment.GetEnvironmentVariable("ILR_MEASURE_LOAD") == "1";
+            long retained = measure ? GC.GetTotalMemory(true) : 0;
+            long start = GC.GetAllocatedBytesForCurrentThread();
+            var loadTimer = System.Diagnostics.Stopwatch.StartNew();
             runtime.LoadAssembly(file, precompiledAsm: true);
+            loadTimer.Stop();
+            if (measure)
+                Console.WriteLine($"Load {loadTimer.Elapsed.TotalMilliseconds:F2} ms, allocated {GC.GetAllocatedBytesForCurrentThread() - start}, retained {GC.GetTotalMemory(true) - retained}");
             file.Close();
             if (args.Length == 3)
             {
@@ -171,9 +179,14 @@ if (args[0] == "--execute")
         var secret = (ILRuntime.CLR.Method.ILMethod)runtime.GetType("Example.Data").GetMethod("Secret", 0);
         var template = secret.GetType().GetProperty("Template", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(secret);
         Check(template != null, "Missing template");
-        var bindings = (object[])template.GetType().GetField("Bindings", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(template);
+        const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+        var bindings = template.GetType().GetField("Bindings", hidden);
+        Check(bindings.GetValue(template) == null, "Unused method already bound");
+        // Inspect the shared pool through NameOfField, which has already executed.
+        var used = runtime.GetType("Example.Child").GetMethod("NameOfField", 0);
+        var usedTemplate = used.GetType().GetProperty("Template", hidden).GetValue(used);
         var poolType = typeof(PrecompiledAssembly).Assembly.GetType("ILRuntime.IlcProtection", true);
-        var pool = key == null ? null : bindings.Single(poolType.IsInstanceOfType);
+        var pool = key == null ? null : ((object[])bindings.GetValue(usedTemplate)).Single(poolType.IsInstanceOfType);
         string CachedSecret()
         {
             const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
@@ -183,7 +196,10 @@ if (args[0] == "--execute")
         }
         Check(pool == null || CachedSecret() == null, "Premature literal decryption");
         Check((string)Data("Secret") == "uninvoked-literal-7ac8", "Lazy string");
+        var bound = (object[])bindings.GetValue(template);
+        Check(bound != null && (pool == null || bound.Contains(pool)), "Missing lazy bindings");
         Check(pool == null || ReferenceEquals(CachedSecret(), Data("Secret")), "Uncached literal");
+        Check(ReferenceEquals(bound, bindings.GetValue(template)), "Bindings replaced");
         if (pool != null) ProtectionTests.CheckPool(poolType, key, runtime);
         if (args.Length == 4)
         {
@@ -248,7 +264,8 @@ void Reject(int offset, byte value)
     catch (InvalidDataException) { }
 }
 Reject(Section(0), 1); // string pool is still empty
-Reject(Section(1) + 4, 1); // no previous type
+Reject(Section(1) + 7, 0x7f); // definition ID outside this file
+Check(bytes.AsSpan(Section(6), Section(7) - Section(6)).IndexOf("This program cannot be run in DOS mode."u8) < 0, "Embedded DOS stub");
 var invalidOperand = (byte[])bytes.Clone();
 int firstOp = Section(7) + (mode == 0 ? 4 : 6);
 invalidOperand[firstOp + 1] |= 4;
@@ -278,18 +295,16 @@ var invalidSwitch = (byte[])bytes.Clone();
 // Directory entry 5 points at the jump table count, length, then target PCs.
 int jumpTables = BitConverter.ToInt32(bytes, 16 + 5 * 20 + 4);
 BitConverter.GetBytes(int.MaxValue).CopyTo(invalidSwitch, jumpTables + 8);
-#if DEBUG
 try { Read(invalidSwitch); throw new Exception("Invalid switch target accepted"); }
 catch (InvalidDataException error) { ProtectionTests.CheckDiagnostic(error, "switch target"); }
-#else
-// Release readers skip the full pass. Never execute the malformed test image.
-var malformed = Read(invalidSwitch);
+// Corrupt an independent in-memory copy to exercise the writer after read validation.
+var malformed = Read(bytes);
+malformed.JumpTables[0][0] = int.MaxValue;
 using (var sink = new BinaryWriter(Stream.Null))
 {
     try { malformed.WriteToStream(sink); throw new Exception("Invalid switch target written"); }
     catch (InvalidDataException error) { ProtectionTests.CheckDiagnostic(error, "switch target"); }
 }
-#endif
 Check(child.Interfaces.Single().Name == "Example.IValue", "Missing interface");
 Check(assembly.Types.Single(t => t.Name == "Child+Nested`1").Fields.Single().FieldType.IsGenericParameter, "Nested generic");
 Check(child.Methods.Single(m => m.Name == "Identity").GenericParameters.Length == 1, "Generic method");

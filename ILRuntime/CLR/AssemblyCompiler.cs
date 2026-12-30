@@ -1,4 +1,5 @@
 #if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
+using ILRuntime.Metadata;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -30,7 +31,7 @@ namespace ILRuntime
             output.Mode = (byte)(register ? 1 : 0);
 #endif
             if (debug) output.DebugSymbols = new EmbeddedSymbols();
-            var members = new HashSet<MemberReference>();
+            var members = new DefinitionSet();
             var fieldIds = new Dictionary<FieldDefinition, int>();
             var definitions = module.GetTypes().Where(t => t.Name != "<Module>" || t.HasMethods || t.HasFields).ToArray();
             foreach (var type in definitions)
@@ -120,7 +121,7 @@ namespace ILRuntime
 #endif
             output.MethodReferences = methods.ToArray();
             if (debug) output.DebugSymbols.Encode(output);
-            output.BuildMetadata(module);
+            output.declarations = DeclarationWriter.Encode(module, definitions, members);
             return output;
         }
 

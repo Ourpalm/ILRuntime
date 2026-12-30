@@ -1,4 +1,5 @@
 using System;
+using ILRuntime.Metadata;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -164,6 +165,7 @@ namespace ILRuntime.Runtime.Enviorment
         internal List<ModuleDefinition> LoadedModules { get { return loadedModules; } }
         // Cecil already requires the backing stream to remain readable for deferred bodies.
         internal readonly Dictionary<Guid, Stream> DebugModuleStreams = new Dictionary<Guid, Stream>();
+        internal readonly Dictionary<Guid, Func<byte[]>> DebugDeclarations = new Dictionary<Guid, Func<byte[]>>();
         internal readonly Dictionary<string, ILMethod> DebugSnippets = new Dictionary<string, ILMethod>();
 
         public int DefaultJITFlags { get { return defaultJITFlags; } }

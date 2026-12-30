@@ -1,4 +1,5 @@
 using ILRuntime.CLR.Method;
+using ILRuntime.Metadata;
 using ILRuntime.CLR.TypeSystem;
 using ILRuntime.Mono.Cecil;
 using ILRuntime.Runtime.Intepreter;

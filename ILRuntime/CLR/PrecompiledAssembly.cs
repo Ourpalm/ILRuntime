@@ -1,4 +1,5 @@
 using System;
+using ILRuntime.Metadata;
 using System.IO;
 using System.Text;
 using ILRuntime.Runtime.Intepreter.OpCodes;
@@ -70,6 +71,13 @@ namespace ILRuntime
         enum FileKind : byte { Assembly, Patch, PooledAssembly }
 
 #if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
+        static bool WriteInline(BinaryWriter writer, int definitionId)
+        {
+            if (!(writer is PooledMetadataWriter)) return true;
+            writer.Write(definitionId);
+            return definitionId == 0;
+        }
+
         static void WriteTable<T>(BinaryWriter writer, T[] items, Action<T> write)
         {
             writer.Write(items.Length);
@@ -146,9 +154,15 @@ namespace ILRuntime
                 data.Position = end;
             }
             Emit(Section.Identity, () => w.Write(Name));
-            Emit(Section.Types, () => WriteTable(w, TypeReferences, x => x.WriteToStream(w)));
-            Emit(Section.Methods, () => WriteTable(w, MethodReferences, x => x.WriteToStream(w)));
-            Emit(Section.Fields, () => WriteTable(w, FieldReferences, x => x.WriteToStream(w)));
+            Emit(Section.Types, () => WriteTable(w, TypeReferences, x => {
+                if (WriteInline(w, x.Wrapper == 0 ? x.DefinitionId : 0)) x.WriteToStream(w);
+            }));
+            Emit(Section.Methods, () => WriteTable(w, MethodReferences, x => {
+                if (WriteInline(w, x.DefinitionId)) x.WriteToStream(w);
+            }));
+            Emit(Section.Fields, () => WriteTable(w, FieldReferences, x => {
+                if (WriteInline(w, x.DefinitionId)) x.WriteToStream(w);
+            }));
             Emit(Section.Strings, () =>
             {
                 if (protection == null) WriteTable(w, StringReferences, w.Write);
@@ -162,9 +176,10 @@ namespace ILRuntime
                 WriteTable(w, Types, x => x.WriteToStream(w, bodies));
                 if (HasDefinitionMetadata)
                     foreach (var type in Types) type.WriteMetadata(w);
-                if (UsesMetadataPools && Metadata != null)
+                if (UsesMetadataPools)
                 {
-                    WriteMetadataImage(w, protection);
+                    if (protection != null) protection.WriteRecord(w, Declarations);
+                    else { w.Write(Declarations.Length); w.Write(Declarations); }
                 }
             });
             Emit(Section.Instructions, () => code.WriteTo(data));
@@ -363,9 +378,19 @@ namespace ILRuntime
             result.UsesMetadataPools = pools != null;
             result.Mode = mode;
             result.Name = Read(Section.Identity, r => r.ReadString());
-            result.TypeReferences = Read(Section.Types, r => ReadTable(r, TypeReferencePatchInfo.FromStream));
-            result.MethodReferences = Read(Section.Methods, r => ReadTable(r, MethodReferencePatchInfo.FromStream));
-            result.FieldReferences = Read(Section.Fields, r => ReadTable(r, FieldReferencePatchInfo.FromStream));
+            int DefinitionId(BinaryReader r) => pools == null ? 0 : r.ReadInt32();
+            result.TypeReferences = Read(Section.Types, r => ReadTable(r, input => {
+                int id = DefinitionId(input);
+                return id == 0 ? TypeReferencePatchInfo.FromStream(input) : new TypeReferencePatchInfo { DefinitionId = id };
+            }));
+            result.MethodReferences = Read(Section.Methods, r => ReadTable(r, input => {
+                int id = DefinitionId(input);
+                return id == 0 ? MethodReferencePatchInfo.FromStream(input) : new MethodReferencePatchInfo { DefinitionId = id };
+            }));
+            result.FieldReferences = Read(Section.Fields, r => ReadTable(r, input => {
+                int id = DefinitionId(input);
+                return id == 0 ? FieldReferencePatchInfo.FromStream(input) : new FieldReferencePatchInfo { DefinitionId = id };
+            }));
             if (protection == null) result.StringReferences = Read(Section.Strings, r => ReadTable(r, x => x.ReadString()));
             else
             {
@@ -381,20 +406,15 @@ namespace ILRuntime
                 result.HasDefinitionMetadata = true;
                 foreach (var type in result.Types) type.ReadMetadata(defs);
             }
-            // Older StackVM files ended after the definition table. Preserve their
-            // serialization round trip, but CreateModule requires a metadata image.
-            bool legacyStack = mode == 0 && !debug && defs.BaseStream.Position == defs.BaseStream.Length;
-            if (pools != null && !legacyStack)
+            if (pools != null)
             {
-                if (protection != null) result.heaps = ExternalHeaps.Read(defs, protection);
-                int length = Count(defs);
-                result.Metadata = defs.ReadBytes(length);
-                if (length == 0 || result.Metadata.Length != length)
-#if DEBUG
-                    throw new InvalidDataException("Invalid metadata image");
-#else
-                    throw new InvalidDataException();
-#endif
+                DefinitionSet.Link(result);
+                if (protection != null)
+                {
+                    result.declarationPool = protection;
+                    result.declarationId = protection.ReadRecord(defs);
+                }
+                else result.declarations = defs.ReadBytes(Count(defs));
             }
             Finish(defs);
             Finish(code);
@@ -427,10 +447,10 @@ namespace ILRuntime
                 Finish(extension);
             }
 #if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
-#if DEBUG
-            // WriteToStream validates every build. Only debug readers repeat the full pass.
+            // Lazy binding must not postpone malformed operand errors until first use.
             result.Validate();
-#endif
+#else
+            if (!patch) result.CheckBindingIndices();
 #endif
             return result;
         }

@@ -145,7 +145,8 @@ static class ProtectionTests
             .SelectMany(m => m.Body.Instructions)
             .Where(i => i.OpCode.Code == ILRuntime.Mono.Cecil.Cil.Code.Ldstr)
             .Select(i => (string)i.Operand).ToHashSet();
-        foreach (var text in new[] { "Invalid ILRN section offset", "switch target", "Invalid token manifest in " })
+        if (literals.Contains("Invalid token manifest in ")) throw new Exception("Legacy token manifest reader retained");
+        foreach (var text in new[] { "Invalid ILRN section offset", "switch target" })
         {
 #if DEBUG
 #if ILRUNTIME_HARDENED && ILRUNTIME_PRECOMPILED_ONLY

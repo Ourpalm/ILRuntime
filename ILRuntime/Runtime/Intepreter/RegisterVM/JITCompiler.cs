@@ -1395,7 +1395,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         if (symbolic != null)
                         {
                             var target = (MethodReference)token;
-                            if (symbolic.References[ins].Kind == Hybrid.NeoRelocation.Constructor ||
+                            if (symbolic.References[ins].Kind == Metadata.NeoRelocation.Constructor ||
                                 target.Name == ".ctor" && target.Parameters.Count == 0 &&
                                 (target.DeclaringType.FullName == "System.Object" || target.DeclaringType.FullName == "System.Attribute"))
                             {

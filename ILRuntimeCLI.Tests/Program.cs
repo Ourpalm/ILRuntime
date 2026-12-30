@@ -132,6 +132,36 @@ finally
 }
 
 var domain = new ILRuntime.Runtime.Enviorment.AppDomain();
+if (args is ["--ilc", var inputPath])
+{
+    using (var input = File.OpenRead(inputPath)) domain.LoadAssembly(input, precompiledAsm: true);
+    var failure = domain.DebugService.StartDebugService(port, false);
+    if (failure != null) throw new Exception(failure);
+    try
+    {
+        var verify = Task.Run(() =>
+        {
+            Run("attach", endpoint);
+            try
+            {
+                var result = Evaluate(0, "eval", "Example.Child.Sum(3, 4)");
+                Expect(result, "engine", "lightweight");
+                Expect(result.GetProperty("data"), "value", "7");
+                Eval("return Example.Child.Sum(4, 5);", "9");
+                Exec("return Example.Child.Sum(5, 6);", "11");
+            }
+            finally { Run("detach", "--all"); }
+        });
+        while (!verify.IsCompleted)
+        {
+            domain.DebugService.ProcessCommands();
+            Thread.Sleep(10);
+        }
+        verify.GetAwaiter().GetResult();
+    }
+    finally { domain.DebugService.StopDebugService(); domain.Dispose(); }
+    return;
+}
 AppDomain.CurrentDomain.SetData("lists", new object[] { new FaultList(true), new FaultList(false), null });
 var generated = System.Reflection.Emit.AssemblyBuilder.DefineDynamicAssembly(
     new System.Reflection.AssemblyName("CliNoImage"), System.Reflection.Emit.AssemblyBuilderAccess.Run);

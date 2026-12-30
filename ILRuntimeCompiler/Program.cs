@@ -98,6 +98,14 @@ try
     {
         // Cecil-generated modules can reference the running core library directly.
         if (reference.FullName == typeof(object).Assembly.FullName) continue;
+        // Unity builds ILRuntime with a different version. Bind to the compiler's
+        // runtime through the CLR binder so version compatibility is checked.
+        if (reference.Name == typeof(AssemblyCompiler).Assembly.GetName().Name)
+        {
+            System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyName(
+                new System.Reflection.AssemblyName(reference.FullName));
+            continue;
+        }
         var dependency = resolver.Resolve(reference);
         System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(
             Path.GetFullPath(dependency.MainModule.FileName));

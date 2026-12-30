@@ -1,4 +1,5 @@
 #if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
+using ILRuntime.Metadata;
 using ILRuntime.CLR.Method;
 using ILRuntime.CLR.TypeSystem;
 using ILRuntime.Mono.Cecil;

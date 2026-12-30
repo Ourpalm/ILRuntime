@@ -4,6 +4,12 @@ using System.IO;
 
 namespace ILRuntime
 {
+    // Generic slot names are declaration data, not part of a use-site signature.
+    internal sealed class ReferenceKeyWriter : BinaryWriter
+    {
+        internal ReferenceKeyWriter(Stream stream) : base(stream) { }
+    }
+
     // Use the unpooled wire representation as the key. This includes generic
     // arguments, indirection, internal flags and field IDs, not just names.
     internal sealed class ReferenceTable<T> : IDisposable
@@ -31,7 +37,7 @@ namespace ILRuntime
         {
             this.deduplicate = deduplicate;
             this.encode = encode;
-            writer = new BinaryWriter(buffer);
+            writer = new ReferenceKeyWriter(buffer);
         }
 
         internal int Count => items.Count;

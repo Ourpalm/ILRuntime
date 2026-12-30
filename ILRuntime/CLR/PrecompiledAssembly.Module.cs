@@ -1,4 +1,5 @@
 using System;
+using ILRuntime.Metadata;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -11,149 +12,111 @@ namespace ILRuntime
 {
     public partial class PrecompiledAssembly
     {
-        internal byte[] Metadata { get; private set; }
-        internal readonly Dictionary<MethodDefinition, Dictionary<(NeoRelocation, int), MemberReference>> Tokens =
-            new Dictionary<MethodDefinition, Dictionary<(NeoRelocation, int), MemberReference>>();
+        internal byte[] declarations;
+        IlcProtection declarationPool;
+        int declarationId;
+        byte[] Declarations => declarationPool == null ? declarations : declarationPool.GetBlob(declarationId);
 
-#if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
-        // Cecil encodes TypeSpec and MethodSpec relative to the declaring method.
-        // A token manifest per method preserves that context, including !n vs !!n.
-        internal void BuildMetadata(ModuleDefinition module)
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG && !ILRUNTIME_HARDENED
+        internal byte[] ExportDeclarations()
         {
-            var original = Types.SelectMany(t => t.Methods).Select(m => m.Definition)
-                .Where(m => m.HasBody).ToDictionary(m => m, m => m.Body);
-            try
-            {
-                foreach (var info in Types.SelectMany(t => t.Methods))
-                {
-                    var method = info.Definition;
-                    if (!method.HasBody) continue;
-                    var source = original[method];
-                    var body = new MethodBody(method) { InitLocals = source.InitLocals };
-                    foreach (var local in source.Variables) body.Variables.Add(new VariableDefinition(local.VariableType));
-                    var il = body.GetILProcessor();
-                    void Record(MemberReference token)
-                    {
-                        switch (token)
-                        {
-                            case TypeReference t: il.Emit(OpCodes.Ldtoken, t); break;
-                            case MethodReference m: il.Emit(OpCodes.Ldtoken, m); break;
-                            case FieldReference f: il.Emit(OpCodes.Ldtoken, f); break;
-                            default:
-#if DEBUG
-                                throw new InvalidDataException(method.FullName);
-#else
-                                throw new InvalidDataException();
+            using var data = new MemoryStream();
+            using var w = new PooledMetadataWriter(data, null);
+            w.Write(Magic);
+            w.Write(Name);
+            WriteTable(w, MethodReferences, m => m.WriteToStream(w));
+            WriteTable(w, Types, t => t.WriteToStream(w, null));
+            foreach (var type in Types) type.WriteMetadata(w);
+            w.Write(Declarations);
+            return data.ToArray();
+        }
 #endif
-                        }
-                        il.Emit(OpCodes.Pop);
-                    }
-                    if (!info.IsRegisterVM)
-                    {
-                        foreach (var ins in source.Instructions)
-                            if (ins.Operand is MemberReference member) Record(member);
-                    }
-                    else for (int i = 0; i < info.Relocations.Length; i++)
-                    {
-                        var fix = info.Relocations[i];
-                        if (fix.Kind == NeoRelocation.Type || fix.Kind == NeoRelocation.Method || fix.Kind == NeoRelocation.Field)
-                            Record(Tokens[method][(fix.Kind, fix.Index)]);
-                        var op = info.CodeBodyRegister[i];
-                        if (op.Code == OpCodeREnum.Callvirt && op.Operand4 != 0)
-                            Record(Tokens[method][(NeoRelocation.Type, op.Operand4 - 1)]);
-                    }
-                    foreach (var handler in source.ExceptionHandlers)
-                        if (handler.CatchType != null) Record(handler.CatchType);
-                    il.Emit(OpCodes.Ldnull);
-                    il.Emit(OpCodes.Throw);
-                    method.Body = body;
-                }
-                using var stream = new MemoryStream();
-                module.Write(stream);
-                Metadata = stream.ToArray();
-            }
-            finally
-            {
-                foreach (var pair in original) pair.Key.Body = pair.Value;
-                Tokens.Clear();
-            }
+
+#if !ILRUNTIME_HARDENED
+        public static ModuleDefinition ReadDebugDeclarations(Stream data)
+        {
+            using var r = new PooledMetadataReader(data, new MetadataPools(), null);
+            if (r.ReadUInt32() != Magic) throw new InvalidDataException();
+            var a = new PrecompiledAssembly { Name = r.ReadString() };
+            a.MethodReferences = ReadTable(r, MethodReferencePatchInfo.FromStream);
+            a.Types = ReadTable(r, input => TypePatchInfo.FromStream(input, null));
+            foreach (var t in a.Types) t.ReadMetadata(r);
+            using var declarationsReader = new PooledMetadataReader(data, new MetadataPools(), null);
+            return new ModuleBuilder(a, declarationsReader, null).Build();
         }
 #endif
 
         internal ModuleDefinition CreateModule(IAssemblyResolver resolver, Dictionary<TypeDefinition, NeoPatchBody[]> templates)
         {
-            if (!UsesMetadataPools || Metadata == null)
-#if DEBUG
-                throw new NotSupportedException("Missing runtime metadata. Recompile the assembly with the current compiler.");
-#else
-                throw new NotSupportedException();
-#endif
-            var parameters = new ReaderParameters { AssemblyResolver = resolver };
-            if (heaps != null)
+            if (!UsesMetadataPools) throw new NotSupportedException();
+            var bytes = declarationPool == null ? new ArraySegment<byte>(declarations)
+                : declarationPool.OpenDeclarations(declarationId);
+            ModuleBuilder builder;
+            ModuleDefinition module;
+            try
             {
-                parameters.ReadMetadataString = heaps.Name;
-                parameters.ReadMetadataBlob = heaps.Blob;
+                using var stream = new MemoryStream(bytes.Array, bytes.Offset, bytes.Count, false);
+                using var input = new PooledMetadataReader(stream, new MetadataPools(), null);
+                builder = new ModuleBuilder(this, input, resolver);
+                module = builder.Build();
             }
-            var module = ModuleDefinition.ReadModule(new MemoryStream(Metadata, false), parameters);
-            var definitions = module.GetTypes().Where(t => t.Name != "<Module>" || t.HasMethods || t.HasFields).ToArray();
-            if (module.Assembly.Name.FullName != Name || definitions.Length != Types.Length)
-#if DEBUG
-                throw new InvalidDataException("ILC assembly identity mismatch");
-#else
-                throw new InvalidDataException();
-#endif
-            int methodId = 0;
+            finally
+            {
+                if (declarationPool != null) System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes.AsSpan());
+            }
             for (int i = 0; i < Types.Length; i++)
             {
-                var type = definitions[i];
-                var info = Types[i];
-                type.GetTypeNames(out var ns, out var name);
-                if (name != info.Name || ns != info.Namespace || type.Methods.Count != info.Methods.Length ||
-                    type.Fields.Count != info.Fields.Length || type.Attributes != info.Attributes)
-#if DEBUG
-                    throw new InvalidDataException(type.FullName);
-#else
-                    throw new InvalidDataException();
-#endif
-                for (int j = 0; j < type.Fields.Count; j++)
-                {
-                    var field = type.Fields[j];
-                    var data = info.Fields[j];
-                    if (field.Name != data.Name || field.Attributes != data.Attributes)
-#if DEBUG
-                        throw new InvalidDataException(field.FullName);
-#else
-                        throw new InvalidDataException();
-#endif
-                    if (field.IsStatic != data.IsStatic || field.InitialValue.Length != (data.InitialValues?.Length ?? 0))
-#if DEBUG
-                        throw new InvalidDataException(field.FullName);
-#else
-                        throw new InvalidDataException();
-#endif
-                    if (data.InitialValues != null && data.InitialValues.Length != 0)
-                    {
-                        if (!field.InitialValue.SequenceEqual(data.InitialValues))
-#if DEBUG
-                            throw new InvalidDataException(field.FullName);
-#else
-                            throw new InvalidDataException();
-#endif
-                        field.InitialValue = data.InitialValues;
-                    }
-                }
-                if (!type.HasMethods) continue;
+                var type = builder.Types[i];
                 var bodies = new NeoPatchBody[type.Methods.Count];
-                for (int j = 0; j < bodies.Length; j++, methodId++)
-                    bodies[j] = Attach(type.Methods[j], info.Methods[j], methodId);
+                for (int j = 0; j < bodies.Length; j++)
+                    bodies[j] = Attach(type.Methods[j], Types[i].Methods[j], builder);
                 templates.Add(type, bodies);
+            }
+            // Only the debug exporter needs the declaration records after linking.
+            if (DebugSymbols == null)
+            {
+                declarations = null;
+                Types = null;
             }
             return module;
         }
 
-        NeoPatchBody Attach(MethodDefinition method, MethodPatchInfo info, int methodId)
+#if ILRUNTIME_HARDENED && ILRUNTIME_PRECOMPILED_ONLY
+        // AOT omits the compiler's full validator. Check the indices that would
+        // otherwise only be dereferenced when a cold method is first invoked.
+        void CheckBindingIndices()
         {
-            if (DebugSymbols != null && method.MetadataToken.RID != methodId + 1) throw new InvalidDataException();
+            foreach (var t in Types)
+            foreach (var m in t.Methods)
+            {
+                if (!m.IsRegisterVM) throw new InvalidDataException();
+                foreach (var h in m.ExceptionHandlers)
+                    if (h.CatchTypeIndex < -1 || h.CatchTypeIndex >= TypeReferences.Length) throw new InvalidDataException();
+                for (int i = 0; i < m.Relocations.Length; i++)
+                {
+                    var fix = m.Relocations[i];
+                    if (fix.Kind == NeoRelocation.Registers) continue;
+                    int count = fix.Kind switch {
+                        NeoRelocation.Local => m.LocalVariables.Length,
+                        NeoRelocation.Catch => m.ExceptionHandlers.Length,
+                        NeoRelocation.Switch => JumpTables.Length,
+                        NeoRelocation.String => StringCount,
+                        NeoRelocation.Method => MethodReferences.Length,
+                        NeoRelocation.Type => TypeReferences.Length,
+                        NeoRelocation.Field => FieldReferences.Length,
+                        _ => throw new InvalidDataException()
+                    };
+                    if ((uint)fix.Index >= count) throw new InvalidDataException();
+                    var op = m.CodeBodyRegister[i];
+                    if (op.Code == OpCodeREnum.Callvirt && (uint)op.Operand4 > TypeReferences.Length)
+                        throw new InvalidDataException();
+                }
+            }
+        }
+#endif
+
+        NeoPatchBody Attach(MethodDefinition method, MethodPatchInfo info, ModuleBuilder builder)
+        {
             if (method.Name != info.Name || method.Attributes != info.Attributes || method.IsStatic != info.IsStatic ||
                 method.Parameters.Count != info.Parameters.Length || method.GenericParameters.Count != info.GenericParameters.Length ||
                 method.HasBody != ((info.IsRegisterVM ? info.CodeBodyRegister.Length : info.CodeBody.Length) != 0))
@@ -170,19 +133,17 @@ namespace ILRuntime
 #else
                 throw new InvalidDataException();
 #endif
-            int cursor = 0;
-            T Next<T>() where T : MemberReference
-            {
-                if (cursor + 2 > body.Instructions.Count || body.Instructions[cursor].OpCode.Code != Code.Ldtoken ||
-                    !(body.Instructions[cursor].Operand is T value) || body.Instructions[cursor + 1].OpCode.Code != Code.Pop)
-#if DEBUG
-                    throw new InvalidDataException("Invalid token manifest in " + method.FullName);
-#else
-                    throw new InvalidDataException();
-#endif
-                cursor += 2;
-                return value;
-            }
+            return new NeoPatchBody { Info = info, Pending = builder, Owner = method };
+        }
+
+        internal void BindReferences(NeoPatchBody template, ModuleBuilder builder)
+        {
+            var method = template.Owner;
+            var info = template.Info;
+            var body = method.Body;
+            TypeReference TypeAt(int i) => builder.Type(TypeReferences[i], method.DeclaringType, method);
+            MethodReference MethodAt(int i) => builder.Method(MethodReferences[i], method.DeclaringType, method);
+            FieldReference FieldAt(int i) => builder.Field(FieldReferences[i], method);
             var tokens = new object[info.IsRegisterVM ? info.Relocations.Length : info.CodeBody.Length];
             var constraints = new TypeReference[tokens.Length];
             if (!info.IsRegisterVM)
@@ -196,17 +157,23 @@ namespace ILRuntime
                         case OpCodeEnum.Ldstr: tokens[i] = Literal(checked((int)op.TokenLong)); break;
                         case OpCodeEnum.Call: case OpCodeEnum.Callvirt: case OpCodeEnum.Newobj:
                         case OpCodeEnum.Ldftn: case OpCodeEnum.Ldvirtftn:
-                            tokens[i] = Next<MethodReference>(); break;
+                            tokens[i] = MethodAt(op.TokenInteger - 1); break;
                         case OpCodeEnum.Ldfld: case OpCodeEnum.Stfld: case OpCodeEnum.Ldflda:
                         case OpCodeEnum.Ldsfld: case OpCodeEnum.Stsfld: case OpCodeEnum.Ldsflda:
-                            tokens[i] = Next<FieldReference>(); break;
-                        case OpCodeEnum.Ldtoken: tokens[i] = Next<MemberReference>(); break;
+                            tokens[i] = FieldAt(checked((int)op.TokenLong)); break;
+                        case OpCodeEnum.Ldtoken:
+                            int index = checked((int)op.TokenLong);
+                            tokens[i] = op.TokenInteger switch {
+                                0 => FieldAt(index), 1 => TypeAt(index), 2 => MethodAt(index),
+                                _ => throw new InvalidDataException()
+                            };
+                            break;
                         case OpCodeEnum.Constrained: case OpCodeEnum.Box: case OpCodeEnum.Unbox:
                         case OpCodeEnum.Unbox_Any: case OpCodeEnum.Initobj: case OpCodeEnum.Isinst:
                         case OpCodeEnum.Newarr: case OpCodeEnum.Stobj: case OpCodeEnum.Ldobj:
                         case OpCodeEnum.Castclass: case OpCodeEnum.Cpobj: case OpCodeEnum.Sizeof:
                         case OpCodeEnum.Ldelem_Any: case OpCodeEnum.Stelem_Any: case OpCodeEnum.Ldelema:
-                            tokens[i] = Next<TypeReference>(); break;
+                            tokens[i] = TypeAt(op.TokenInteger); break;
                     }
                 }
             }
@@ -219,32 +186,12 @@ namespace ILRuntime
                     case NeoRelocation.Local: tokens[i] = body.Variables[fix.Index].VariableType; break;
                     case NeoRelocation.Switch: tokens[i] = JumpTables[fix.Index]; break;
                     case NeoRelocation.String: tokens[i] = Literal(fix.Index); break;
-                    case NeoRelocation.Type: tokens[i] = Next<TypeReference>(); break;
-                    case NeoRelocation.Field:
-                        var field = Next<FieldReference>();
-                        if (field.Name != FieldReferences[fix.Index].Name)
-#if DEBUG
-                            throw new InvalidDataException("Field reference mismatch in " + method.FullName);
-#else
-                            throw new InvalidDataException();
-#endif
-                        tokens[i] = field;
-                        break;
+                    case NeoRelocation.Type: tokens[i] = TypeAt(fix.Index); break;
+                    case NeoRelocation.Field: tokens[i] = FieldAt(fix.Index); break;
                     case NeoRelocation.Method:
-                        var target = Next<MethodReference>();
-                        var reference = MethodReferences[fix.Index];
-                        var declaration = reference.IsGenericInstance ? reference.GenericDefinition : reference;
-                        if (target.Name != declaration.Name || target.Parameters.Count != declaration.Parameters.Length ||
-                            target.IsGenericInstance != reference.IsGenericInstance || target.HasThis == declaration.IsStatic ||
-                            target.GetElementMethod().GenericParameters.Count != declaration.GenericArity)
-#if DEBUG
-                            throw new InvalidDataException("Method reference mismatch in " + method.FullName);
-#else
-                            throw new InvalidDataException();
-#endif
-                        tokens[i] = target;
+                        tokens[i] = MethodAt(fix.Index);
                         var op = info.CodeBodyRegister[i];
-                        if (op.Code == OpCodeREnum.Callvirt && op.Operand4 != 0) constraints[i] = Next<TypeReference>();
+                        if (op.Code == OpCodeREnum.Callvirt && op.Operand4 != 0) constraints[i] = TypeAt(op.Operand4 - 1);
                         break;
                     default:
 #if DEBUG
@@ -254,18 +201,10 @@ namespace ILRuntime
 #endif
                 }
             }
-            var catches = info.ExceptionHandlers.Select(h => h.CatchTypeIndex < 0 ? null : Next<TypeReference>()).ToArray();
-            if (cursor + 2 != body.Instructions.Count || body.Instructions[cursor].OpCode.Code != Code.Ldnull ||
-                body.Instructions[cursor + 1].OpCode.Code != Code.Throw)
-#if DEBUG
-                throw new InvalidDataException(method.FullName);
-#else
-                throw new InvalidDataException();
-#endif
-            body.Instructions.Clear();
-            return new NeoPatchBody {
-                Info = info, Bindings = tokens, Constraints = constraints, CatchTypes = catches
-            };
+            var catches = info.ExceptionHandlers.Select(h => h.CatchTypeIndex < 0 ? null : TypeAt(h.CatchTypeIndex)).ToArray();
+            template.Bindings = tokens;
+            template.Constraints = constraints;
+            template.CatchTypes = catches;
         }
 
     }
@@ -333,9 +272,9 @@ namespace ILRuntime.Runtime.Enviorment
                 throw new InvalidOperationException("Already loaded " + assembly.Name);
             var templates = new Dictionary<TypeDefinition, NeoPatchBody[]>();
             var module = assembly.CreateModule(new IlcResolver(loadedModules), templates);
-#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG && !ILRUNTIME_HARDENED
             if (assembly.DebugSymbols != null)
-                DebugModuleStreams.Add(module.Mvid, new MemoryStream(assembly.Metadata, false));
+                DebugDeclarations.Add(module.Mvid, assembly.ExportDeclarations);
 #endif
             module.AttributeEnumUnderlyingType = reference =>
             {

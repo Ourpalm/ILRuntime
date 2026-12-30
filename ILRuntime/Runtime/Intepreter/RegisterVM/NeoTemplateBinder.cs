@@ -1,4 +1,5 @@
 #if ENABLE_NEO_MODE
+using ILRuntime.Metadata;
 using System;
 using System.Collections.Generic;
 using System.IO;

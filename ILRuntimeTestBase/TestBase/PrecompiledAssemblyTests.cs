@@ -1,4 +1,5 @@
 using System;
+using ILRuntime.Metadata;
 using System.IO;
 using System.Linq;
 using HotfixAOT;

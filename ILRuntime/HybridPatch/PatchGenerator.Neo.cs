@@ -1,4 +1,5 @@
 #if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
+using ILRuntime.Metadata;
 #if ENABLE_NEO_MODE
 using System.Collections.Generic;
 using ILRuntime.Mono.Cecil;

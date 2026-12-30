@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using ILRuntime.Metadata;
 using System.IO;
 using System.Text;
 using ILRuntime.Hybrid;

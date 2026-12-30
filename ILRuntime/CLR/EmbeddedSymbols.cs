@@ -1,4 +1,5 @@
 using System;
+using ILRuntime.Metadata;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -15,6 +16,7 @@ namespace ILRuntime
     internal sealed class EmbeddedSymbols
     {
         internal byte[] Data;
+        internal IReadOnlyList<MethodDefinition> Definitions;
         readonly Dictionary<MethodDefinition, int> slots;
         readonly Dictionary<MethodDefinition, List<RegisterVMSymbol>> sources;
 
@@ -364,7 +366,7 @@ namespace ILRuntime
             {
                 var caller = frames[Get(r)];
                 caller.Instruction = caller.Method.Definition.Body.Instructions[Get(r)];
-                var target = (MethodDefinition)definition.Module.LookupToken(new MetadataToken(TokenType.Method, Get(r) + 1));
+                var target = Definitions[Get(r)];
                 frames[i].Method = (ILMethod)root.AppDomain.GetMethod(target, (CLR.TypeSystem.ILType)root.DeclearingType, root, out _);
                 frames[i].Method.EnsureSource();
                 frames[i].ParentSymbol = new RegisterVMSymbolLink { Value = caller, BaseRegisterIndex = Get(r) };

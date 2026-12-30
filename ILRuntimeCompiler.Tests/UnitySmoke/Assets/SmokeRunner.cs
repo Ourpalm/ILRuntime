@@ -35,7 +35,8 @@ public static class SmokeRunner
 
     static string CachedSecret(ILRuntime.Runtime.Enviorment.AppDomain domain)
     {
-        var method = (ILRuntime.CLR.Method.ILMethod)domain.GetType("Example.Data").GetMethod("Secret", 0);
+        // Read the pool from an executed method without forcing Secret to bind.
+        var method = (ILRuntime.CLR.Method.ILMethod)domain.GetType("Example.Child").GetMethod("NameOfField", 0);
         var template = method.GetType().GetProperty("Template", BindingFlags.NonPublic | BindingFlags.Instance)
             .GetValue(method) ?? throw new Exception("Missing template");
         var bindings = (object[])template.GetType().GetField("Bindings", BindingFlags.NonPublic | BindingFlags.Instance)
@@ -79,6 +80,7 @@ public static class SmokeRunner
             var reflected = domain.GetType("Example.Data").ReflectionType;
             var attr = (ObsoleteAttribute)reflected.GetCustomAttributes(typeof(ObsoleteAttribute), false)[0];
             if (attr.Message != "fixture attribute") throw new Exception("Metadata");
+            if ((string)domain.Invoke("Example.Child", "NameOfField", null) != "Number") throw new Exception("NameOfField");
             if (CachedSecret(domain) != null) throw new Exception("Premature literal decryption");
             if ((string)Call("Secret") != "uninvoked-literal-7ac8" ||
                 !ReferenceEquals(CachedSecret(domain), Call("Secret")))

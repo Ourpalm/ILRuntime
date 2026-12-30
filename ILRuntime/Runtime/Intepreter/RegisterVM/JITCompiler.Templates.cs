@@ -1,4 +1,5 @@
 using System;
+using ILRuntime.Metadata;
 using System.Collections.Generic;
 using System.Linq;
 using ILRuntime.CLR.TypeSystem;
@@ -117,9 +118,6 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         return false;
                 foreach (var source in body.Sources)
                     if (source != null) references[source] = body.References[source];
-                if (assembly.HasDefinitionMetadata)
-                    foreach (var token in assembly.Tokens[callee])
-                        assembly.Tokens[caller][token.Key] = token.Value;
                 var link = body.Debug == null ? null : new RegisterVMSymbolLink {
                     BaseRegisterIndex = start, Value = new RegisterVMSymbol { Instruction = call }
                 };

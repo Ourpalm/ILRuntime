@@ -1,7 +1,7 @@
 using System.IO;
 using ILRuntime.Mono.Cecil;
 
-namespace ILRuntime.Hybrid
+namespace ILRuntime.Metadata
 {
     internal enum NeoRelocation : byte
     {
@@ -28,6 +28,25 @@ namespace ILRuntime.Hybrid
 
     internal sealed class NeoPatchBody
     {
+        // Patch templates arrive bound. Full assemblies publish all three arrays
+        // together; instantiated methods still apply their own generic arguments.
+        internal volatile ModuleBuilder Pending;
+        internal MethodDefinition Owner;
+
+        internal void EnsureBound()
+        {
+            var builder = Pending;
+            if (builder == null) return;
+            // The module also owns the mutable cache of external Cecil references.
+            lock (builder)
+            {
+                if (Pending == null) return;
+                builder.Assembly.BindReferences(this, builder);
+                Owner = null;
+                Pending = null;
+            }
+        }
+
         internal MethodPatchInfo Info;
         internal object[] Bindings;
         internal TypeReference[] Constraints;

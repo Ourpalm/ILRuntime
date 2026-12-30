@@ -101,6 +101,8 @@ ilruntime-cli release --all --session 4
 
 `eval` 接受一个表达式或一条简单语句。表达式优先使用轻量求值器，数组、泛型、表达式 Lambda 等由 CLI 上的 Roslyn 编译。使用显式 `return 表达式;` 可直接走编译路径。多条语句、循环、语句块和局部函数请使用 `exec`。
 
+调试带符号的 ILC 时，DebugServer 按需发送自定义声明。CLI 在本地构建 Roslyn 编译引用并核对 MVID，无需开发机持有原始热更 DLL。轻量求值成功时不请求编译引用。
+
 `exec` 始终通过 Roslyn 编译，按 C# 顶层语句文件组织代码。可在开头写 `using`，在顶层写局部函数、循环和其他语句，在末尾定义类等类型。用 `return 表达式;` 返回结果，省略时返回 void。例如将以下内容保存为 `inspect.cs` 后执行 `ilruntime-cli exec --file inspect.cs`，结果为 12。
 
 ```csharp

@@ -138,6 +138,18 @@ sealed partial class Session
                 if (size == -1) { unavailable.Add(asm.id); continue; }
                 byte[] bytes = GC.AllocateUninitializedArray<byte>(size, pinned: true);
                 images.BaseStream.ReadExactly(bytes);
+                if (bytes.AsSpan().StartsWith("ILRN"u8))
+                {
+                    using var declaration = ILRuntime.PrecompiledAssembly.ReadDebugDeclarations(new MemoryStream(bytes, false));
+                    using var stream = new MemoryStream();
+                    declaration.Write(stream);
+                    stream.Position = 0;
+                    using var pe = new System.Reflection.PortableExecutable.PEReader(stream);
+                    var root = pe.GetMetadata();
+                    size = root.Length;
+                    bytes = GC.AllocateUninitializedArray<byte>(size, pinned: true);
+                    root.GetContent().CopyTo(bytes);
+                }
                 var module = ModuleMetadata.CreateFromMetadata(Marshal.UnsafeAddrOfPinnedArrayElement(bytes, 0),
                     size);
                 if (module.GetModuleVersionId() != Guid.ParseExact(asm.id, "N"))

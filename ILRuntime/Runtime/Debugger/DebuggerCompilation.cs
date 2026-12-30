@@ -87,6 +87,7 @@ namespace ILRuntime.Runtime.Debugger
                 identities.Add(module.Mvid, module.Assembly.Name.FullName);
                 metadata.Add(module.Mvid, () =>
                 {
+                    if (domain.DebugDeclarations.TryGetValue(module.Mvid, out var export)) return export();
                     if (!domain.DebugModuleStreams.TryGetValue(module.Mvid, out var stream) || !stream.CanRead || !stream.CanSeek)
                         return null;
                     return ReadMetadata(stream);

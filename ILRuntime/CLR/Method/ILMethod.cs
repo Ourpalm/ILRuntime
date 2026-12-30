@@ -1,4 +1,5 @@
 using System;
+using ILRuntime.Metadata;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -834,6 +835,7 @@ namespace ILRuntime.CLR.Method
                 localVarCnt = def.Body.Variables.Count;
                 if (Template is NeoPatchBody template)
                 {
+                    template.EnsureBound();
                     if (!template.Info.IsRegisterVM)
                     {
                         BindStackTemplate(template);

@@ -1,4 +1,5 @@
 using System;
+using ILRuntime.Metadata;
 using System.IO;
 using ILRuntime.Runtime.Intepreter.OpCodes;
 using ILRuntime.Runtime.Intepreter.RegisterVM;

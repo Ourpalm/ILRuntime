@@ -1,4 +1,5 @@
 #if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
+using ILRuntime.Metadata;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -105,14 +106,6 @@ namespace ILRuntime
                     FilterStart = e.FilterStart == null ? -1 : Address(e.FilterStart),
                     HandlerStart = Address(e.HandlerStart), HandlerEnd = Address(e.HandlerEnd)
                 }).ToArray();
-                if (pool && info.IsRegisterVM)
-                {
-                    var tokens = new Dictionary<(NeoRelocation, int), MemberReference>();
-                    for (int i = 0; i < instructions.Count; i++)
-                        if (instructions[i].Operand is MemberReference member)
-                            tokens[(info.Relocations[i].Kind, info.Relocations[i].Index)] = member;
-                    output.Tokens.Add(definition, tokens);
-                }
                 try
                 {
                     if (info.IsRegisterVM) templates.Add(owner, m);
