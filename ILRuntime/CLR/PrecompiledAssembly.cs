@@ -9,7 +9,7 @@ using ILRuntime.Hybrid;
 namespace ILRuntime
 {
     // Section offsets are relative to the ILRN header, even in an embedded stream.
-    public partial class PrecompiledAssembly
+    internal partial class PrecompiledAssembly
     {
         const uint Magic = 0x4e524c49;
         const ushort Version = 2;

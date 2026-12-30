@@ -18,7 +18,7 @@ using System.Text;
 
 namespace ILRuntime.Hybrid
 {
-    public sealed class AssemblyPatchInfo : PrecompiledAssembly
+    internal sealed class AssemblyPatchInfo : PrecompiledAssembly
     {
         public string BaseHash { get; internal set; }
 
@@ -35,7 +35,7 @@ namespace ILRuntime.Hybrid
         }
     }
 
-    public class AssemblyHashInfo
+    internal class AssemblyHashInfo
     {
 #if ENABLE_NEO_MODE
         const int AssemblyHashMagic = 0x4e484131;
@@ -156,7 +156,7 @@ namespace ILRuntime.Hybrid
         }
     }
 
-    public struct TypeHashInfo
+    internal struct TypeHashInfo
     {
         public TypeDefinition Definition { get; set; }
         public string Hash { get; set; }
@@ -339,7 +339,7 @@ namespace ILRuntime.Hybrid
         }
     }
 
-    public struct FieldHashInfo
+    internal struct FieldHashInfo
     {
         public FieldReference Definition { get; set; }
         public string Hash { get; set; }
@@ -366,7 +366,7 @@ namespace ILRuntime.Hybrid
         }
     }
 
-    public struct MethodHashInfo
+    internal struct MethodHashInfo
     {
         public int Index { get; set; }
         public MethodDefinition Definition { get; set; }

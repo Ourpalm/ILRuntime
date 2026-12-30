@@ -6,7 +6,7 @@ using ILRuntime.Mono.Cecil;
 
 namespace ILRuntime.Hybrid
 {
-    public partial class PatchGenerator
+    internal partial class PatchGenerator
     {
         void BuildNeoMethods(List<TypePatchInfo> owners, HashSet<MemberReference> internalRefs,
             Dictionary<FieldDefinition, int> fieldIndices)

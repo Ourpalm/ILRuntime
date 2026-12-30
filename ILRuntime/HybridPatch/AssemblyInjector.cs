@@ -16,7 +16,7 @@ using CecilExceptionHandlerType = ILRuntime.Mono.Cecil.Cil.ExceptionHandlerType;
 
 namespace ILRuntime.Hybrid
 {
-    public partial class AssemblyInjector
+    internal partial class AssemblyInjector
     {
         Stream srcAsm;
         ModuleDefinition module;

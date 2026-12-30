@@ -11,7 +11,7 @@ using ILRuntime.Runtime.Intepreter.RegisterVM;
 namespace ILRuntime
 {
     using Hybrid;
-    public static partial class AssemblyCompiler
+    internal static partial class AssemblyCompiler
     {
         internal static void BuildMethods(PrecompiledAssembly output, IEnumerable<TypePatchInfo> owners,
             HashSet<MemberReference> internalRefs, Dictionary<FieldDefinition, int> fieldIndices,

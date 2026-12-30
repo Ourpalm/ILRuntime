@@ -10,7 +10,7 @@ namespace ILRuntime
 {
     // Fixed prefix of a type's layout. Platform-dependent fields are laid out
     // in declaration order from the field signatures at binding time.
-    public sealed class PrecompiledTypeLayout
+    internal sealed class PrecompiledTypeLayout
     {
         public int PrimitiveBytes { get; }
         public int ReferenceCount { get; }
@@ -47,7 +47,7 @@ namespace ILRuntime
     }
 
 #if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
-    public partial class PrecompiledAssembly
+    internal partial class PrecompiledAssembly
     {
 #if DEBUG
         static void Index(long index, int length, string table)

@@ -4,6 +4,15 @@ using ILRuntime;
 using ILRuntime.Hybrid;
 using ILRuntime.Runtime;
 
+foreach (var type in typeof(AssemblyPatch).Assembly.GetExportedTypes())
+{
+    Check(type.Namespace != "ILRuntime.Metadata" &&
+          type != typeof(PrecompiledAssembly) && type != typeof(PrecompiledTypeLayout) &&
+          type != typeof(AssemblyPatchInfo) &&
+          !(type.Namespace == "ILRuntime.Hybrid" && type.Name.EndsWith("HashInfo", StringComparison.Ordinal)),
+          $"Runtime exposes metadata type {type.FullName}");
+}
+
 if (args[0] == "--launcher")
 {
     var launcher = new ILRuntime.Runtime.Enviorment.AppDomain();

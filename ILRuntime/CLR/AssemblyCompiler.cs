@@ -10,7 +10,7 @@ using VariableDefinition = ILRuntime.Mono.Cecil.Cil.VariableDefinition;
 
 namespace ILRuntime
 {
-    public static partial class AssemblyCompiler
+    internal static partial class AssemblyCompiler
     {
 #if ENABLE_NEO_MODE
         public static PrecompiledAssembly Compile(ModuleDefinition module) => Compile(module, false);

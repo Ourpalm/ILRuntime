@@ -621,7 +621,7 @@ namespace ILRuntime.Hybrid
         unsafe void ILRuntimeSetFieldValue(int fieldIdx, ILIntepreter intp, StackObject* esp, IList<object> mStack);
     }
 
-    public interface IPatchSettings
+    internal interface IPatchSettings
     {
         bool ShouldTypeIncludeInPatch(TypeDefinition type);
     }

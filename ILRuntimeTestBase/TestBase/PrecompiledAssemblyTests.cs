@@ -30,19 +30,20 @@ namespace ILRuntimeTest.TestBase
             assembly.WriteToStream(writer);
             return data.ToArray();
         }
-#endif
 
         static PrecompiledAssembly Read(byte[] bytes)
         {
             using var reader = new BinaryReader(new MemoryStream(bytes));
             return PrecompiledAssembly.FromStream(reader);
         }
+#endif
 
         static void Reject<T>(byte[] bytes, int offset) where T : Exception
         {
             var corrupted = (byte[])bytes.Clone();
             corrupted[offset] ^= 1;
-            try { Read(corrupted); }
+            using var stream = new MemoryStream(corrupted);
+            try { AssemblyPatch.LoadFromStream(stream); }
             catch (T) { return; }
             throw new Exception("Accepted corrupt ILRN data at offset " + offset);
         }

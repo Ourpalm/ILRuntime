@@ -7,7 +7,7 @@ using System.Linq;
 
 namespace ILRuntime.Hybrid
 {
-    public partial class AssemblyInjector
+    internal partial class AssemblyInjector
     {
         internal const string NeoExtraGetter = "___@GetExtraFields";
 

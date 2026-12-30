@@ -17,7 +17,7 @@ using System.Text;
 
 namespace ILRuntime.Metadata
 {
-    public class TypePatchInfo
+    internal class TypePatchInfo
     {
         internal TypeDefinition Definition { get; set; }
 
@@ -180,7 +180,7 @@ namespace ILRuntime.Metadata
             return info;
         }
     }
-    public struct FieldPatchInfo
+    internal struct FieldPatchInfo
     {
         internal FieldDefinition Definition { get; set; }
         public FieldAttributes Attributes { get; internal set; }
@@ -219,7 +219,7 @@ namespace ILRuntime.Metadata
         }
     }
 
-    public struct FieldReferencePatchInfo
+    internal struct FieldReferencePatchInfo
     {
         internal int DefinitionId;
         public TypeReferencePatchInfo DeclaringType { get; internal set; }
@@ -266,7 +266,7 @@ namespace ILRuntime.Metadata
         }
     }
 
-    public class MethodReferencePatchInfo
+    internal class MethodReferencePatchInfo
     {
         internal int DefinitionId;
         public TypeReferencePatchInfo ReturnType { get; internal set; }
@@ -426,7 +426,7 @@ namespace ILRuntime.Metadata
         }
     }
 
-    public struct ExceptionHandlerPatchInfo
+    internal struct ExceptionHandlerPatchInfo
     {
         public byte HandlerType { get; internal set; }
         public int TryStart { get; internal set; }
@@ -470,7 +470,7 @@ namespace ILRuntime.Metadata
         }
     }
 
-    public struct MethodPatchInfo
+    internal struct MethodPatchInfo
     {
         internal MethodDefinition Definition { get; set; }
         public MethodAttributes Attributes { get; internal set; }
@@ -663,7 +663,7 @@ namespace ILRuntime.Metadata
         }
     }
 
-    public class TypeReferencePatchInfo
+    internal class TypeReferencePatchInfo
     {
         internal int DefinitionId;
         internal bool ValueType;

@@ -41,7 +41,7 @@ public static class SmokeRunner
             .GetValue(method) ?? throw new Exception("Missing template");
         var bindings = (object[])template.GetType().GetField("Bindings", BindingFlags.NonPublic | BindingFlags.Instance)
             .GetValue(template);
-        var poolType = typeof(ILRuntime.PrecompiledAssembly).Assembly.GetType("ILRuntime.IlcProtection", true);
+        var poolType = typeof(AssemblyPatch).Assembly.GetType("ILRuntime.IlcProtection", true);
         var pool = Array.Find(bindings, poolType.IsInstanceOfType)
             ?? throw new Exception("Missing encrypted literal");
         const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;

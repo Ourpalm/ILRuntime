@@ -12,7 +12,7 @@ using System.Text;
 
 namespace ILRuntime.Hybrid
 { 
-    public partial class PatchGenerator
+    internal partial class PatchGenerator
     {
         AssemblyHashInfo asmInfo;
         AssemblyHashInfo patchAsmInfo;

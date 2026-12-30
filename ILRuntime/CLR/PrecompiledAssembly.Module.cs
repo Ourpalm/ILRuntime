@@ -10,7 +10,7 @@ using ILRuntime.Runtime.Intepreter.OpCodes;
 
 namespace ILRuntime
 {
-    public partial class PrecompiledAssembly
+    internal partial class PrecompiledAssembly
     {
         internal byte[] declarations;
         IlcProtection declarationPool;
