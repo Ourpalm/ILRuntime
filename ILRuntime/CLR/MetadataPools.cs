@@ -19,11 +19,11 @@ namespace ILRuntime
 
     internal readonly struct MetadataName
     {
-        readonly string plain;
-        readonly System.Lazy<string> encrypted;
-        internal MetadataName(string value) { plain = value; encrypted = null; }
-        internal MetadataName(System.Lazy<string> value) { plain = null; encrypted = value; }
-        internal string Value => encrypted == null ? plain : encrypted.Value;
+        readonly object source;
+        readonly int index;
+        internal MetadataName(string value) { source = value; index = 0; }
+        internal MetadataName(IlcProtection pool, int record) { source = pool; index = record; }
+        internal string Value => source is IlcProtection pool ? pool.GetString(index) : (string)source;
         internal static MetadataName Read(BinaryReader reader) => reader is MetadataReader metadata
             ? metadata.ReadName() : new MetadataName(reader.ReadString());
     }
@@ -34,7 +34,7 @@ namespace ILRuntime
         internal MetadataReader(Stream stream, IlcProtection protection) : base(stream)
             => this.protection = protection;
         internal virtual MetadataName ReadName() => protection == null
-            ? new MetadataName(base.ReadString()) : new MetadataName(protection.ReadString(this));
+            ? new MetadataName(base.ReadString()) : new MetadataName(protection, protection.ReadRecord(this));
         public override string ReadString() => ReadName().Value;
     }
 

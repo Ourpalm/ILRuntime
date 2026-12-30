@@ -45,6 +45,7 @@ namespace ILRuntime
         }
     }
 
+#if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
     public partial class PrecompiledAssembly
     {
 #if DEBUG
@@ -447,4 +448,5 @@ namespace ILRuntime
             }
         }
     }
+#endif
 }

@@ -1,10 +1,87 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Reflection;
 using ILRuntime;
 using ILRuntime.Hybrid;
 
 static class ProtectionTests
 {
+    internal static void CheckPool(Type type, byte[] key, ILRuntime.Runtime.Enviorment.AppDomain domain)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var pool = type.GetMethod("Create", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new object[] { key });
+        var bytes = Encoding.UTF8.GetBytes("shared record");
+        var encrypt = type.GetMethod("Encrypt", flags).CreateDelegate<Func<byte[], int, int, byte[]>>(pool);
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        void WriteRecord(byte[] cipher)
+        {
+            writer.Write(cipher.Length);
+            writer.Write(cipher);
+        }
+        WriteRecord(encrypt(bytes, 0, bytes.Length));
+        writer.Write(~0);
+        var samples = Enumerable.Range(0, 65).Select(i => new string('x', i)).Append("名字😀").Append(new string('y', 8192)).ToArray();
+        foreach (string sample in samples)
+        {
+            var plain = Encoding.UTF8.GetBytes(sample);
+            WriteRecord(encrypt(plain, 0, plain.Length));
+        }
+        // Independently produce invalid PKCS7 tails to exercise the pooled decoder.
+        using var aes = Aes.Create();
+        aes.Key = HKDF.DeriveKey(HashAlgorithmName.SHA256, key, 32,
+            Encoding.ASCII.GetBytes("ILRN-v2"), Encoding.ASCII.GetBytes("AES-256-CBC"));
+        foreach (byte last in new byte[] { 0, 17, 2 })
+        {
+            var block = new byte[16];
+            block[15] = last;
+            aes.GenerateIV();
+            WriteRecord(aes.IV.Concat(aes.EncryptCbc(block, aes.IV, PaddingMode.None)).ToArray());
+        }
+        stream.Position = 0;
+        using var reader = new BinaryReader(stream);
+        var read = type.GetMethod("ReadRecord", flags).CreateDelegate<Func<BinaryReader, int>>(pool);
+        if (read(reader) != 0 || read(reader) != 0) throw new Exception("Record deduplication");
+        for (int i = 1; i <= samples.Length + 3; i++)
+            if (read(reader) != i) throw new Exception("Record index");
+        type.GetField("Literals", flags).SetValue(pool, new[] { 0 });
+        var bind = domain.GetType().GetMethod("BindString", flags).CreateDelegate<Func<object, int, long>>(domain);
+        var get = domain.GetType().GetMethod("GetString", flags).CreateDelegate<Func<long, string>>(domain);
+        var blob = type.GetMethod("GetBlob", flags).CreateDelegate<Func<int, byte[]>>(pool);
+        var text = type.GetMethod("GetString", flags).CreateDelegate<Func<int, string>>(pool);
+        var tokens = new long[64];
+        var texts = new string[64];
+        var blobs = new byte[64][];
+        Parallel.For(0, tokens.Length, i =>
+        {
+            tokens[i] = bind(pool, 0);
+            texts[i] = get(tokens[i]);
+            blobs[i] = blob(0);
+        });
+        if (texts[0] != "shared record" || !bytes.SequenceEqual(blobs[0]) ||
+            tokens.Any(t => t != tokens[0]) || texts.Any(t => !ReferenceEquals(t, texts[0])) ||
+            blobs.Any(b => !ReferenceEquals(b, blobs[0]))) throw new Exception("Concurrent record publication");
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 10000; i++)
+            if (!ReferenceEquals(get(tokens[0]), texts[0])) throw new Exception("Uncached token");
+        if (GC.GetAllocatedBytesForCurrentThread() != before) throw new Exception("Allocation on ldstr fast path");
+        for (int i = samples.Length + 1; i <= samples.Length + 3; i++)
+        {
+            try { blob(i); throw new Exception("Invalid padding accepted"); }
+            catch (CryptographicException) { }
+        }
+        Parallel.For(0, samples.Length, i =>
+        {
+            var expected = Encoding.UTF8.GetBytes(samples[i]);
+            if ((i & 1) == 0 && !expected.SequenceEqual(blob(i + 1))) throw new Exception("Blob first");
+            if (text(i + 1) != samples[i] || !expected.SequenceEqual(blob(i + 1)))
+                throw new Exception("Shared decoder corrupted a record");
+        });
+        if (!bytes.SequenceEqual(blobs[0])) throw new Exception("Blob aliases scratch");
+        if (((byte[])type.GetField("scratch", flags).GetValue(pool)).Any(b => b != 0))
+            throw new Exception("Plaintext retained in scratch");
+    }
+
     internal static void CheckDiagnostic(Exception error, string detail)
     {
 #if DEBUG
@@ -46,6 +123,12 @@ static class ProtectionTests
         // diagnostic strings and index labels were removed from the loader IL.
         using var module = ILRuntime.Mono.Cecil.ModuleDefinition.ReadModule(typeof(PrecompiledAssembly).Assembly.Location);
         var loader = module.GetType(typeof(PrecompiledAssembly).FullName);
+        if (module.GetTypeReferences().Any(t => t.FullName == "System.Lazy`1"))
+            throw new Exception("Runtime references System.Lazy");
+#if ILRUNTIME_HARDENED && ILRUNTIME_PRECOMPILED_ONLY
+        if (loader.Methods.Any(m => m.Name.StartsWith("Write") || m.Name.StartsWith("Validate") || m.Name == "BuildMetadata"))
+            throw new Exception("Unexpected writer or validator in hardened AOT runtime");
+#endif
 #if !DEBUG
         foreach (var method in loader.NestedTypes.Prepend(loader).SelectMany(t => t.Methods).Where(m => m.HasBody))
         foreach (var instruction in method.Body.Instructions)
@@ -65,6 +148,9 @@ static class ProtectionTests
         foreach (var text in new[] { "Invalid ILRN section offset", "switch target", "Invalid token manifest in " })
         {
 #if DEBUG
+#if ILRUNTIME_HARDENED && ILRUNTIME_PRECOMPILED_ONLY
+            if (text == "switch target") continue;
+#endif
             if (!literals.Contains(text)) throw new Exception("Missing DEBUG literal: " + text);
 #else
             if (literals.Contains(text)) throw new Exception("Release loader contains: " + text);
@@ -125,15 +211,14 @@ static class ProtectionTests
 
     public static void CheckBase(string path, byte[] key, System.Reflection.Assembly host)
     {
-        using var reader = new BinaryReader(File.OpenRead(path));
-        var info = AssemblyPatchInfo.FromStream(reader, key);
+        using var source = File.OpenRead(path);
+        var patch = AssemblyPatch.LoadFromStream(source, key);
+        var info = (AssemblyPatchInfo)typeof(AssemblyPatch).GetField("patchInfo",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(patch);
         var property = typeof(AssemblyPatchInfo).GetProperty("BaseHash");
         var hash = Convert.FromBase64String(info.BaseHash);
         hash[0] ^= 1;
         property.SetValue(info, Convert.ToBase64String(hash));
-        using var stream = new MemoryStream();
-        info.WriteToStream(new BinaryWriter(stream), key);
-        stream.Position = 0;
-        if (AssemblyPatch.LoadFromStream(stream, key).CanApplyPatch(host)) throw new Exception("Wrong base accepted");
+        if (patch.CanApplyPatch(host)) throw new Exception("Wrong base accepted");
     }
 }

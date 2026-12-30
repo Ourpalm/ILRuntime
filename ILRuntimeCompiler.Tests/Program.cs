@@ -172,10 +172,19 @@ if (args[0] == "--execute")
         var template = secret.GetType().GetProperty("Template", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(secret);
         Check(template != null, "Missing template");
         var bindings = (object[])template.GetType().GetField("Bindings", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(template);
-        Lazy<string> lazy = key == null ? null : bindings.OfType<Lazy<string>>().Single();
-        Check(lazy == null || !lazy.IsValueCreated, "Premature literal decryption");
+        var poolType = typeof(PrecompiledAssembly).Assembly.GetType("ILRuntime.IlcProtection", true);
+        var pool = key == null ? null : bindings.Single(poolType.IsInstanceOfType);
+        string CachedSecret()
+        {
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+            var records = (Array)poolType.GetField("records", flags).GetValue(pool);
+            var text = records.GetType().GetElementType().GetField("Text", flags);
+            return records.Cast<object>().Select(r => text.GetValue(r) as string).SingleOrDefault(s => s == "uninvoked-literal-7ac8");
+        }
+        Check(pool == null || CachedSecret() == null, "Premature literal decryption");
         Check((string)Data("Secret") == "uninvoked-literal-7ac8", "Lazy string");
-        Check(lazy == null || lazy.IsValueCreated && ReferenceEquals(lazy.Value, Data("Secret")), "Uncached literal");
+        Check(pool == null || ReferenceEquals(CachedSecret(), Data("Secret")), "Uncached literal");
+        if (pool != null) ProtectionTests.CheckPool(poolType, key, runtime);
         if (args.Length == 4)
         {
             var host = Assembly.LoadFrom(args[3] + ".dll");
@@ -198,14 +207,17 @@ if (args[0] == "--execute")
     return;
 }
 
-var bytes = File.ReadAllBytes(args[1]);
-int mode = int.Parse(args[2]);
-PrecompiledAssembly Read(byte[] data) => PrecompiledAssembly.FromStream(new BinaryReader(new MemoryStream(data)));
 void Check(bool condition, string message)
 {
     if (!condition) throw new Exception(message);
 }
 
+#if ILRUNTIME_HARDENED && ILRUNTIME_PRECOMPILED_ONLY
+throw new NotSupportedException("Round-trip tests require an assembly writer");
+#else
+var bytes = File.ReadAllBytes(args[1]);
+int mode = int.Parse(args[2]);
+PrecompiledAssembly Read(byte[] data) => PrecompiledAssembly.FromStream(new BinaryReader(new MemoryStream(data)));
 var assembly = Read(bytes);
 Check(assembly.Mode == mode && assembly is not AssemblyPatchInfo, "Wrong output mode");
 using var stream = new MemoryStream();
@@ -372,3 +384,4 @@ foreach (object value in new object[] { 42, "hello" })
 }
 domain.Dispose();
 Console.WriteLine($"Mode {mode} passed");
+#endif

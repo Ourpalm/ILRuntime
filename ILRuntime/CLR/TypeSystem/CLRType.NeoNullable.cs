@@ -1,6 +1,7 @@
 #if ENABLE_NEO_MODE
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using ILRuntime.CLR.Method;
 using ILRuntime.Reflection;
 
@@ -9,7 +10,7 @@ namespace ILRuntime.CLR.TypeSystem
     public sealed unsafe partial class CLRType
     {
         readonly Dictionary<NeoNullableOperation, CLRMethod> nullableMethods;
-        readonly Lazy<NullableLayout> nullableLayout;
+        NullableLayout nullableLayout;
         readonly string nullableFullName;
 
         internal CLRType(IType underlying, CLRType element = null)
@@ -29,7 +30,6 @@ namespace ILRuntime.CLR.TypeSystem
             {
                 genericArguments = new[] { new KeyValuePair<string, IType>("T", underlying) };
                 nullableMethods = new Dictionary<NeoNullableOperation, CLRMethod>();
-                nullableLayout = new Lazy<NullableLayout>(() => new NullableLayout(underlying));
                 byRefType = new CLRType(underlying, this);
             }
         }
@@ -56,7 +56,17 @@ namespace ILRuntime.CLR.TypeSystem
             }
         }
         internal IType NeoNullableUnderlyingType { get; }
-        internal NullableLayout NeoNullableLayout => nullableLayout.Value;
+        internal NullableLayout NeoNullableLayout
+        {
+            get
+            {
+                var layout = Volatile.Read(ref nullableLayout);
+                if (layout != null) return layout;
+                if (!IsNeoNullable || IsByRef) throw new InvalidOperationException();
+                layout = new NullableLayout(NeoNullableUnderlyingType);
+                return Interlocked.CompareExchange(ref nullableLayout, layout, null) ?? layout;
+            }
+        }
 
         internal NotSupportedException UnsupportedNeoNullable(string scenario) =>
             new NotSupportedException($"{FullName} is not supported in {scenario}.");

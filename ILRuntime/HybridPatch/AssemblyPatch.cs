@@ -476,8 +476,8 @@ namespace ILRuntime.Hybrid
                         break;
                     case OpCodeEnum.Ldstr:
                         {
-                            var str = patchInfo.StringReferences[opcode.TokenLong];
-                            opcode.TokenLong = domain.CacheString(str);
+                            int index = checked((int)opcode.TokenLong);
+                            opcode.TokenLong = domain.BindString(patchInfo.Literal(index), index);
                         }
                         break;
                     case OpCodeEnum.Ldtoken:

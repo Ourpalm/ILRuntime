@@ -42,7 +42,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     case NeoRelocation.Switch: switches.Add(op.Operand, (int[])token); break;
                     // Legacy exception dispatch writes the exception register itself.
                     case NeoRelocation.Catch: break;
-                    case NeoRelocation.String: op.OperandLong = appdomain.CacheString(token); break;
+                    case NeoRelocation.String: op.OperandLong = appdomain.BindString(token, info.Relocations[i].Index); break;
                     case NeoRelocation.Method:
                         var target = ResolveTemplateCall(ref op, token);
                         if (template.Constraints[i] != null)

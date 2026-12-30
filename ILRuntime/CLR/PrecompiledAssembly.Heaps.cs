@@ -12,8 +12,10 @@ namespace ILRuntime
         sealed class ExternalHeaps
         {
             readonly List<int> offsets = new List<int>();
-            readonly List<Lazy<byte[]>> names = new List<Lazy<byte[]>>();
-            readonly Dictionary<uint, Lazy<byte[]>> blobs = new Dictionary<uint, Lazy<byte[]>>();
+            readonly List<int> names = new List<int>();
+            readonly Dictionary<uint, int> blobs = new Dictionary<uint, int>();
+            readonly IlcProtection pool;
+            ExternalHeaps(IlcProtection pool) => this.pool = pool;
             static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
             internal string Name(uint offset)
@@ -26,16 +28,17 @@ namespace ILRuntime
 #else
                     throw new InvalidDataException();
 #endif
-                var bytes = names[index].Value;
                 int start = checked((int)offset - offsets[index]);
+                if (start == 0) return pool.GetString(names[index]);
+                var bytes = pool.GetBlob(names[index]);
                 return Utf8.GetString(bytes, start, bytes.Length - start);
             }
 
-            internal byte[] Blob(uint offset) => blobs[offset].Value;
+            internal byte[] Blob(uint offset) => pool.GetBlob(blobs[offset]);
 
             internal static ExternalHeaps Read(BinaryReader reader, IlcProtection protection)
             {
-                var result = new ExternalHeaps();
+                var result = new ExternalHeaps(protection);
                 int count = Count(reader);
                 for (int i = 0; i < count; i++)
                 {
@@ -55,19 +58,23 @@ namespace ILRuntime
                 return result;
             }
 
+#if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
+            List<byte[]> extracted;
+            byte[] Bytes(int index) => pool == null ? extracted[index] : pool.GetBlob(index);
+
             internal void Write(BinaryWriter writer, IlcProtection protection)
             {
                 writer.Write(names.Count);
                 for (int i = 0; i < names.Count; i++)
                 {
                     writer.Write(offsets[i]);
-                    protection.WriteRecord(writer, names[i].Value);
+                    protection.WriteRecord(writer, Bytes(names[i]));
                 }
                 writer.Write(blobs.Count);
                 foreach (var entry in blobs)
                 {
                     writer.Write(entry.Key);
-                    protection.WriteRecord(writer, entry.Value.Value);
+                    protection.WriteRecord(writer, Bytes(entry.Value));
                 }
             }
 
@@ -87,7 +94,7 @@ namespace ILRuntime
 
             internal static ExternalHeaps Extract(byte[] image)
             {
-                var result = new ExternalHeaps();
+                var result = new ExternalHeaps(null) { extracted = new List<byte[]>() };
                 using var stream = new MemoryStream(image, false);
                 ModuleDefinition.VisitMetadataHeaps(stream, (heap, start, data) =>
                 {
@@ -104,7 +111,8 @@ namespace ILRuntime
                             throw new InvalidDataException();
 #endif
                         var bytes = data.AsSpan(position, length).ToArray();
-                        var record = new Lazy<byte[]>(() => bytes);
+                        int record = result.extracted.Count;
+                        result.extracted.Add(bytes);
                         if (name)
                         {
                             result.offsets.Add(offset);
@@ -117,10 +125,12 @@ namespace ILRuntime
                 });
                 return result;
             }
+#endif
         }
 
         ExternalHeaps heaps;
 
+#if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
         void WriteMetadataImage(BinaryWriter writer, IlcProtection protection)
         {
             var image = Metadata;
@@ -137,5 +147,6 @@ namespace ILRuntime
             writer.Write(image.Length);
             writer.Write(image);
         }
+#endif
     }
 }

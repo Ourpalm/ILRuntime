@@ -967,7 +967,11 @@ namespace ILRuntime.CLR.Method
                 var token = template.Bindings[i];
                 if (token == null) continue;
                 ref var op = ref code[i];
-                if (token is int[] targets)
+                if (op.Code == OpCodeEnum.Ldstr)
+                {
+                    op.TokenLong = appdomain.BindString(token, checked((int)op.TokenLong));
+                }
+                else if (token is int[] targets)
                 {
                     (jumptables ??= new Dictionary<int, int[]>())[op.TokenInteger] = targets;
                 }

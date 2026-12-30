@@ -120,9 +120,8 @@ namespace ILRuntime.Runtime.Enviorment
         }
 #endif
         ThreadSafeDictionary<int, Exception> mapException = new ThreadSafeDictionary<int, Exception>();
-        // Negative tokens refer to encrypted literals. Keep the Lazy<string>
-        // itself in the existing token table until ldstr needs its value.
-        ThreadSafeDictionary<long, object> mapString = new ThreadSafeDictionary<long, object>();
+        ThreadSafeDictionary<long, string> mapString = new ThreadSafeDictionary<long, string>();
+        IlcProtection[] literalPools = Array.Empty<IlcProtection>();
         Dictionary<System.Reflection.MethodBase, CLRRedirectionDelegate> redirectMap = new Dictionary<System.Reflection.MethodBase, CLRRedirectionDelegate>();
         Dictionary<System.Reflection.MethodBase, CLRRedirectionDelegateNeo> redirectMapNeo = new Dictionary<System.Reflection.MethodBase, CLRRedirectionDelegateNeo>();
         Dictionary<System.Reflection.FieldInfo, CLRFieldGetterDelegate> fieldGetterMap = new Dictionary<System.Reflection.FieldInfo, CLRFieldGetterDelegate>();
@@ -2332,22 +2331,27 @@ namespace ILRuntime.Runtime.Enviorment
         }
 #endif
 
+        // Negative tokens pack the complemented pool ID and the record index.
+        // Publish a new snapshot only on the first binding of each assembly.
+        internal long BindString(object token, int index)
+        {
+            if (!(token is IlcProtection pool)) return CacheString(token);
+            uint record = (uint)pool.Literals[index];
+            while (true)
+            {
+                var pools = Volatile.Read(ref literalPools);
+                for (int i = pools.Length - 1; i >= 0; i--)
+                    if (ReferenceEquals(pools[i], pool)) return ((long)~i << 32) | record;
+                var next = new IlcProtection[pools.Length + 1];
+                pools.CopyTo(next, 0);
+                next[pools.Length] = pool;
+                if (Interlocked.CompareExchange(ref literalPools, next, pools) == pools)
+                    return ((long)~pools.Length << 32) | record;
+            }
+        }
+
         internal long CacheString(object token)
         {
-            if (token is Lazy<string> literal)
-            {
-                lock (mapString)
-                {
-                    long id = long.MinValue | (uint)System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(literal);
-                    while (mapString.TryGetValue(id, out var existing))
-                    {
-                        if (ReferenceEquals(existing, literal)) return id;
-                        id++;
-                    }
-                    mapString[id] = literal;
-                    return id;
-                }
-            }
             long oriHash = token.GetHashCode() & 0xFFFFFFFF;
             long hashCode = oriHash;
             string str = (string)token;
@@ -2377,9 +2381,8 @@ namespace ILRuntime.Runtime.Enviorment
         {
             if (hashCode < 0)
             {
-                Lazy<string> literal;
-                lock (mapString) literal = (Lazy<string>)mapString[hashCode];
-                return literal.Value;
+                var pool = Volatile.Read(ref literalPools)[~(int)(hashCode >> 32)];
+                return pool.GetString(unchecked((int)hashCode));
             }
             return (string)mapString[hashCode];
         }

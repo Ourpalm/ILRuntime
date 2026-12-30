@@ -1,3 +1,4 @@
+#if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -140,3 +141,4 @@ namespace ILRuntime
         }
     }
 }
+#endif

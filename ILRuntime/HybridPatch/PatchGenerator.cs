@@ -1,3 +1,4 @@
+#if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
 using ILRuntime.CLR.Method;
 using ILRuntime.CLR.TypeSystem;
 using ILRuntime.Mono.Cecil;
@@ -614,3 +615,4 @@ namespace ILRuntime.Hybrid
         }
     }
 }
+#endif

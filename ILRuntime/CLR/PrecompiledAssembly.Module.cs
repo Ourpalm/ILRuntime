@@ -15,6 +15,7 @@ namespace ILRuntime
         internal readonly Dictionary<MethodDefinition, Dictionary<(NeoRelocation, int), MemberReference>> Tokens =
             new Dictionary<MethodDefinition, Dictionary<(NeoRelocation, int), MemberReference>>();
 
+#if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
         // Cecil encodes TypeSpec and MethodSpec relative to the declaring method.
         // A token manifest per method preserves that context, including !n vs !!n.
         internal void BuildMetadata(ModuleDefinition module)
@@ -77,6 +78,7 @@ namespace ILRuntime
                 Tokens.Clear();
             }
         }
+#endif
 
         internal ModuleDefinition CreateModule(IAssemblyResolver resolver, Dictionary<TypeDefinition, NeoPatchBody[]> templates)
         {

@@ -33,15 +33,22 @@ public static class SmokeRunner
     }
 #endif
 
-    static Lazy<string> SecretLiteral(ILRuntime.Runtime.Enviorment.AppDomain domain)
+    static string CachedSecret(ILRuntime.Runtime.Enviorment.AppDomain domain)
     {
         var method = (ILRuntime.CLR.Method.ILMethod)domain.GetType("Example.Data").GetMethod("Secret", 0);
         var template = method.GetType().GetProperty("Template", BindingFlags.NonPublic | BindingFlags.Instance)
             .GetValue(method) ?? throw new Exception("Missing template");
         var bindings = (object[])template.GetType().GetField("Bindings", BindingFlags.NonPublic | BindingFlags.Instance)
             .GetValue(template);
-        return (Lazy<string>)Array.Find(bindings, value => value is Lazy<string>)
+        var poolType = typeof(ILRuntime.PrecompiledAssembly).Assembly.GetType("ILRuntime.IlcProtection", true);
+        var pool = Array.Find(bindings, poolType.IsInstanceOfType)
             ?? throw new Exception("Missing encrypted literal");
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var records = (Array)poolType.GetField("records", flags).GetValue(pool);
+        var text = records.GetType().GetElementType().GetField("Text", flags);
+        foreach (var record in records)
+            if (text.GetValue(record) is string value && value == "uninvoked-literal-7ac8") return value;
+        return null;
     }
 
     static void Verify(string root)
@@ -72,10 +79,9 @@ public static class SmokeRunner
             var reflected = domain.GetType("Example.Data").ReflectionType;
             var attr = (ObsoleteAttribute)reflected.GetCustomAttributes(typeof(ObsoleteAttribute), false)[0];
             if (attr.Message != "fixture attribute") throw new Exception("Metadata");
-            var literal = SecretLiteral(domain);
-            if (literal.IsValueCreated) throw new Exception("Premature literal decryption");
-            if ((string)Call("Secret") != "uninvoked-literal-7ac8" || !literal.IsValueCreated ||
-                !ReferenceEquals(literal.Value, Call("Secret")))
+            if (CachedSecret(domain) != null) throw new Exception("Premature literal decryption");
+            if ((string)Call("Secret") != "uninvoked-literal-7ac8" ||
+                !ReferenceEquals(CachedSecret(domain), Call("Secret")))
                 throw new Exception("Literal");
             if (Probe.Add(2, 3) != 5) throw new Exception("Original host");
             AssemblyPatch patch;

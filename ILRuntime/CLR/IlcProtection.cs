@@ -4,6 +4,8 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
+using System.Runtime.ExceptionServices;
 
 namespace ILRuntime
 {
@@ -99,24 +101,57 @@ namespace ILRuntime
             return result;
         }
 
-        internal byte[] Decrypt(byte[] data) => Decrypt(encryption, data);
+        ICryptoTransform decryptor;
+        SpinLock decodeLock = new SpinLock(false);
+        byte[] scratch = Array.Empty<byte>();
 
-        static byte[] Decrypt(byte[] key, byte[] data)
+        // Sections are read by the parser before the pool is published. Their readers
+        // can overlap, so each owns its output instead of retaining a section-sized scratch.
+        internal ArraySegment<byte> DecryptSection(byte[] input, int offset, int length)
         {
-            if (data.Length < 32 || data.Length % 16 != 0)
+            var output = new byte[length];
+            int size = Decode(input, offset, length, output);
+            CryptographicOperations.ZeroMemory(output.AsSpan(0, 16));
+            return new ArraySegment<byte>(output, 16, size);
+        }
+
+        int Decode(byte[] input, int offset, int length, byte[] output)
+        {
+            if (length < 32 || length % 16 != 0)
 #if DEBUG
                 throw new InvalidDataException("Invalid CBC record");
 #else
                 throw new InvalidDataException();
 #endif
-            using var aes = Cipher(key);
-            aes.IV = data.AsSpan(0, 16).ToArray();
-            using var transform = aes.CreateDecryptor();
-            return transform.TransformFinalBlock(data, 16, data.Length - 16);
+            if (decryptor == null)
+            {
+                using var aes = Cipher(encryption);
+                aes.Padding = PaddingMode.None;
+                decryptor = aes.CreateDecryptor(encryption, new byte[16]);
+            }
+            // Feed the record IV as the first CBC block. Its output is discarded:
+            // the following block chains from this IV, independent of the previous record.
+            if (decryptor.TransformBlock(input, offset, length, output, 0) != length)
+                throw new CryptographicException();
+            // Verify PKCS7 after file authentication, without allocating a final block.
+            int padding = output[length - 1];
+            if (padding < 1 || padding > 16) throw new CryptographicException();
+            for (int i = length - padding; i < length; i++)
+                if (output[i] != padding) throw new CryptographicException();
+            return length - 16 - padding;
         }
 
         readonly Dictionary<string, int> written = new Dictionary<string, int>(StringComparer.Ordinal);
-        readonly List<Lazy<byte[]>> records = new List<Lazy<byte[]>>();
+        // Only the parser grows these arrays, before the pool is published.
+        struct Record
+        {
+            internal int Offset, Length;
+            internal object Text, Blob;
+        }
+        Record[] records = Array.Empty<Record>();
+        byte[] data = Array.Empty<byte>();
+        int count, used;
+        internal int[] Literals;
 
         internal void WriteString(BinaryWriter writer, string value) => WriteRecord(writer, Utf8.GetBytes(value));
 
@@ -134,18 +169,18 @@ namespace ILRuntime
             writer.Write(cipher);
         }
 
-        internal Lazy<byte[]> ReadRecord(BinaryReader reader)
+        internal int ReadRecord(BinaryReader reader)
         {
             int size = reader.ReadInt32();
             if (size < 0)
             {
-                if (~size >= records.Count)
+                if (~size >= count)
 #if DEBUG
                     throw new InvalidDataException("Unknown encrypted record");
 #else
                     throw new InvalidDataException();
 #endif
-                return records[~size];
+                return ~size;
             }
             if (size < 32 || size % 16 != 0 || size > reader.BaseStream.Length - reader.BaseStream.Position)
 #if DEBUG
@@ -153,17 +188,78 @@ namespace ILRuntime
 #else
                 throw new InvalidDataException();
 #endif
-            var bytes = reader.ReadBytes(size);
-            var key = encryption;
-            var record = new Lazy<byte[]>(() => Decrypt(key, bytes));
-            records.Add(record);
-            return record;
+            int end = checked(used + size);
+            if (end > data.Length)
+                Array.Resize(ref data, Math.Max(end, checked(data.Length * 2)));
+            if (reader.Read(data, used, size) != size) throw new EndOfStreamException();
+            if (count == records.Length)
+                Array.Resize(ref records, count == 0 ? 16 : checked(count * 2));
+            records[count] = new Record { Offset = used, Length = size };
+            used = end;
+            return count++;
         }
 
-        internal Lazy<string> ReadString(BinaryReader reader)
+        internal string GetString(int index)
         {
-            var record = ReadRecord(reader);
-            return new Lazy<string>(() => Utf8.GetString(record.Value));
+            ref var record = ref records[index];
+            return Volatile.Read(ref record.Text) as string ??
+                (string)Resolve(ref record, true);
+        }
+
+        internal byte[] GetBlob(int index)
+        {
+            ref var record = ref records[index];
+            return Volatile.Read(ref record.Blob) as byte[] ??
+                (byte[])Resolve(ref record, false);
+        }
+
+        object Resolve(ref Record record, bool text)
+        {
+            bool taken = false;
+            try
+            {
+                decodeLock.Enter(ref taken);
+                ref object slot = ref (text ? ref record.Text : ref record.Blob);
+                if (slot is ExceptionDispatchInfo failure) failure.Throw();
+                if (slot != null) return slot;
+                try
+                {
+                    object result;
+                    if (text && record.Blob is byte[] bytes)
+                        result = Utf8.GetString(bytes);
+                    else if (!text && record.Text is string value)
+                        result = Utf8.GetBytes(value);
+                    else
+                        result = DecodeRecord(ref record, text);
+                    Volatile.Write(ref slot, result);
+                    return result;
+                }
+                catch (Exception error)
+                {
+                    Volatile.Write(ref slot, ExceptionDispatchInfo.Capture(error));
+                    throw;
+                }
+            }
+            finally
+            {
+                if (taken) decodeLock.Exit();
+            }
+        }
+
+        object DecodeRecord(ref Record record, bool text)
+        {
+            if (scratch.Length < record.Length)
+                scratch = new byte[Math.Max(record.Length, checked(scratch.Length * 2))];
+            try
+            {
+                int size = Decode(data, record.Offset, record.Length, scratch);
+                if (text) return Utf8.GetString(scratch, 16, size);
+                return scratch.AsSpan(16, size).ToArray();
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(scratch.AsSpan(0, record.Length));
+            }
         }
     }
 }

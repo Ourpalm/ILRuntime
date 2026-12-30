@@ -43,13 +43,17 @@ finally { domain.Dispose(); }
 
 ## 加固格式与诊断
 
-普通和加固构建都在写出前执行完整的 `Validate()`。只有定义 `DEBUG` 时，加载器才在反序列化后重复检查类型布局、指令、重定位和异常区间，并在文件格式异常中提供详细提示。非 `DEBUG` 构建仍检查版本、目标、段边界和解码条件。普通文件没有整包认证，只应加载可信产物。加固构建继续在解密前校验 HMAC。
+独立编译器和 PatchTool 在写出前执行完整的 `Validate()`，加固时也需要保留写入能力。同时定义 `ILRUNTIME_HARDENED` 和 `ILRUNTIME_PRECOMPILED_ONLY` 的客户端剥离 `AssemblyCompiler`、`PatchGenerator`、`PrecompiledAssembly` 写入和完整验证方法，包括 Debug AOT。其他 Debug 构建在反序列化后重复检查类型布局、指令、重定位和异常区间。所有构建都检查版本、目标、段边界和解码条件。普通文件没有整包认证，只应加载可信产物。加固构建继续在解密前校验 HMAC。
 
 所有整数以小端写入。文件头偏移 8 的指令集字段最高位标识加固，偏移 12 为段数。普通目录从偏移 16 开始，加固目录前多 16 字节编号表标识。每项 20 字节，依次为段号、偏移、存储长度、解码长度和保护方式。0 表示原始数据，1 表示结构密文，2 表示逐记录密文。寄存器指令直接使用生成编号，补丁指令也使用相同编号。
 
 按 [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) 使用 HKDF-SHA256，盐为 ASCII `ILRN-v2`，两个 info 分别为 `AES-256-CBC`、`HMAC-SHA256`，各派生 32 字节。文件尾是前面全部字节的 32 字节 HMAC。遵循 [Microsoft CBC 认证建议](https://learn.microsoft.com/en-us/dotnet/standard/security/vulnerabilities-cbc-mode)，先验证标签，再解密。每条密文前置独立随机 16 字节 IV，使用 PKCS7 填充。字符串采用 UTF-8，名称和 Cecil 的 #Strings 与 #Blob 记录按原始字节去重，正长度引入密文，负数是已写记录索引的按位取反。特性参数以 Cecil Blob 为解密单位。同一个 Blob 的多个参数一起解密。
 
-注册和绑定使用的名称可能在加载时解密。业务字面量由 `GetString` 在执行 `ldstr` 时取值并缓存。工具若显式访问 `PrecompiledAssembly.StringReferences` 会物化全部字面量。密钥、已解密内容和指令语义仍可能从客户端内存或发布产物中观察到。
+每个加固文件共用一个记录池，解析期间将密文连续存放，记录表保存偏移、长度及独立的字符串和 Blob 缓存。两种表示共享同一条记录时，通过严格 UTF-8 编解码复用已缓存的结果。只读取字符串时不会缓存解密后的字节数组。注册和绑定使用的名称可能在加载时解密，与名称共享记录的字面量也会复用该字符串。
+
+加密字面量的负 token 高 32 位为域内池编号的按位取反值，低 32 位为记录索引。`ldstr` 直接按索引读取，缓存命中不进字典也不加锁。每个池复用一个 CBC 解密器。记录缓存未命中时，通过池内的 `SpinLock` 串行使用解密器和临时缓冲区，进入后再次检查缓存。临时缓冲区按需扩容，使用后清零。Blob 返回独立的缓存数组。文件段由解析器在发布记录池之前解密，各段保留独立的输出以支持同时读取。
+
+工具若显式访问 `PrecompiledAssembly.StringReferences` 会物化全部字面量。密钥、已解密内容和指令语义仍可能从客户端内存或发布产物中观察到。
 
 - `NotSupportedException` 时核对版本、文件种类、VM、加固宏和编号表。
 - `CryptographicException` 时核对元数据密钥、文件完整性及流边界。

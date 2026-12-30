@@ -50,24 +50,32 @@ namespace ILRuntime
         public MethodReferencePatchInfo[] MethodReferences { get; internal set; }
         public FieldReferencePatchInfo[] FieldReferences { get; internal set; }
         string[] strings;
-        Lazy<string>[] literals;
+        IlcProtection literals;
         public string[] StringReferences
         {
-            get => literals == null ? strings : Array.ConvertAll(literals, item => item.Value);
+            get => literals == null ? strings : Array.ConvertAll(literals.Literals, literals.GetString);
             internal set => strings = value;
         }
-        internal int StringCount => literals == null ? strings.Length : literals.Length;
-        internal object Literal(int index) => literals == null ? (object)strings[index] : literals[index];
+        internal int StringCount => literals == null ? strings.Length : literals.Literals.Length;
+        // The instruction already carries the literal index. Bind the shared pool without boxing.
+        internal object Literal(int index)
+        {
+            if (literals == null) return strings[index];
+            _ = literals.Literals[index];
+            return literals;
+        }
         public int[][] JumpTables { get; internal set; }
         internal bool HasDefinitionMetadata { get; set; }
         internal bool UsesMetadataPools { get; set; }
         enum FileKind : byte { Assembly, Patch, PooledAssembly }
 
+#if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
         static void WriteTable<T>(BinaryWriter writer, T[] items, Action<T> write)
         {
             writer.Write(items.Length);
             foreach (var item in items) write(item);
         }
+#endif
 
         internal static int Count(BinaryReader reader)
         {
@@ -88,6 +96,7 @@ namespace ILRuntime
             return items;
         }
 
+#if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
         public void WriteToStream(BinaryWriter output) => WriteToStream(output, null);
 
         public void WriteToStream(BinaryWriter output, byte[] metadataKey)
@@ -185,6 +194,7 @@ namespace ILRuntime
             output.Write(data.GetBuffer(), 0, checked((int)data.Length));
             if (protection != null) output.Write(protection.Authenticate(data.GetBuffer(), checked((int)data.Length)));
         }
+#endif
 
         static uint Descriptor(Section kind) => ProtectionFlag == 0 || kind == Section.Instructions ? 0u :
             kind == Section.Strings ? 2u : 1u;
@@ -300,25 +310,36 @@ namespace ILRuntime
                 lengths[i] = length;
                 offset = checked(offset + length);
             }
-            byte[] ReadSection(Section kind)
+            ArraySegment<byte> ReadSection(Section kind)
             {
                 int length = lengths[(int)kind];
                 if (input.BaseStream.CanSeek && length > input.BaseStream.Length - input.BaseStream.Position)
                     throw new EndOfStreamException();
-                var bytes = input.ReadBytes(length);
-                if (bytes.Length != length) throw new EndOfStreamException();
-                if (Descriptor(kind) == 1) bytes = protection.Decrypt(bytes);
-                if (bytes.Length != decodedLengths[(int)kind])
+                ArraySegment<byte> section;
+                if (Descriptor(kind) == 1)
+                {
+                    // Protected input is the in-memory image returned by Verify.
+                    var image = (MemoryStream)input.BaseStream;
+                    section = protection.DecryptSection(image.GetBuffer(), checked((int)image.Position), length);
+                    image.Position += length;
+                }
+                else
+                {
+                    section = new ArraySegment<byte>(input.ReadBytes(length));
+                    if (section.Count != length) throw new EndOfStreamException();
+                }
+                if (section.Count != decodedLengths[(int)kind])
 #if DEBUG
                     throw new InvalidDataException("Invalid decoded length");
 #else
                     throw new InvalidDataException();
 #endif
-                return bytes;
+                return section;
             }
             BinaryReader Open(Section kind)
             {
-                var section = new MemoryStream(ReadSection(kind), false);
+                var bytes = ReadSection(kind);
+                var section = new MemoryStream(bytes.Array, bytes.Offset, bytes.Count, false);
                 return pools != null && kind != Section.Instructions
                     ? new PooledMetadataReader(section, pools, protection) : new MetadataReader(section, protection);
             }
@@ -346,7 +367,11 @@ namespace ILRuntime
             result.MethodReferences = Read(Section.Methods, r => ReadTable(r, MethodReferencePatchInfo.FromStream));
             result.FieldReferences = Read(Section.Fields, r => ReadTable(r, FieldReferencePatchInfo.FromStream));
             if (protection == null) result.StringReferences = Read(Section.Strings, r => ReadTable(r, x => x.ReadString()));
-            else result.literals = Read(Section.Strings, r => ReadTable(r, protection.ReadString));
+            else
+            {
+                protection.Literals = Read(Section.Strings, r => ReadTable(r, protection.ReadRecord));
+                result.literals = protection;
+            }
             result.JumpTables = Read(Section.Branches, r => ReadTable(r, x => ReadTable(x, y => y.ReadInt32())));
             using var defs = Open(Section.Definitions);
             using var code = Open(Section.Instructions);
@@ -375,7 +400,8 @@ namespace ILRuntime
             Finish(code);
             if (debug)
             {
-                result.DebugSymbols = new EmbeddedSymbols(ReadSection(Section.Symbols), result);
+                // Symbols are only permitted in plain assemblies.
+                result.DebugSymbols = new EmbeddedSymbols(ReadSection(Section.Symbols).Array, result);
             }
             if (result is AssemblyPatchInfo info)
             {
@@ -400,9 +426,11 @@ namespace ILRuntime
                 }
                 Finish(extension);
             }
+#if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
 #if DEBUG
             // WriteToStream validates every build. Only debug readers repeat the full pass.
             result.Validate();
+#endif
 #endif
             return result;
         }
