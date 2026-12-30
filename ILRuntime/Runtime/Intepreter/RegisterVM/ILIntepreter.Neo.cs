@@ -145,7 +145,7 @@ namespace ILRuntime.Runtime.Intepreter
 
         // Arrays cross CLR calls by identity, including object[]. Keep the
         // interpreter's own ILTypeInstance[] storage in its original representation.
-        static object NeoArrayReference(Array array, object value)
+        internal static object NeoArrayReference(Array array, object value)
         {
             if (!(value is ILTypeInstance))
                 return CLR.Utils.Extensions.UnwrapNeoType(value);

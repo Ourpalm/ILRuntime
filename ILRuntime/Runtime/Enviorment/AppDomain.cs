@@ -198,6 +198,60 @@ namespace ILRuntime.Runtime.Enviorment
                     redirect = CLRRedirections.UnsupportedStringConstructorNeo;
                 RegisterCLRMethodRedirectionNeo(constructor, redirect);
             }
+
+            RegisterCLRMethodRedirectionNeo(typeof(Index).GetConstructor(new[] { typeof(int), typeof(bool) }), CLRRedirections.ConstructIndex);
+            RegisterCLRMethodRedirectionNeo(typeof(Index).GetProperty(nameof(Index.Start)).GetMethod, CLRRedirections.IndexStart);
+            RegisterCLRMethodRedirectionNeo(typeof(Index).GetProperty(nameof(Index.End)).GetMethod, CLRRedirections.IndexEnd);
+            RegisterCLRMethodRedirectionNeo(typeof(Index).GetProperty(nameof(Index.Value)).GetMethod, CLRRedirections.IndexValue);
+            RegisterCLRMethodRedirectionNeo(typeof(Index).GetProperty(nameof(Index.IsFromEnd)).GetMethod, CLRRedirections.IndexIsFromEnd);
+            RegisterCLRMethodRedirectionNeo(typeof(Index).GetMethod(nameof(Index.FromStart)), CLRRedirections.IndexFromStart);
+            RegisterCLRMethodRedirectionNeo(typeof(Index).GetMethod(nameof(Index.FromEnd)), CLRRedirections.IndexFromEnd);
+            RegisterCLRMethodRedirectionNeo(typeof(Index).GetMethod(nameof(Index.GetOffset)), CLRRedirections.IndexGetOffset);
+            RegisterCLRMethodRedirectionNeo(typeof(Index).GetMethod("op_Implicit", new[] { typeof(int) }), CLRRedirections.IndexImplicit);
+
+            RegisterCLRMethodRedirectionNeo(typeof(Range).GetConstructor(new[] { typeof(Index), typeof(Index) }), CLRRedirections.ConstructRange);
+            RegisterCLRMethodRedirectionNeo(typeof(Range).GetProperty(nameof(Range.Start)).GetMethod, CLRRedirections.RangeStart);
+            RegisterCLRMethodRedirectionNeo(typeof(Range).GetProperty(nameof(Range.End)).GetMethod, CLRRedirections.RangeEnd);
+            RegisterCLRMethodRedirectionNeo(typeof(Range).GetProperty(nameof(Range.All)).GetMethod, CLRRedirections.RangeAll);
+            RegisterCLRMethodRedirectionNeo(typeof(Range).GetMethod(nameof(Range.StartAt)), CLRRedirections.RangeStartAt);
+            RegisterCLRMethodRedirectionNeo(typeof(Range).GetMethod(nameof(Range.EndAt)), CLRRedirections.RangeEndAt);
+            RegisterCLRMethodRedirectionNeo(typeof(Range).GetMethod(nameof(Range.GetOffsetAndLength)), CLRRedirections.RangeGetOffsetAndLength);
+
+            RegisterCLRMethodRedirectionNeo(typeof(Array).GetProperty(nameof(Array.Length)).GetMethod, CLRRedirections.ArrayLength);
+            RegisterCLRMethodRedirectionNeo(typeof(Array).GetProperty(nameof(Array.LongLength)).GetMethod, CLRRedirections.ArrayLongLength);
+            RegisterCLRMethodRedirectionNeo(typeof(Array).GetProperty(nameof(Array.Rank)).GetMethod, CLRRedirections.ArrayRank);
+            RegisterCLRMethodRedirectionNeo(typeof(Array).GetMethod(nameof(Array.GetLength)), CLRRedirections.ArrayGetLength);
+            RegisterCLRMethodRedirectionNeo(typeof(Array).GetMethod(nameof(Array.GetLongLength)), CLRRedirections.ArrayGetLongLength);
+            RegisterCLRMethodRedirectionNeo(typeof(Array).GetMethod(nameof(Array.GetLowerBound)), CLRRedirections.ArrayGetLowerBound);
+            RegisterCLRMethodRedirectionNeo(typeof(Array).GetMethod(nameof(Array.GetUpperBound)), CLRRedirections.ArrayGetUpperBound);
+            foreach (var method in typeof(Array).GetMethods(BindingFlags.Public | BindingFlags.Static))
+                if (method.Name == nameof(Array.Clear) || method.Name == nameof(Array.Copy))
+                    RegisterCLRMethodRedirectionNeo(method, CLRRedirections.ArrayRangeOperation);
+
+            foreach (var method in typeof(MemoryExtensions).GetMethods(BindingFlags.Public | BindingFlags.Static))
+            {
+                if (method.Name != nameof(MemoryExtensions.AsSpan)) continue;
+                var parameters = method.GetParameters();
+                var source = parameters[0].ParameterType;
+                if (source != typeof(string) && !source.IsSZArray) continue;
+                CLRRedirectionDelegateNeo redirect;
+                if (parameters.Length > 3 || (parameters.Length >= 2 && parameters[1].ParameterType != typeof(int)) ||
+                    (parameters.Length == 3 && parameters[2].ParameterType != typeof(int)))
+                    redirect = CLRRedirections.UnsupportedSpanMember;
+                else if (source == typeof(string))
+                {
+                    if (parameters.Length == 1) redirect = CLRRedirections.StringAsSpan;
+                    else if (parameters.Length == 2) redirect = CLRRedirections.StringAsSpanFrom;
+                    else redirect = CLRRedirections.StringAsSpanSegment;
+                }
+                else
+                {
+                    if (parameters.Length == 1) redirect = CLRRedirections.ArrayAsSpan;
+                    else if (parameters.Length == 2) redirect = CLRRedirections.ArrayAsSpanFrom;
+                    else redirect = CLRRedirections.ArrayAsSpanSegment;
+                }
+                RegisterCLRMethodRedirectionNeo(method, redirect);
+            }
 #endif
             var mi = typeof(System.Runtime.CompilerServices.RuntimeHelpers).GetMethod("InitializeArray");
             RegisterCLRMethodRedirection(mi, CLRRedirections.InitializeArray);
@@ -2123,7 +2177,7 @@ namespace ILRuntime.Runtime.Enviorment
 #if ENABLE_NEO_MODE
                 if (typeDef is ArrayType rectangular && rectangular.Rank > 1)
                 {
-                    method = ILIntepreter.BindRectangularArray(type, methodname, _ref.Parameters.Count);
+                    method = CLRRedirections.BindRectangularArray(type, methodname, _ref.Parameters.Count);
                     invalidToken = typeDef.ContainsGenericParameter;
                     mapMethod[invalidToken ? method.GetHashCode() : hashCode] = method;
                     return method;

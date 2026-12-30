@@ -228,7 +228,7 @@ namespace ILRuntime.CLR.Method
 #if ENABLE_NEO_MODE
                     if (redirectNeo == null && isConstructor && declaringType.IsTupleValue &&
                         declaringType.StructStorage == StructStorage.Inline && ParameterCount < 8)
-                        redirectNeo = ILIntepreter.BindTupleConstructor(this);
+                        redirectNeo = CLRRedirections.BindTupleConstructor(this);
 #endif
                 }
                 return redirectNeo;
@@ -321,14 +321,6 @@ namespace ILRuntime.CLR.Method
 #if ENABLE_NEO_MODE
             if (type.IsSpanView || type.IsSpanCursor)
                 redirectNeo = BindSpanMethod(type);
-            else if (def.DeclaringType == typeof(MemoryExtensions) && def.Name == nameof(MemoryExtensions.AsSpan))
-                redirectNeo = BindAsSpan();
-            else if (def.DeclaringType == typeof(Index))
-                redirectNeo = BindIndexMethod(def);
-            else if (def.DeclaringType == typeof(Range))
-                redirectNeo = BindRangeMethod(def);
-            else if (def.DeclaringType == typeof(Array))
-                redirectNeo = BindArrayQuery(def);
 #endif
         }
         internal unsafe CLRMethod(ConstructorInfo def, CLRType type, ILRuntime.Runtime.Enviorment.AppDomain domain)
@@ -337,10 +329,6 @@ namespace ILRuntime.CLR.Method
 #if ENABLE_NEO_MODE
             if (type.IsSpanView)
                 redirectNeo = BindSpanConstructor(def);
-            else if (def.DeclaringType == typeof(Index))
-                redirectNeo = ILIntepreter.ConstructIndex;
-            else if (def.DeclaringType == typeof(Range))
-                redirectNeo = ILIntepreter.ConstructRange;
 #endif
             declaringType = type;
             this.appdomain = domain;
@@ -352,50 +340,6 @@ namespace ILRuntime.CLR.Method
         }
 
 #if ENABLE_NEO_MODE
-        // Resolve overloads once. The interpreter calls redirectNeo directly for each invocation.
-        internal Type SpanArrayType { get; private set; }
-
-        static unsafe CLRRedirectionDelegateNeo BindArrayQuery(MethodInfo method)
-        {
-            string name = method.Name;
-            if (name == nameof(Array.Clear) || name == nameof(Array.Copy))
-                return ILIntepreter.ArrayRangeOperation;
-            if (name == "get_" + nameof(Array.Length)) return ILIntepreter.ArrayLength;
-            if (name == "get_" + nameof(Array.LongLength)) return ILIntepreter.ArrayLongLength;
-            if (name == "get_" + nameof(Array.Rank)) return ILIntepreter.ArrayRank;
-            if (name == nameof(Array.GetLength)) return ILIntepreter.ArrayGetLength;
-            if (name == nameof(Array.GetLongLength)) return ILIntepreter.ArrayGetLongLength;
-            if (name == nameof(Array.GetLowerBound)) return ILIntepreter.ArrayGetLowerBound;
-            if (name == nameof(Array.GetUpperBound)) return ILIntepreter.ArrayGetUpperBound;
-            return null;
-        }
-
-        static unsafe CLRRedirectionDelegateNeo BindIndexMethod(MethodInfo method)
-        {
-            string name = method.Name;
-            if (name == "get_" + nameof(Index.Start)) return ILIntepreter.IndexStart;
-            if (name == "get_" + nameof(Index.End)) return ILIntepreter.IndexEnd;
-            if (name == "get_" + nameof(Index.Value)) return ILIntepreter.IndexValue;
-            if (name == "get_" + nameof(Index.IsFromEnd)) return ILIntepreter.IndexIsFromEnd;
-            if (name == nameof(Index.FromStart)) return ILIntepreter.IndexFromStart;
-            if (name == nameof(Index.FromEnd)) return ILIntepreter.IndexFromEnd;
-            if (name == nameof(Index.GetOffset)) return ILIntepreter.IndexGetOffset;
-            if (name == "op_Implicit") return ILIntepreter.IndexImplicit;
-            return null;
-        }
-
-        static unsafe CLRRedirectionDelegateNeo BindRangeMethod(MethodInfo method)
-        {
-            string name = method.Name;
-            if (name == "get_" + nameof(Range.Start)) return ILIntepreter.RangeStart;
-            if (name == "get_" + nameof(Range.End)) return ILIntepreter.RangeEnd;
-            if (name == "get_" + nameof(Range.All)) return ILIntepreter.RangeAll;
-            if (name == nameof(Range.StartAt)) return ILIntepreter.RangeStartAt;
-            if (name == nameof(Range.EndAt)) return ILIntepreter.RangeEndAt;
-            if (name == nameof(Range.GetOffsetAndLength)) return ILIntepreter.RangeGetOffsetAndLength;
-            return null;
-        }
-
         static bool IsArraySlice(ParameterInfo[] parameters)
         {
             return parameters.Length > 0 && parameters[0].ParameterType.IsSZArray &&
@@ -406,35 +350,14 @@ namespace ILRuntime.CLR.Method
         unsafe CLRRedirectionDelegateNeo BindSpanConstructor(ConstructorInfo constructor)
         {
             var parameters = constructor.GetParameters();
-            if (!IsArraySlice(parameters)) return ILIntepreter.UnsupportedSpanMember;
+            if (!IsArraySlice(parameters)) return CLRRedirections.UnsupportedSpanMember;
             if (constructor.DeclaringType.GetGenericTypeDefinition() == typeof(ReadOnlySpan<>))
             {
-                if (parameters.Length == 1) return ILIntepreter.ConstructReadOnlySpan;
-                return ILIntepreter.ConstructReadOnlySpanSegment;
+                if (parameters.Length == 1) return CLRRedirections.ConstructReadOnlySpan;
+                return CLRRedirections.ConstructReadOnlySpanSegment;
             }
-            SpanArrayType = parameters[0].ParameterType;
-            if (parameters.Length == 1) return ILIntepreter.ConstructSpan;
-            return ILIntepreter.ConstructSpanSegment;
-        }
-
-        unsafe CLRRedirectionDelegateNeo BindAsSpan()
-        {
-            var parameters = ParametersCLR;
-            Type source = parameters[0].ParameterType;
-            if (source != typeof(string) && !source.IsSZArray) return null;
-            if (parameters.Length > 3 || (parameters.Length >= 2 && parameters[1].ParameterType != typeof(int)) ||
-                (parameters.Length == 3 && parameters[2].ParameterType != typeof(int)))
-                return ILIntepreter.UnsupportedSpanMember;
-            if (source == typeof(string))
-            {
-                if (parameters.Length == 1) return ILIntepreter.StringAsSpan;
-                if (parameters.Length == 2) return ILIntepreter.StringAsSpanFrom;
-                return ILIntepreter.StringAsSpanSegment;
-            }
-            SpanArrayType = source;
-            if (parameters.Length == 1) return ILIntepreter.ArrayAsSpan;
-            if (parameters.Length == 2) return ILIntepreter.ArrayAsSpanFrom;
-            return ILIntepreter.ArrayAsSpanSegment;
+            if (parameters.Length == 1) return CLRRedirections.ConstructSpan;
+            return CLRRedirections.ConstructSpanSegment;
         }
 
         unsafe CLRRedirectionDelegateNeo BindSpanMethod(CLRType type)
@@ -442,22 +365,22 @@ namespace ILRuntime.CLR.Method
             string name = def.Name;
             if (type.IsSpanCursor)
             {
-                if (name == nameof(Span<int>.Enumerator.MoveNext)) return ILIntepreter.SpanMoveNext;
-                if (name == "get_" + nameof(Span<int>.Enumerator.Current)) return ILIntepreter.SpanCurrent;
-                return ILIntepreter.UnsupportedSpanMember;
+                if (name == nameof(Span<int>.Enumerator.MoveNext)) return CLRRedirections.SpanMoveNext;
+                if (name == "get_" + nameof(Span<int>.Enumerator.Current)) return CLRRedirections.SpanCurrent;
+                return CLRRedirections.UnsupportedSpanMember;
             }
-            if (name == "get_Item") return ILIntepreter.SpanItem;
-            if (name == "get_" + nameof(Span<int>.Length)) return ILIntepreter.SpanLength;
-            if (name == "get_" + nameof(Span<int>.IsEmpty)) return ILIntepreter.SpanIsEmpty;
-            if (name == "get_" + nameof(Span<int>.Empty)) return ILIntepreter.SpanEmpty;
-            if (name == nameof(Span<int>.GetEnumerator)) return ILIntepreter.SpanGetEnumerator;
-            if (name == nameof(Span<int>.Clear)) return ILIntepreter.SpanClear;
-            if (name == nameof(Span<int>.CopyTo)) return ILIntepreter.SpanCopyTo;
-            if (name == nameof(Span<int>.TryCopyTo)) return ILIntepreter.SpanTryCopyTo;
+            if (name == "get_Item") return CLRRedirections.SpanItem;
+            if (name == "get_" + nameof(Span<int>.Length)) return CLRRedirections.SpanLength;
+            if (name == "get_" + nameof(Span<int>.IsEmpty)) return CLRRedirections.SpanIsEmpty;
+            if (name == "get_" + nameof(Span<int>.Empty)) return CLRRedirections.SpanEmpty;
+            if (name == nameof(Span<int>.GetEnumerator)) return CLRRedirections.SpanGetEnumerator;
+            if (name == nameof(Span<int>.Clear)) return CLRRedirections.SpanClear;
+            if (name == nameof(Span<int>.CopyTo)) return CLRRedirections.SpanCopyTo;
+            if (name == nameof(Span<int>.TryCopyTo)) return CLRRedirections.SpanTryCopyTo;
             if (name == nameof(Span<int>.Slice))
             {
-                if (ParameterCount == 1) return ILIntepreter.SpanSliceFrom;
-                if (ParameterCount == 2) return ILIntepreter.SpanSlice;
+                if (ParameterCount == 1) return CLRRedirections.SpanSliceFrom;
+                if (ParameterCount == 2) return CLRRedirections.SpanSlice;
             }
             if (name == "op_Implicit" && ParameterCount == 1)
             {
@@ -465,14 +388,13 @@ namespace ILRuntime.CLR.Method
                 if (source.IsSZArray)
                 {
                     if (def.DeclaringType.GetGenericTypeDefinition() == typeof(ReadOnlySpan<>))
-                        return ILIntepreter.ArrayToReadOnlySpan;
-                    SpanArrayType = source;
-                    return ILIntepreter.ArrayToSpan;
+                        return CLRRedirections.ArrayToReadOnlySpan;
+                    return CLRRedirections.ArrayToSpan;
                 }
                 if (source.IsGenericType && source.GetGenericTypeDefinition() == typeof(Span<>))
-                    return ILIntepreter.SpanToReadOnly;
+                    return CLRRedirections.SpanToReadOnly;
             }
-            return ILIntepreter.UnsupportedSpanMember;
+            return CLRRedirections.UnsupportedSpanMember;
         }
 #endif
 

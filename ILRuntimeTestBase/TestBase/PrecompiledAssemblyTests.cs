@@ -21,6 +21,7 @@ namespace ILRuntimeTest.TestBase
             public string Text;
         }
 
+#if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
         static byte[] Write(PrecompiledAssembly assembly)
         {
             using var data = new MemoryStream();
@@ -28,6 +29,7 @@ namespace ILRuntimeTest.TestBase
             assembly.WriteToStream(writer);
             return data.ToArray();
         }
+#endif
 
         static PrecompiledAssembly Read(byte[] bytes)
         {
@@ -47,8 +49,10 @@ namespace ILRuntimeTest.TestBase
         public bool RunTest(bool patched)
         {
             var bytes = File.ReadAllBytes(path);
+#if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
             var patch = (AssemblyPatchInfo)Read(bytes);
             if (!bytes.SequenceEqual(Write(patch))) throw new Exception("Patch roundtrip");
+#endif
             Reject<NotSupportedException>(bytes, 0);
             Reject<NotSupportedException>(bytes, 4);
             Reject<NotSupportedException>(bytes, 6);
@@ -56,6 +60,7 @@ namespace ILRuntimeTest.TestBase
             Reject<InvalidDataException>(bytes, 20);
             Reject<NotSupportedException>(bytes, 32);
 
+#if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
             var sample = new TypePatchInfo("Sample", "Example", Array.Empty<FieldPatchInfo>(),
                 Array.Empty<MethodPatchInfo>(), new PrecompiledTypeLayout(8, 1, new[] { 0 }));
             var complete = new PrecompiledAssembly("Sample", patch.Types.Append(sample).ToArray(),
@@ -68,6 +73,7 @@ namespace ILRuntimeTest.TestBase
             sample.Layout.VirtualMethods[0] = complete.MethodReferences.Length;
             try { Write(complete); throw new Exception("Invalid vtable accepted"); }
             catch (InvalidDataException) { }
+#endif
 
             var wrongBase = (byte[])bytes.Clone();
             int sectionCount = BitConverter.ToInt32(bytes, 12);

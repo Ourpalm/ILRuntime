@@ -2,16 +2,16 @@
 using System;
 using System.Runtime.CompilerServices;
 using ILRuntime.CLR.Method;
-using ILRuntime.CLR.TypeSystem;
+using ILRuntime.Runtime.Intepreter;
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
 using AutoList = System.Collections.Generic.List<object>;
 #else
 using AutoList = ILRuntime.Other.UncheckedList<object>;
 #endif
 
-namespace ILRuntime.Runtime.Intepreter
+namespace ILRuntime.Runtime.Enviorment
 {
-    public unsafe partial class ILIntepreter
+    unsafe static partial class CLRRedirections
     {
         // The owner lives in the reference region. No managed interior pointer escapes a call.
         struct SpanView
@@ -22,7 +22,7 @@ namespace ILRuntime.Runtime.Intepreter
 
         static void StoreView(byte* destination, AutoList roots, int root, object owner, SpanView view)
         {
-            CommitNeoReferenceResult(destination, roots, root, owner);
+            ILIntepreter.CommitNeoReferenceResult(destination, roots, root, owner);
             Unsafe.WriteUnaligned(destination + 4, view);
         }
 
@@ -34,29 +34,21 @@ namespace ILRuntime.Runtime.Intepreter
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        static ref byte ViewReceiver(ILIntepreter vm, byte* frame, AutoList refs, int size)
+        static ref byte ViewReceiver(ILIntepreter vm, byte* frame, AutoList refs, int size, int refCount,
+            out AutoList roots, out int index)
         {
-            // Length and cursor movement do not need to locate the managed owner.
-            ref byte receiver = ref vm.ResolveNeoValueAddress(*(int*)frame, *(int*)(frame + 4), size, 0,
-                refs, out _, out _);
+            // Unity's C# 9 compiler includes out arguments in the returned reference's escape scope.
+            ref byte receiver = ref vm.ResolveNeoValueAddress(*(int*)frame, *(int*)(frame + 4), size, refCount,
+                refs, out roots, out index);
             if (Unsafe.IsNullRef(ref receiver)) throw new InvalidProgramException("Invalid span receiver.");
-            return ref receiver;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        static ref byte ViewReceiver(ILIntepreter vm, byte* frame, AutoList refs, int size, out object owner)
-        {
-            ref byte receiver = ref vm.ResolveNeoValueAddress(*(int*)frame, *(int*)(frame + 4), size, 1,
-                refs, out var roots, out int index);
-            if (Unsafe.IsNullRef(ref receiver)) throw new InvalidProgramException("Invalid span receiver.");
-            owner = roots[index];
             return ref receiver;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static SpanView ReadView(ILIntepreter vm, byte* frame, AutoList refs, out object owner)
         {
-            ref byte receiver = ref ViewReceiver(vm, frame, refs, 12, out owner);
+            ref byte receiver = ref ViewReceiver(vm, frame, refs, 12, 1, out var roots, out int index);
+            owner = roots[index];
             return Unsafe.ReadUnaligned<SpanView>(ref Unsafe.Add(ref receiver, 4));
         }
 
@@ -81,7 +73,7 @@ namespace ILRuntime.Runtime.Intepreter
         static Array WritableArray(byte* args, AutoList refs, CLRMethod method)
         {
             Array array = ReadArray(args, refs);
-            if (array != null && array.GetType() != method.SpanArrayType)
+            if (array != null && array.GetType() != method.ParametersCLR[0].ParameterType)
                 throw new ArrayTypeMismatchException();
             return array;
         }
@@ -216,14 +208,14 @@ namespace ILRuntime.Runtime.Intepreter
         internal static void SpanLength(ILIntepreter vm, byte* frame, AutoList refs, CLRMethod method,
             bool newObject, byte* result, int root)
         {
-            ref byte receiver = ref ViewReceiver(vm, frame, refs, 12);
+            ref byte receiver = ref ViewReceiver(vm, frame, refs, 12, 0, out _, out _);
             if (result != null) *(int*)result = Unsafe.ReadUnaligned<int>(ref Unsafe.Add(ref receiver, 8));
         }
 
         internal static void SpanIsEmpty(ILIntepreter vm, byte* frame, AutoList refs, CLRMethod method,
             bool newObject, byte* result, int root)
         {
-            ref byte receiver = ref ViewReceiver(vm, frame, refs, 12);
+            ref byte receiver = ref ViewReceiver(vm, frame, refs, 12, 0, out _, out _);
             if (result != null) *(int*)result = Unsafe.ReadUnaligned<int>(ref Unsafe.Add(ref receiver, 8)) == 0 ? 1 : 0;
         }
 
@@ -291,7 +283,7 @@ namespace ILRuntime.Runtime.Intepreter
         internal static void SpanMoveNext(ILIntepreter vm, byte* frame, AutoList refs, CLRMethod method,
             bool newObject, byte* result, int root)
         {
-            ref byte receiver = ref ViewReceiver(vm, frame, refs, 16);
+            ref byte receiver = ref ViewReceiver(vm, frame, refs, 16, 0, out _, out _);
             ref int position = ref Unsafe.As<byte, int>(ref Unsafe.Add(ref receiver, 12));
             bool more = position + 1 < Unsafe.ReadUnaligned<int>(ref Unsafe.Add(ref receiver, 8));
             if (more) position++;
@@ -318,7 +310,8 @@ namespace ILRuntime.Runtime.Intepreter
         internal static void SpanCurrent(ILIntepreter vm, byte* frame, AutoList refs, CLRMethod method,
             bool newObject, byte* result, int root)
         {
-            ref byte receiver = ref ViewReceiver(vm, frame, refs, 16, out var owner);
+            ref byte receiver = ref ViewReceiver(vm, frame, refs, 16, 1, out var roots, out int index);
+            var owner = roots[index];
             var view = Unsafe.ReadUnaligned<SpanView>(ref Unsafe.Add(ref receiver, 4));
             int position = Unsafe.ReadUnaligned<int>(ref Unsafe.Add(ref receiver, 12));
             WriteElementAddress(view, position, owner, refs, result, root);

@@ -19,7 +19,7 @@ using AutoList = ILRuntime.Other.UncheckedList<object>;
 #endif
 namespace ILRuntime.Runtime.Enviorment
 {
-    unsafe static class CLRRedirections
+    unsafe static partial class CLRRedirections
     {
 #if ENABLE_NEO_MODE
         internal static void StringRepeatConstructorNeo(ILIntepreter intp, byte* frameBase, AutoList mStack,

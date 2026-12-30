@@ -258,7 +258,7 @@ namespace ILRuntime.Runtime.Intepreter
             return ref Unsafe.NullRef<byte>();
         }
 
-        ref byte ResolveNeoFrameBytes(int offset, int size)
+        internal ref byte ResolveNeoFrameBytes(int offset, int size)
         {
             byte* target = (byte*)stack.StackBase + offset;
             foreach (var frame in stack.Frames)

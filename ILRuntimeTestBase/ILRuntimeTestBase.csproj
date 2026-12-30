@@ -44,6 +44,9 @@
     <DefineConstants>ENABLE_NEO_MODE;ILRUNTIME_PRECOMPILED_ONLY</DefineConstants>
     <Optimize>true</Optimize>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(ILRuntimeHardened)'=='true'">
+    <DefineConstants>$(DefineConstants);ILRUNTIME_HARDENED</DefineConstants>
+  </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\ILRuntime\ILRuntime.csproj" />

@@ -1,20 +1,19 @@
 #if ENABLE_NEO_MODE
 using System;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using ILRuntime.CLR.Method;
 using ILRuntime.CLR.TypeSystem;
+using ILRuntime.Runtime.Intepreter;
 using ILRuntime.Runtime.Intepreter.RegisterVM;
-using ILRuntime.Runtime.Enviorment;
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
 using AutoList = System.Collections.Generic.List<object>;
 #else
 using AutoList = ILRuntime.Other.UncheckedList<object>;
 #endif
 
-namespace ILRuntime.Runtime.Intepreter
+namespace ILRuntime.Runtime.Enviorment
 {
-    public unsafe partial class ILIntepreter
+    unsafe static partial class CLRRedirections
     {
         // ValueTuple has auto layout. Copy the arguments to their logical field slots,
         // never reinterpret its CLR bytes as an interpreter frame.
@@ -55,7 +54,7 @@ namespace ILRuntime.Runtime.Intepreter
                             roots[root + field.Root] = index < 0 ? null : refs[index];
                         }
                         else
-                            CopyNeoValue(field.Layout, source, refs, vm.NeoRedirectArgumentRefBase + field.Root,
+                            ILIntepreter.CopyNeoValue(field.Layout, source, refs, vm.NeoRedirectArgumentRefBase + field.Root,
                                 target + field.Offset, roots, root + field.Root);
                     }
             };
