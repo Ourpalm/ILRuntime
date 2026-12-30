@@ -13,6 +13,21 @@ try {
         }
         $tool = if ($config -like '*_Neo') { 'ilrtc-neo' } else { 'ilrtc' }
         $compiler = "ILRuntimeCompiler/bin/$config/net8.0/$tool.exe"
+        $hint = (& $compiler 2>&1) -join "`n"
+        if ($LASTEXITCODE -ne 1 -or $hint -notmatch 'Usage:' -or $hint -notmatch '--help' -or $hint -match 'Exception') {
+            throw "$tool did not show a short usage hint without arguments"
+        }
+        $helpText = (& $compiler --help) -join "`n"
+        if ($LASTEXITCODE -ne 0 -or ($helpText.Contains('--register') -ne ($tool -eq 'ilrtc'))) {
+            throw "$tool showed incorrect VM options"
+        }
+        foreach ($section in 'Usage:', 'Options:', 'Hardening:', '--opcode-psk', '--metadata-key', '--generate-opcodes', 'Examples:') {
+            if (!$helpText.Contains($section)) { throw "$tool help missing $section" }
+        }
+        foreach ($flag in '-h', '/help', '/help\', '/?') {
+            $aliasText = (& $compiler $flag) -join "`n"
+            if ($LASTEXITCODE -ne 0 -or $aliasText -cne $helpText) { throw "$tool $flag differs from --help" }
+        }
         $modes = if ($config -like '*_Neo') { 2 } else { 0, 1 }
         foreach ($mode in $modes) {
             $flags = @()

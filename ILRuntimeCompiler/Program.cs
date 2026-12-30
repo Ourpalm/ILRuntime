@@ -6,24 +6,82 @@ using ILRuntime.Mono.Cecil;
 using ILRuntime.Mono.Cecil.Cil;
 
 #if ENABLE_NEO_MODE
-const string usage = "ilrtc-neo.exe input.dll [-o output.ilc] [-r directory]... [--debug[=path.pdb]]";
+const string tool = "ilrtc-neo.exe";
+const string target = "Neo";
+const string registerOption = "";
 #else
-const string usage = "ilrtc.exe input.dll [--register] [-o output.ilc] [-r directory]... [--debug[=path.pdb]]";
+const string tool = "ilrtc.exe";
+const string target = "Legacy";
+const string registerOption = " --register";
 #endif
+const string usage = $"""
+    Usage:
+      {tool} <input.dll> [options]
+      {tool} --generate-opcodes <runtime-dir> <psk-file>
+    """;
+
+if (args.Length == 0)
+{
+    Console.Error.WriteLine($"""
+        {tool}: missing input DLL.
+
+        {usage}
+
+        Example: {tool} Game.dll -o Game.ilc
+        Run '{tool} --help' for all options and examples.
+        """);
+    return 1;
+}
+
+if (args.Length == 1 && args[0] is "--help" or "-h" or "/help" or @"/help\" or "/?")
+{
+    Console.WriteLine($"""
+        ILRuntime {target} compiler
+        Compile a .NET assembly (.dll) to a precompiled ILRuntime file (.ilc).
+
+        {usage}
+
+        Options:
+          -o <output.ilc>         Set the output path. Defaults to the input path
+                                  with the extension changed to .ilc.
+          -r <directory>          Add a dependency search directory. Repeatable.
+          --debug[=<path.pdb>]    Embed symbols from the specified PDB, or use the
+                                  embedded PDB or the PDB beside the DLL.
+        """);
+#if !ENABLE_NEO_MODE
+    Console.WriteLine("  --register              Use RegisterVM. Required for hardening.");
+#endif
+    Console.WriteLine($"""
+          -h, --help, /?, /help   Show this help and exit.
+
+        Hardening:
+          --opcode-psk <file>     Shuffle opcodes using a 32-byte key file.
+                                  Cannot be combined with --debug.
+          --metadata-key <file>   Encrypt metadata and authenticate the file using
+                                  a separate 32-byte key. Requires --opcode-psk.
+
+          With --opcode-psk alone, metadata is plaintext and the file has no HMAC.
+
+        Opcode generation:
+          --generate-opcodes <runtime-dir> <psk-file>
+              Generate OpCodeREnum.Generated.cs in the ILRuntime source tree.
+              Use the same 32-byte key file as --opcode-psk.
+
+        Examples:
+          {tool} Game.dll -r Lib -o Game.ilc
+          {tool} Game.dll --debug=Game.pdb
+          {tool} --generate-opcodes ILRuntime opcode.key
+          {tool} Launcher.dll{registerOption} --opcode-psk opcode.key
+          {tool} Game.dll{registerOption} --opcode-psk opcode.key --metadata-key meta.key
+        """);
+    return 0;
+}
+
 try
 {
     if (args.Length == 3 && args[0] == "--generate-opcodes")
     {
         OpcodeGenerator.Generate(args[1], File.ReadAllBytes(args[2]));
-        return 0;
-    }
-    if (args.Length == 1 && args[0] == "--help")
-    {
-        Console.WriteLine(usage);
-        Console.WriteLine("Hardened output: --opcode-psk <32-byte PSK file> [--metadata-key <32-byte key file>] (register VM only, no --debug).");
-        Console.WriteLine("Without --metadata-key, metadata is plaintext and the file has no authentication tag.");
-        Console.WriteLine("--debug embeds symbols from embedded or adjacent PDB. --debug=path.pdb selects an external PDB.");
-        Console.WriteLine("Generate a build-specific opcode map: --generate-opcodes <ILRuntime directory> <32-byte PSK file>");
         return 0;
     }
     string input = null, output = null;
