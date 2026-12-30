@@ -86,9 +86,11 @@ namespace ILRuntime
             };
         }
 
-        internal static void Write(BinaryWriter writer, OpCodeR op)
+        internal static void Write(BinaryWriter writer, OpCodeR op, int[] opcodeIds)
         {
-            writer.Write((ushort)(Header((int)op.Code) | Flag(op.Register1, 0) | Flag(op.Register2, 1) |
+            int code = (int)op.Code;
+            if (opcodeIds != null) code = opcodeIds[code];
+            writer.Write((ushort)(Header(code) | Flag(op.Register1, 0) | Flag(op.Register2, 1) |
                 Flag(op.Register3, 2) | Flag(op.Register4, 3) | Flag(op.OperandLong, 4) | Flag(op.Operand4, 5)));
             WriteValue(writer, op.Register1);
             WriteValue(writer, op.Register2);

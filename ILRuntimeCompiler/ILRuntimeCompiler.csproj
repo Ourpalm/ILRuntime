@@ -18,7 +18,7 @@
       <HintPath>../Dependencies/netstandard2.0/ILRuntime.Mono.Cecil.dll</HintPath>
     </Reference>
   </ItemGroup>
-  <PropertyGroup Condition="'$(ILRuntimeHardened)'=='true'">
-    <DefineConstants>$(DefineConstants);ILRUNTIME_HARDENED</DefineConstants>
-  </PropertyGroup>
+  <Target Name="CheckCompilerMode" BeforeTargets="PrepareForBuild" Condition="'$(ILRuntimeHardened)'=='true'">
+    <Error Text="Build ilrtc without ILRuntimeHardened. Pass --opcode-psk and --metadata-key when compiling hardened ILC." />
+  </Target>
 </Project>

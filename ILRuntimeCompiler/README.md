@@ -25,7 +25,7 @@ ILRuntimeCompiler/bin/Release/net8.0/ilrtc.exe Game.dll --register --debug -o Ga
 ILRuntimeCompiler/bin/Release_Neo/net8.0/ilrtc-neo.exe Game.dll --debug=Symbols/Game.pdb -o Game.neo.ilc
 ```
 
-三种模式都支持两种写法。`--debug` 优先读取 DLL 内嵌的 Portable PDB，没有内嵌符号时读取同目录同名 PDB。`--debug=路径` 只读指定文件。重复指定、符号缺失、损坏或与 DLL 不匹配时编译失败。加固编译器拒绝这两个参数。
+三种模式都支持两种写法。`--debug` 优先读取 DLL 内嵌的 Portable PDB，没有内嵌符号时读取同目录同名 PDB。`--debug=路径` 只读指定文件。重复指定、符号缺失、损坏或与 DLL 不匹配时编译失败。生成加固文件时禁止使用这两个参数。
 
 运行时照常调用 `domain.LoadAssembly(stream, precompiledAsm: true)`，无需原始 DLL 或 PDB。交互调试需要启用调试服务的运行时和对应版本的源码。文件中包含源码路径、行列与变量名，发布时可省略调试参数。输入程序集已优化掉的变量和源码位置无法从符号恢复。
 
@@ -57,24 +57,27 @@ Neo 为能确定布局的类型保存实例和静态字段的偏移。开放泛�
 
 ## 加固构建
 
-先用普通编译器和独立的 32 字节随机 PSK 生成编号表，再用同一份源码构建工具和客户端。以下路径均相对于仓库根目录。两个密钥文件均为原始二进制，分别由项目管理。
+每个 VM 的编译器只需构建一次。省略密钥参数时生成普通文件。`--opcode-psk` 启用操作码混淆，追加 `--metadata-key` 启用元数据加密和整包认证。单独传入 `--metadata-key` 会报错。两个文件分别存放独立的 32 字节随机操作码 PSK 和元数据密钥，均为原始二进制。以下路径均相对于仓库根目录。
 
 ```powershell
 dotnet build ILRuntimeCompiler -c Release_Neo
 $compiler = 'ILRuntimeCompiler/bin/Release_Neo/net8.0/ilrtc-neo.exe'
 & $compiler --generate-opcodes ILRuntime $env:ILR_OPCODE_PSK_FILE
-dotnet build ILRuntimeCompiler -c Release_Neo -p:ILRuntimeHardened=true
 dotnet build ILRuntime -c Release_Neo_AOT -f netstandard2.1 -p:ILRuntimeHardened=true
-& $compiler Game.dll -r Lib -o Game.neo.ilc --metadata-key $env:ILR_METADATA_KEY_FILE
+& $compiler Game.dll -r Lib -o Game.neo.ilc
+& $compiler Launcher.dll -r Lib -o Launcher.ilc --opcode-psk $env:ILR_OPCODE_PSK_FILE
+& $compiler Game.dll -r Lib -o Game.neo.hardened.ilc --opcode-psk $env:ILR_OPCODE_PSK_FILE --metadata-key $env:ILR_METADATA_KEY_FILE
 ```
+
+加固客户端可用未设置密钥的 AppDomain 加载 `Launcher.ilc`。Launcher 在第二个 AppDomain 上调用 `SetAssemblyMetadataKey` 后加载 `Game.neo.hardened.ilc`。两个文件和客户端须使用同一张编号表。只混淆操作码的文件没有 HMAC，元数据、方法引用和字符串仍为明文。请仅加载来源可信的 Launcher，勿在其中硬编码密钥。双域执行示例见 [Bootstrap.cs](../ILRuntimeCompiler.Tests/Launcher/Bootstrap.cs)。
 
 生成的 `ILRuntime/Runtime/Intepreter/OpCodes/OpCodeREnum.Generated.cs` 已忽略。构建系统需保留发布版本对应的 PSK 和生成器版本。若有 N 条寄存器操作码，生成器连续分配 0 至 N−1，指令头中的操作码仍占 10 位，最多支持 1024 条。
 
 为使两个解释器都能使用密集跳转表，生成器将截至 `Call_Redirect` 的操作码和 `EnterCatch` 放在第一组，其余 Neo 扩展指令放在第二组。每组按原始序号生成排序键，使用 ASCII 前缀 `ILRN2/opcodes/v1/` 加大写四位十六进制序号，计算 HMAC-SHA256 并按结果的 Base64 字符串做 Ordinal 排序。两组依次编号。表标识取生成的常量声明文本 SHA-256 的前 16 字节。客户端无需 PSK。
 
-从旧版稀疏编号升级或轮换 PSK 时，需重新生成操作码源码，用同一张表重建编译器、PatchTool 和客户端，并重新生成全部加固程序集和补丁。
+编译器写出加固文件时用与 `--generate-opcodes` 相同的 PSK 计算编号表。从旧版稀疏编号升级或轮换 PSK 时，需重新生成操作码源码，用同一张表重建 PatchTool 和客户端，并重新生成全部加固程序集和补丁。
 
-Legacy 加固使用 `Release` 和 `--register`。加固工具仅接受带元数据密钥的寄存器目标。普通工具拒绝密钥。两种构建会写入相同的配置输出目录，分发时按模式隔离。补丁构建见 [PatchTool](../PatchTool/README.md)。
+Legacy 加固使用 `Release` 和 `--register`。StackVM 仅支持普通文件。客户端仍需按普通或加固模式分别构建，加载对应的文件。补丁构建见 [PatchTool](../PatchTool/README.md)。
 
 ## 验证
 

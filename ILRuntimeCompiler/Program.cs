@@ -12,23 +12,18 @@ const string usage = "ilrtc.exe input.dll [--register] [-o output.ilc] [-r direc
 #endif
 try
 {
-#if !ILRUNTIME_HARDENED
     if (args.Length == 3 && args[0] == "--generate-opcodes")
     {
         OpcodeGenerator.Generate(args[1], File.ReadAllBytes(args[2]));
         return 0;
     }
-#endif
     if (args.Length == 1 && args[0] == "--help")
     {
         Console.WriteLine(usage);
-#if ILRUNTIME_HARDENED
-        Console.WriteLine("Required: --metadata-key <32-byte key file>");
-        Console.WriteLine("--debug is incompatible with hardened builds.");
-#else
+        Console.WriteLine("Hardened output: --opcode-psk <32-byte PSK file> [--metadata-key <32-byte key file>] (register VM only, no --debug).");
+        Console.WriteLine("Without --metadata-key, metadata is plaintext and the file has no authentication tag.");
         Console.WriteLine("--debug embeds symbols from embedded or adjacent PDB. --debug=path.pdb selects an external PDB.");
         Console.WriteLine("Generate a build-specific opcode map: --generate-opcodes <ILRuntime directory> <32-byte PSK file>");
-#endif
         return 0;
     }
     string input = null, output = null;
@@ -38,6 +33,7 @@ try
     bool register = false;
 #endif
     byte[] metadataKey = null;
+    byte[] opcodePsk = null;
     using var resolver = new DefaultAssemblyResolver();
     for (int i = 0; i < args.Length; i++)
     {
@@ -45,19 +41,18 @@ try
         {
             case "--debug":
             case string option when option.StartsWith("--debug=", StringComparison.Ordinal):
-#if ILRUNTIME_HARDENED
-                throw new ArgumentException("--debug is incompatible with hardened builds");
-#else
                 if (debug) throw new ArgumentException("Duplicate --debug");
                 debug = true;
                 if (args[i] != "--debug") pdb = Path.GetFullPath(args[i].Substring(8));
                 break;
-#endif
 #if !ENABLE_NEO_MODE
             case "--register" when !register:
                 register = true;
                 break;
 #endif
+            case "--opcode-psk" when opcodePsk == null && i + 1 < args.Length:
+                opcodePsk = File.ReadAllBytes(args[++i]);
+                break;
             case "--metadata-key" when metadataKey == null && i + 1 < args.Length:
                 metadataKey = File.ReadAllBytes(args[++i]);
                 break;
@@ -80,10 +75,20 @@ try
     output ??= Path.ChangeExtension(input, ".ilc");
     if (!string.Equals(Path.GetExtension(output), ".ilc", StringComparison.OrdinalIgnoreCase))
         throw new ArgumentException(usage);
+    if (metadataKey != null && opcodePsk == null)
+        throw new ArgumentException("--metadata-key requires --opcode-psk");
+    if (opcodePsk != null)
+    {
+        if (debug) throw new ArgumentException("--debug is incompatible with hardened builds");
+#if !ENABLE_NEO_MODE
+        if (!register) throw new ArgumentException("Hardened output requires --register");
+#endif
+        if (opcodePsk.Length != 32 || (metadataKey != null && metadataKey.Length != 32))
+            throw new ArgumentException("Each supplied key must be a 32-byte file");
+    }
     resolver.AddSearchDirectory(Path.GetDirectoryName(input));
     resolver.AddSearchDirectory(Path.GetDirectoryName(typeof(object).Assembly.Location));
     using var module = ModuleDefinition.ReadModule(input, new ReaderParameters { AssemblyResolver = resolver });
-    if (debug && metadataKey != null) throw new ArgumentException("--debug cannot be combined with --metadata-key");
     using var symbols = debug && (pdb != null || !module.GetDebugHeader().Entries.Any(e =>
         e.Directory.Type == ImageDebugType.EmbeddedPortablePdb))
         ? File.OpenRead(pdb ?? Path.ChangeExtension(input, ".pdb")) : null;
@@ -116,7 +121,13 @@ try
 #endif
     using var data = new MemoryStream();
     using var writer = new BinaryWriter(data);
-    assembly.WriteToStream(writer, metadataKey);
+    if (opcodePsk == null)
+        assembly.WriteToStream(writer);
+    else
+    {
+        var map = OpcodeGenerator.CreateMap(opcodePsk);
+        assembly.WriteHardened(writer, metadataKey, map.TableId, map.Ids);
+    }
     File.WriteAllBytes(output, data.ToArray());
     Console.WriteLine($"{output}: Mode={assembly.Mode}, {assembly.Types.Length} types, {data.Length} bytes");
     return 0;

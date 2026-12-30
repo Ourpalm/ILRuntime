@@ -19,13 +19,7 @@ namespace ILRuntime
         internal static IlcProtection Create(byte[] key)
         {
 #if ILRUNTIME_HARDENED
-            if (key == null || key.Length != 32)
-#if DEBUG
-                throw new ArgumentException("ILRN requires a 32-byte metadata key");
-#else
-                throw new ArgumentException();
-#endif
-            return new IlcProtection(key);
+            return CreateProtected(key);
 #else
             if (key != null)
 #if DEBUG
@@ -35,6 +29,17 @@ namespace ILRuntime
 #endif
             return null;
 #endif
+        }
+
+        internal static IlcProtection CreateProtected(byte[] key)
+        {
+            if (key == null || key.Length != 32)
+#if DEBUG
+                throw new ArgumentException("ILRN requires a 32-byte metadata key");
+#else
+                throw new ArgumentException();
+#endif
+            return new IlcProtection(key);
         }
 
         // HKDF-SHA256, one 32-byte block for each distinct purpose (RFC 5869).

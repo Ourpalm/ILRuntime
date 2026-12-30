@@ -47,7 +47,9 @@ namespace ILRuntime
         readonly ReferenceTable<TypeReferencePatchInfo> signatures =
             new ReferenceTable<TypeReferencePatchInfo>(true, (w, type) => type.WriteToStream(w));
 
-        internal PooledMetadataWriter(Stream stream, IlcProtection protection) : base(stream, protection) { }
+        internal readonly int[] OpcodeIds;
+        internal PooledMetadataWriter(Stream stream, IlcProtection protection, int[] opcodeIds = null) : base(stream, protection)
+            => OpcodeIds = opcodeIds;
 
         public override void Write(string value)
         {

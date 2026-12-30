@@ -1,4 +1,3 @@
-#if !ILRUNTIME_HARDENED
 using System;
 using System.IO;
 using System.Linq;
@@ -10,10 +9,10 @@ namespace ILRuntime
 {
     public static class OpcodeGenerator
     {
-        public static void Generate(string runtimeDirectory, byte[] psk)
+        internal static (int[] Ids, byte[] TableId, string[] Names, StringBuilder Text) CreateMap(byte[] psk)
         {
             if (psk.Length != 32) throw new ArgumentException("Expected a 32-byte opcode PSK");
-            var type = typeof(PrecompiledAssembly).Assembly.GetType("ILRuntime.Runtime.Intepreter.OpCodes.OpCodeREnum", true);
+            var type = typeof(Runtime.Intepreter.OpCodes.OpCodeREnum);
             var names = Enum.GetNames(type);
             if (names.Length > 1024) throw new InvalidOperationException("Opcode space exhausted");
             using var mac = new HMACSHA256(psk);
@@ -33,8 +32,14 @@ namespace ILRuntime
                 text.Append("        internal const int ").Append(names[i]).Append(" = ").Append(ids[i]).Append(";\n");
             using var sha = SHA256.Create();
             var hash = sha.ComputeHash(Encoding.ASCII.GetBytes(text.ToString()));
+            return (ids, hash.Take(16).ToArray(), names, text);
+        }
+
+        public static void Generate(string runtimeDirectory, byte[] psk)
+        {
+            var (_, tableId, names, text) = CreateMap(psk);
             text.Insert(0, "#if ILRUNTIME_HARDENED\nusing ILRuntime.Mono.Cecil.Cil;\nnamespace ILRuntime.Runtime.Intepreter.OpCodes\n{\n    internal static class OpCodeREnum\n    {\n");
-            text.Append("        internal static readonly byte[] TableId = { ").Append(string.Join(", ", hash.Take(16))).Append(" };\n");
+            text.Append("        internal static readonly byte[] TableId = { ").Append(string.Join(", ", tableId)).Append(" };\n");
             text.Append("        internal static bool IsDefined(int value) => (uint)value < ").Append(names.Length).Append(";\n");
             text.Append("#if !ILRUNTIME_PRECOMPILED_ONLY\n        internal static int FromCecil(Code code)\n        {\n            switch (code)\n            {\n");
             foreach (Code code in Enum.GetValues(typeof(Code)))
@@ -46,4 +51,3 @@ namespace ILRuntime
         }
     }
 }
-#endif

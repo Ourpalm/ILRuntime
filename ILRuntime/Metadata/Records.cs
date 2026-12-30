@@ -524,9 +524,9 @@ namespace ILRuntime.Metadata
                 for (int i = 0; i < CodeBodyRegister.Length; i++)
                 {
                     var op = CodeBodyRegister[i];
-                    if (bw is PooledMetadataWriter)
+                    if (bw is PooledMetadataWriter pooled)
                     {
-                        CompactInstructions.Write(bodies, op);
+                        CompactInstructions.Write(bodies, op, pooled.OpcodeIds);
                         continue;
                     }
                     bodies.Write((ushort)op.Code);

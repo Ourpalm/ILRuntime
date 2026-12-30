@@ -1,4 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <InternalsVisibleTo Include="ilrtc" />
+    <InternalsVisibleTo Include="ilrtc-neo" />
+  </ItemGroup>
 
   <PropertyGroup>
     <TargetFrameworks>netstandard2.1;net8.0</TargetFrameworks>

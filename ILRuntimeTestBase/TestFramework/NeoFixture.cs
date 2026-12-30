@@ -37,6 +37,9 @@ namespace ILRuntimeTest.TestFramework
                 {
                     start.ArgumentList.Add("--metadata-key");
                     start.ArgumentList.Add(key);
+                    start.ArgumentList.Add("--opcode-psk");
+                    start.ArgumentList.Add(Environment.GetEnvironmentVariable("ILRUNTIME_TEST_OPCODE_PSK")
+                        ?? throw new InvalidOperationException("Set ILRUNTIME_TEST_OPCODE_PSK for hardened fixtures."));
                 }
                 using var process = Process.Start(start);
                 string error = process.StandardError.ReadToEnd();

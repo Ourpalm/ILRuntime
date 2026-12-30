@@ -61,6 +61,9 @@ static class ProtectionTests
         if (texts[0] != "shared record" || !bytes.SequenceEqual(blobs[0]) ||
             tokens.Any(t => t != tokens[0]) || texts.Any(t => !ReferenceEquals(t, texts[0])) ||
             blobs.Any(b => !ReferenceEquals(b, blobs[0]))) throw new Exception("Concurrent record publication");
+        // Parallel.For may have run the getter only on worker threads.
+        // Warm up the measuring thread before checking steady-state allocations.
+        for (int i = 0; i < 10000; i++) get(tokens[0]);
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 10000; i++)
             if (!ReferenceEquals(get(tokens[0]), texts[0])) throw new Exception("Uncached token");
@@ -176,6 +179,12 @@ static class ProtectionTests
         Reject<NotSupportedException>(old, key, key == null ? "Expected ILRN v2" : "Expected protected ILRN v2");
         if (key == null)
         {
+#if ILRUNTIME_HARDENED
+            if (data[11] != 0x40) throw new Exception("Expected opcode-only header");
+            Reject<NotSupportedException>(Change(16), null);
+            Reject<NotSupportedException>(Change(11), null);
+            Reject<NotSupportedException>(data, new byte[32]);
+#endif
             Reject<EndOfStreamException>(data[..^1], null);
             var protectedHeader = (byte[])data.Clone();
             protectedHeader[11] |= 128;
@@ -183,6 +192,7 @@ static class ProtectionTests
             return;
         }
 
+        if (data[7] == 2) Reject<NotSupportedException>(data, null);
         var wrong = (byte[])key.Clone();
         wrong[0] ^= 1;
         Reject<CryptographicException>(data, wrong, "ILRN authentication failed");

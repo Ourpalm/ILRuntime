@@ -2,6 +2,7 @@ $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot)
 $previousCompiler = $env:ILRUNTIME_TEST_COMPILER
 $previousKey = $env:ILRUNTIME_TEST_METADATA_KEY
+$previousPsk = $env:ILRUNTIME_TEST_OPCODE_PSK
 function Invoke-RegressionCommand([string]$program) {
     & $program @args
     if ($LASTEXITCODE) { throw "$program failed with $LASTEXITCODE" }
@@ -33,6 +34,8 @@ try {
     $neo = 'ILRuntimeCompiler/bin/Release_Neo/net8.0/ilrtc-neo.exe'
     Invoke-RegressionCommand dotnet build ILRuntimeCompiler -c Release_Neo '-clp:ErrorsOnly'
     Invoke-RegressionCommand $neo --generate-opcodes $work $psk
+    $env:ILRUNTIME_TEST_OPCODE_PSK = $psk
+    Invoke-RegressionCommand dotnet build ILRuntimeCompiler -c Release '-clp:ErrorsOnly'
     $env:ILRUNTIME_TEST_COMPILER = (Resolve-Path $neo).Path
     $cases = 'TestCases/bin/Release/netstandard2.1'
     foreach ($config in 'Release','Release_Neo') {
@@ -53,10 +56,9 @@ try {
             if ($config -eq 'Release') { $options += '--register' }
             if ($hardened) {
                 $build = @('-p:ILRuntimeHardened=true', "-p:ILRuntimeOpcodeSource=$source")
-                $options += @('--metadata-key', $key)
+                $options += @('--metadata-key', $key, '--opcode-psk', $psk)
                 $env:ILRUNTIME_TEST_METADATA_KEY = $key
             }
-            Invoke-RegressionCommand dotnet build ILRuntimeCompiler -c $config @build '-clp:ErrorsOnly'
             $ilc = "$work/$config-$hardened.ilc"
             Invoke-RegressionCommand $compiler "$cases/TestCases.dll" -r $cases @options -o $ilc
             foreach ($client in $clients) {
@@ -82,5 +84,6 @@ try {
 } finally {
     $env:ILRUNTIME_TEST_COMPILER = $previousCompiler
     $env:ILRUNTIME_TEST_METADATA_KEY = $previousKey
+    $env:ILRUNTIME_TEST_OPCODE_PSK = $previousPsk
     Pop-Location
 }

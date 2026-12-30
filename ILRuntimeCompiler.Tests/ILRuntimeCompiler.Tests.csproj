@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="Fixture/**/*.cs;Minimal/**/*.cs;Caller/**/*.cs;UnitySmoke/**/*.cs" />
+    <Compile Remove="Fixture/**/*.cs;Minimal/**/*.cs;Caller/**/*.cs;UnitySmoke/**/*.cs;Launcher/**/*.cs" />
     <ProjectReference Include="../ILRuntime/ILRuntime.csproj" />
     <Reference Include="ILRuntime.Mono.Cecil.Pdb">
       <HintPath>../Dependencies/netstandard2.0/ILRuntime.Mono.Cecil.Pdb.dll</HintPath>

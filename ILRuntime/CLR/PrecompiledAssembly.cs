@@ -23,12 +23,12 @@ namespace ILRuntime
         // Assemblies and patches use the same final slot, distinguished by header flags.
         enum Section : byte { Identity, Types, Methods, Fields, Strings, Branches, Definitions, Instructions, Patch, Symbols = Patch }
         const int EntrySize = 20;
+        const uint EncryptedFlag = 0x80000000;
+        const uint OpcodeOnlyFlag = 0x40000000;
 #if ILRUNTIME_HARDENED
         const int HeaderSize = 32;
-        const uint ProtectionFlag = 0x80000000;
 #else
         const int HeaderSize = 16;
-        const uint ProtectionFlag = 0;
 #endif
         internal PrecompiledAssembly() { }
 
@@ -109,8 +109,25 @@ namespace ILRuntime
 
         public void WriteToStream(BinaryWriter output, byte[] metadataKey)
         {
-            var protection = IlcProtection.Create(metadataKey);
-            if (protection != null && Mode == 0)
+#if ILRUNTIME_HARDENED
+            WriteImage(output, IlcProtection.Create(metadataKey), OpCodeREnum.TableId, null);
+#else
+            WriteImage(output, IlcProtection.Create(metadataKey), null, null);
+#endif
+        }
+
+#if !ILRUNTIME_HARDENED
+        internal void WriteHardened(BinaryWriter output, byte[] metadataKey, byte[] tableId, int[] opcodeIds)
+        {
+            if (!UsesMetadataPools || tableId.Length != 16 || opcodeIds == null)
+                throw new ArgumentException("Expected a pooled assembly and opcode map");
+            WriteImage(output, metadataKey == null ? null : IlcProtection.CreateProtected(metadataKey), tableId, opcodeIds);
+        }
+#endif
+
+        void WriteImage(BinaryWriter output, IlcProtection protection, byte[] tableId, int[] opcodeIds)
+        {
+            if (tableId != null && Mode == 0)
 #if DEBUG
                 throw new NotSupportedException("Protected ILRN requires register VM");
 #else
@@ -118,21 +135,21 @@ namespace ILRuntime
 #endif
             Validate();
             var patch = this as AssemblyPatchInfo;
-            if (DebugSymbols != null && (patch != null || protection != null || !UsesMetadataPools))
+            if (DebugSymbols != null && (patch != null || tableId != null || !UsesMetadataPools))
                 throw new InvalidOperationException("Invalid debug symbol combination");
             int count = (int)Section.Patch + (patch != null || DebugSymbols != null ? 1 : 0);
             using var data = new MemoryStream();
-            using BinaryWriter w = UsesMetadataPools ? new PooledMetadataWriter(data, protection) : new MetadataWriter(data, protection);
+            using BinaryWriter w = UsesMetadataPools ? new PooledMetadataWriter(data, protection, opcodeIds) : new MetadataWriter(data, protection);
             w.Write(Magic);
             w.Write(Version);
             w.Write(Mode);
             w.Write((byte)(patch != null ? FileKind.Patch : UsesMetadataPools ? FileKind.PooledAssembly : FileKind.Assembly));
-            w.Write(ProtectionFlag | (Mode == 1 ? 1u : 0u) | (DebugSymbols != null ? SymbolFlag : 0));
+            uint flags = protection != null ? EncryptedFlag : tableId != null ? OpcodeOnlyFlag : 0u;
+            w.Write(flags | (Mode == 1 ? 1u : 0u) | (DebugSymbols != null ? SymbolFlag : 0));
             w.Write(count);
-#if ILRUNTIME_HARDENED
-            w.Write(OpCodeREnum.TableId);
-#endif
-            data.Position = HeaderSize + count * EntrySize;
+            if (tableId != null) w.Write(tableId);
+            long headerSize = data.Position;
+            data.Position = headerSize + count * EntrySize;
             void Emit(Section kind, Action write)
             {
                 int offset = checked((int)data.Position);
@@ -145,12 +162,12 @@ namespace ILRuntime
                     w.Write(cipher);
                 }
                 int end = checked((int)data.Position);
-                data.Position = HeaderSize + (int)kind * EntrySize;
+                data.Position = headerSize + (int)kind * EntrySize;
                 w.Write((int)kind);
                 w.Write(offset);
                 w.Write(end - offset);
                 w.Write(decoded);
-                w.Write(Descriptor(kind));
+                w.Write(Descriptor(kind, protection != null));
                 data.Position = end;
             }
             Emit(Section.Identity, () => w.Write(Name));
@@ -211,15 +228,15 @@ namespace ILRuntime
         }
 #endif
 
-        static uint Descriptor(Section kind) => ProtectionFlag == 0 || kind == Section.Instructions ? 0u :
+        static uint Descriptor(Section kind, bool encrypted) => !encrypted || kind == Section.Instructions ? 0u :
             kind == Section.Strings ? 2u : 1u;
 
         public static PrecompiledAssembly FromStream(BinaryReader input) => FromStream(input, null);
 
         public static PrecompiledAssembly FromStream(BinaryReader input, byte[] metadataKey)
         {
+            if (metadataKey == null) return Parse(input, null);
             var protection = IlcProtection.Create(metadataKey);
-            if (protection == null) return Parse(input, null);
             using var verified = protection.Verify(input);
             using var reader = new BinaryReader(verified);
             var result = Parse(reader, protection);
@@ -267,8 +284,15 @@ namespace ILRuntime
             var pools = kind == FileKind.PooledAssembly ? new MetadataPools() : null;
             var flags = input.ReadUInt32();
             bool debug = (flags & SymbolFlag) != 0;
-            if (debug && (pools == null || protection != null)) throw new InvalidDataException();
-            if ((flags & ~SymbolFlag) != (ProtectionFlag | (mode == 1 ? 1u : 0u)))
+#if ILRUNTIME_HARDENED
+            // The domain selects the format. Never retry a failed authentication as opcode-only.
+            uint expectedFlags = protection == null ? OpcodeOnlyFlag : EncryptedFlag;
+            if (debug || (protection == null && pools == null)) throw new InvalidDataException();
+#else
+            const uint expectedFlags = 0;
+            if (debug && pools == null) throw new InvalidDataException();
+#endif
+            if ((flags & ~SymbolFlag) != (expectedFlags | (mode == 1 ? 1u : 0u)))
 #if DEBUG
                 throw new NotSupportedException("Unknown instruction set");
 #else
@@ -308,14 +332,15 @@ namespace ILRuntime
 #endif
                 int length = input.ReadInt32();
                 int decoded = input.ReadInt32();
-                if (input.ReadUInt32() != Descriptor((Section)i))
+                uint descriptor = Descriptor((Section)i, protection != null);
+                if (input.ReadUInt32() != descriptor)
 #if DEBUG
                     throw new NotSupportedException("Unknown section protection");
 #else
                     throw new NotSupportedException();
 #endif
                 decodedLengths[i] = decoded;
-                long expected = Descriptor((Section)i) == 1 ? 32L + decoded / 16 * 16 : decoded;
+                long expected = descriptor == 1 ? 32L + decoded / 16 * 16 : decoded;
                 if (decoded < 0 || length != expected)
 #if DEBUG
                     throw new InvalidDataException("Invalid ILRN length");
@@ -331,7 +356,7 @@ namespace ILRuntime
                 if (input.BaseStream.CanSeek && length > input.BaseStream.Length - input.BaseStream.Position)
                     throw new EndOfStreamException();
                 ArraySegment<byte> section;
-                if (Descriptor(kind) == 1)
+                if (Descriptor(kind, protection != null) == 1)
                 {
                     // Protected input is the in-memory image returned by Verify.
                     var image = (MemoryStream)input.BaseStream;

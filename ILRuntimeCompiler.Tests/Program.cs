@@ -4,6 +4,21 @@ using ILRuntime;
 using ILRuntime.Hybrid;
 using ILRuntime.Runtime;
 
+if (args[0] == "--launcher")
+{
+    var launcher = new ILRuntime.Runtime.Enviorment.AppDomain();
+    try
+    {
+        using (var startup = File.OpenRead(args[1])) launcher.LoadAssembly(startup, precompiledAsm: true);
+        using var application = File.OpenRead(args[2]);
+        var result = launcher.Invoke("Bootstrap", "Run", null, application, File.ReadAllBytes(args[3]));
+        Check((int)result == 42, "Launcher failed to run encrypted application");
+        Console.WriteLine("Two-domain launcher passed");
+    }
+    finally { launcher.Dispose(); }
+    return;
+}
+
 if (args[0] == "--symbols")
 {
     EmbeddedSymbolTests.Run(args[1], int.Parse(args[2]));
