@@ -26,7 +26,8 @@ namespace ILRuntime.CLR.TypeSystem
     {
 #if ENABLE_NEO_MODE
         NeoValueLayout neoValueLayout;
-        public NeoValueLayout NeoValueLayout => NeoValueLayout.GetOrCreate(this, ref neoValueLayout);
+        internal NeoValueLayout NeoValueLayout => NeoValueLayout.GetOrCreate(this, ref neoValueLayout);
+        NeoValueLayout IType.NeoValueLayout => NeoValueLayout;
 #endif
         Type clrType;
         bool isPrimitive, isValueType, isEnum;

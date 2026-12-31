@@ -7,6 +7,7 @@ using ILRuntime.Runtime;
 foreach (var type in typeof(AssemblyPatch).Assembly.GetExportedTypes())
 {
     Check(type.Namespace != "ILRuntime.Metadata" &&
+          type.FullName != "ILRuntime.CLR.TypeSystem.NeoValueLayout" &&
           type != typeof(PrecompiledAssembly) && type != typeof(PrecompiledTypeLayout) &&
           type != typeof(AssemblyPatchInfo) &&
           !(type.Namespace == "ILRuntime.Hybrid" && type.Name.EndsWith("HashInfo", StringComparison.Ordinal)),

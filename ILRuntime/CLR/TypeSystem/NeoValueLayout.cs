@@ -5,7 +5,7 @@ using ILRuntime.Runtime.Intepreter;
 
 namespace ILRuntime.CLR.TypeSystem
 {
-    public sealed class NeoValueLayout
+    internal sealed class NeoValueLayout
     {
         internal readonly struct Reference
         {

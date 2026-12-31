@@ -10,7 +10,7 @@ namespace ILRuntime.CLR.TypeSystem
     public class ILGenericParameterType : IType
     {
 #if ENABLE_NEO_MODE
-        public NeoValueLayout NeoValueLayout => throw new InvalidOperationException($"Unbound generic parameter '{name}' has no value layout.");
+        NeoValueLayout IType.NeoValueLayout => throw new InvalidOperationException($"Unbound generic parameter '{name}' has no value layout.");
 #endif
         string name;
         bool isArray, isByRef;

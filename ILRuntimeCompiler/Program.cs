@@ -155,6 +155,20 @@ try
             ? new EmbeddedPortablePdbReaderProvider().GetSymbolReader(module, input)
             : new ILRuntime.Mono.Cecil.Pdb.PdbReaderProvider().GetSymbolReader(module, symbols));
 #if ENABLE_NEO_MODE
+    // Reflection can request indirect dependencies (e.g. attributes on Unity types)
+    // after the direct references below have been loaded.
+    var context = System.Runtime.Loader.AssemblyLoadContext.Default;
+    var runtimeName = typeof(AssemblyCompiler).Assembly.GetName().Name;
+    System.Reflection.Assembly ResolveDependency(System.Runtime.Loader.AssemblyLoadContext loader,
+        System.Reflection.AssemblyName name)
+    {
+        if (string.Equals(name.Name, runtimeName, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(name.Name, module.Assembly.Name.Name, StringComparison.OrdinalIgnoreCase))
+            return null;
+        var dependency = resolver.Resolve(AssemblyNameReference.Parse(name.FullName));
+        return loader.LoadFromAssemblyPath(Path.GetFullPath(dependency.MainModule.FileName));
+    }
+
     // The Neo layout engine resolves CLR types against the assemblies loaded
     // when the domain is created. Never load the input DLL as a CLR assembly.
     foreach (var reference in module.AssemblyReferences)
@@ -163,17 +177,18 @@ try
         if (reference.FullName == typeof(object).Assembly.FullName) continue;
         // Unity builds ILRuntime with a different version. Bind to the compiler's
         // runtime through the CLR binder so version compatibility is checked.
-        if (reference.Name == typeof(AssemblyCompiler).Assembly.GetName().Name)
+        if (reference.Name == runtimeName)
         {
-            System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyName(
-                new System.Reflection.AssemblyName(reference.FullName));
+            context.LoadFromAssemblyName(new System.Reflection.AssemblyName(reference.FullName));
             continue;
         }
         var dependency = resolver.Resolve(reference);
-        System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(
-            Path.GetFullPath(dependency.MainModule.FileName));
+        context.LoadFromAssemblyPath(Path.GetFullPath(dependency.MainModule.FileName));
     }
-    var assembly = AssemblyCompiler.Compile(module, debug);
+    PrecompiledAssembly assembly;
+    context.Resolving += ResolveDependency;
+    try { assembly = AssemblyCompiler.Compile(module, debug); }
+    finally { context.Resolving -= ResolveDependency; }
 #else
     var assembly = AssemblyCompiler.Compile(module, register, debug);
 #endif

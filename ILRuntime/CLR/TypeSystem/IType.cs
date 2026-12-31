@@ -11,7 +11,7 @@ namespace ILRuntime.CLR.TypeSystem
     public interface IType
     {
 #if ENABLE_NEO_MODE
-        NeoValueLayout NeoValueLayout { get; }
+        internal NeoValueLayout NeoValueLayout { get; }
 #endif
         bool IsGenericInstance { get; }
         KeyValuePair<string, IType>[] GenericArguments { get; }

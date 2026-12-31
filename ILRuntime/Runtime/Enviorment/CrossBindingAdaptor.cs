@@ -43,7 +43,7 @@ namespace ILRuntime.Runtime.Enviorment
 
         #region IType Members
 #if ENABLE_NEO_MODE
-        public NeoValueLayout NeoValueLayout => RuntimeType.NeoValueLayout;
+        NeoValueLayout IType.NeoValueLayout => RuntimeType.NeoValueLayout;
 #endif
 
         public IMethod GetMethod(string name, int paramCount, bool declaredOnly = false)

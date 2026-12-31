@@ -58,7 +58,8 @@ namespace ILRuntime.CLR.TypeSystem
         IType [] fieldTypes;
 #if ENABLE_NEO_MODE
         NeoValueLayout neoValueLayout;
-        public NeoValueLayout NeoValueLayout => NeoValueLayout.GetOrCreate(this, ref neoValueLayout);
+        internal NeoValueLayout NeoValueLayout => NeoValueLayout.GetOrCreate(this, ref neoValueLayout);
+        NeoValueLayout IType.NeoValueLayout => NeoValueLayout;
 
         Runtime.Async.AsyncTargets asyncTargets;
         internal Runtime.Async.AsyncTargets AsyncTargets
