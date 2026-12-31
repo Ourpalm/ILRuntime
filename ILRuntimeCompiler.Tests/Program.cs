@@ -65,15 +65,30 @@ if (args[0] == "--cross")
         var methods = typeof(ILRuntime.CLR.Method.ILMethod).GetProperty("NeoMethods",
             BindingFlags.Instance | BindingFlags.NonPublic);
         Array Table(object method) => (Array)methods.GetValue(method);
+        const BindingFlags internalInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+        object Frame(object m) => m.GetType().GetProperty("DiagnosticFrame", internalInstance).GetValue(m);
+        int FileSlot(object m, string kind, int occurrence = 0)
+        {
+            var template = m.GetType().GetProperty("Template", internalInstance).GetValue(m);
+            var info = template.GetType().GetField("Info", internalInstance).GetValue(template);
+            var entries = (Array)info.GetType().GetProperty("Relocations", internalInstance).GetValue(info);
+            var entry = entries.Cast<object>().Where(e =>
+                e.GetType().GetField("Kind", internalInstance).GetValue(e).ToString() == kind).ElementAt(occurrence);
+            return (int)entry.GetType().GetField("Index", internalInstance).GetValue(entry);
+        }
+        int CallSlot(object m, string path) => path.EndsWith(".ilc", StringComparison.OrdinalIgnoreCase)
+            ? FileSlot(m, "Method") : 1;
+        int sumSlot = CallSlot(cross, args[2]);
         var snapshot = Table(cross);
-        Check(ReferenceEquals(snapshot.GetValue(1), sum), "Caller slot 1 must target Child.Sum");
-        Check(ReferenceEquals(Table(sum).GetValue(1), runtime.GetType("Example.Child").GetMethod("Add", 2)),
-            "Library slot 1 must target Child.Add");
+        Check(ReferenceEquals(snapshot.GetValue(sumSlot), sum), "Caller slot must target Child.Sum");
+        Check(ReferenceEquals(Table(sum).GetValue(CallSlot(sum, args[1])), runtime.GetType("Example.Child").GetMethod("Add", 2)),
+            "Library slot must target Child.Add");
         for (int i = 0; i < 2; i++)
             Check((int)runtime.Invoke("Example.Call", "AcrossGrowth", null) == 42, "Nested method table growth");
         var grown = Table(cross);
-        Check(grown.Length > snapshot.Length && ReferenceEquals(snapshot.GetValue(1), sum) &&
-            ReferenceEquals(grown.GetValue(1), sum) && grown.Cast<object>().Count(m => ReferenceEquals(m, sum)) == 1,
+        Check(grown.Length > snapshot.Length && ReferenceEquals(snapshot.GetValue(sumSlot), sum) &&
+            ReferenceEquals(grown.GetValue(sumSlot), sum) && grown.Cast<object>().Count(m => ReferenceEquals(m, sum)) == 1 &&
+            grown.OfType<ILRuntime.CLR.Method.ILMethod>().Count(m => m.Name == "Unit" && m.IsGenericInstance) == 8,
             "Growth must preserve the old snapshot and reuse the method index");
         foreach (var (owner, path, expected) in new[] {
             ("Example.Call", args[2], "caller-literal-351a"),
@@ -102,16 +117,60 @@ if (args[0] == "--cross")
             Check((string)runtime.Invoke("Example.Call", "AcrossStrings", null) ==
                 "caller-literal-351alibrary-literal-351aeightcaller-literal-351a", "Nested string table growth");
         Check((int)runtime.Invoke("Example.Call", "AcrossTypes", null) == 42, "Module types and CLR field address");
+        Check((int)runtime.Invoke("Example.Call", "AcrossGenericFields", null) == 42,
+            "Closed CLR instance fields and IL static fields must not alias");
+        Check((int)runtime.Invoke("Example.Call", "CatchAcrossModules", null) == 42, "Cross-module catch type");
         var call = runtime.GetType("Example.Call");
+        var inlineRoot = (ILRuntime.CLR.Method.ILMethod)call.GetMethod("InlineRoot", 1);
+        var increment = (ILRuntime.CLR.Method.ILMethod)call.GetMethod("Increment", 1);
+        inlineRoot.Prewarm(false);
+        Check(!increment.IsRegisterBodyReady && (int)runtime.Invoke("Example.Call", "InlineRoot", null, 41) == 42,
+            "Preparing an inline candidate must not publish its frame");
+        if (args[2].EndsWith(".ilc", StringComparison.OrdinalIgnoreCase))
+        {
+            var across = call.GetMethod("AcrossTypes", 0);
+            var module = across.GetType().GetProperty("ModuleIndices", internalInstance).GetValue(across);
+            object Fixed(string kind) =>
+                ((Array)module.GetType().GetProperty(kind + "s", internalInstance).GetValue(module)).GetValue(FileSlot(across, kind));
+            Check(((ILRuntime.CLR.TypeSystem.IType)Fixed("Type")).TypeForCLR == typeof(int[]), "ILC type slot");
+            var field = Fixed("Field");
+            var owner = (ILRuntime.CLR.TypeSystem.CLRType)field.GetType().GetField("Owner", internalInstance).GetValue(field);
+            var id = (int)field.GetType().GetField("Id", internalInstance).GetValue(field);
+            Check(owner.TypeForCLR == typeof(System.Runtime.CompilerServices.StrongBox<int>) &&
+                owner.GetField(id).Name == "Value", "ILC field slot");
+        }
         var root = (ILRuntime.CLR.Method.ILMethod)call.GetMethod("WarmRoot", 1);
         var left = (ILRuntime.CLR.Method.ILMethod)call.GetMethod("WarmLeft", 1);
         var right = (ILRuntime.CLR.Method.ILMethod)call.GetMethod("WarmRight", 1);
         root.Prewarm(false);
+        var rootFrame = Frame(root);
+        Check(rootFrame.GetType().GetField("CodeBody").GetValue(rootFrame) == null,
+            "WarmRoot must exercise prewarm after the register copy was released");
         Check(root.IsRegisterBodyReady && !left.IsRegisterBodyReady && !right.IsRegisterBodyReady,
             "Nonrecursive prewarm reached a callee");
         root.Prewarm(true);
         Check(left.IsRegisterBodyReady && right.IsRegisterBodyReady &&
-            (int)runtime.Invoke("Example.Call", "WarmRoot", null, 3) == 8, "Recursive prewarm of initialized root");
+            (int)runtime.Invoke("Example.Call", "WarmRoot", null, 3) == 16, "Recursive prewarm of initialized root");
+        runtime.DelegateManager.RegisterFunctionDelegate<int, int>();
+        var pointers = (ILRuntime.CLR.Method.ILMethod)call.GetMethod("WarmPointers", 0);
+        void WarmPointers(bool recursive) => runtime.Prewarm(new[] {
+            new ILRuntime.Runtime.Enviorment.PrewarmInfo {
+                TypeName = "Example.Call", MethodNames = new[] { "WarmPointers" }
+            } }, recursive);
+        WarmPointers(false);
+        var targets = Table(pointers).OfType<ILRuntime.CLR.Method.ILMethod>().ToArray();
+        var closed = targets.Single(m => m.Name == "Identity" && m.IsGenericInstance);
+        var declared = targets.Single(m => m.Name == "Apply");
+        var ctor = targets.Single(m => m.IsConstructor && m.DeclearingType.Name == "OverrideReceiver");
+        var implementation = (ILRuntime.CLR.Method.ILMethod)ctor.DeclearingType.GetMethod("Apply", 1);
+        Check(pointers.IsRegisterBodyReady && !closed.IsRegisterBodyReady && !declared.IsRegisterBodyReady &&
+            !ctor.IsRegisterBodyReady && !implementation.IsRegisterBodyReady, "Pointer targets initialized early");
+        WarmPointers(true);
+        Check(closed.IsRegisterBodyReady && declared.IsRegisterBodyReady && ctor.IsRegisterBodyReady &&
+            !implementation.IsRegisterBodyReady && !closed.GenericDefinition.IsRegisterBodyReady,
+            "Prewarm must visit only the closed pointer, declared virtual method and constructor");
+        Check((int)runtime.Invoke("Example.Call", "WarmPointers", null) == 42 && implementation.IsRegisterBodyReady,
+            "Virtual delegate did not dispatch to the actual receiver");
         Console.WriteLine("Cross assembly passed");
     }
     finally { runtime.Dispose(); }

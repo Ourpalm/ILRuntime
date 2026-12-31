@@ -51,25 +51,36 @@ static class CodeComparison
                         {
                             object Get(string key) => op.GetType().GetField(key).GetValue(op);
                             var name = Get("Code").ToString();
-                            object operand = Get("Operand"), data = Get("OperandLong");
+                            object operand = Get("Operand"), data = Get("OperandLong"), extra = Get("Operand4");
+                            string TypeName(object token) => stage == "exec"
+                                ? ((ILRuntime.CLR.TypeSystem.IType)Entry("Types", (int)token)).FullName
+                                : domain.GetType((int)token).FullName;
                             if (frame.GetType().GetField("NeoExecuteBody") == null &&
                                 name is "Ldfld" or "Ldflda" or "Stfld" or "Ldsfld" or "Ldsflda" or "Stsfld")
                                 data = $"{domain.GetType((int)Get("Operand3")).FullName} {Get("Operand2")}";
-                            if (name is "Box" or "Unbox" or "Unbox_Any" or "Newarr" or "Initobj" or "Isinst" or "Castclass")
-                                operand = stage == "exec"
-                                    ? ((ILRuntime.CLR.TypeSystem.IType)Entry("Types", (int)operand)).FullName
-                                    : domain.GetType((int)operand).FullName;
+                            if (name is "Box" or "Unbox" or "Unbox_Any" or "Unbox_NullableFrame" or "Newarr" or
+                                "Initobj" or "Isinst" or "Castclass" or "Ldobj" or "Stobj" or "Cpobj")
+                                operand = TypeName(operand);
+                            if (indices != null && (name == "EnterCatch" || name == "Ldtoken" && (int)operand == 1))
+                                data = $"{TypeName(Get("Operand2"))} {Get("Operand3")}";
+                            if (indices != null && name == "Ldtoken" && (int)operand == 0)
+                            {
+                                if (stage == "exec") extra = TypeName(extra);
+                                else data = $"{TypeName(Get("Operand3"))} {Get("Operand2")}";
+                            }
                             if (indices != null && name == "Ldstr")
                                 data = indices.GetType().GetMethod("GetString", Hidden).Invoke(indices, new[] { Get("Operand2") });
-                            if (stage == "exec" && name is "Ldfld" or "Stfld")
+                            if (stage == "exec" && name is "Ldfld" or "Stfld" or "Ldflda" or "Ldsfld" or "Stsfld" or "Ldsflda")
                             {
-                                var field = Entry("Fields", (int)Get("Operand2"));
-                                var owner = (ILRuntime.CLR.TypeSystem.CLRType)field.GetType().GetField("Owner", Hidden).GetValue(field);
-                                var key = (int)field.GetType().GetField("Id", Hidden).GetValue(field);
-                                data = $"{owner.FullName}.{owner.GetField(key).Name}";
+                                // Use the debugger's decoding of direct offsets versus module field slots.
+                                data = op.GetType().GetMethod("ToString", Hidden,
+                                    new[] { typeof(ILMethod), frame.GetType().MakeByRefType() }).Invoke(op, new[] { method, frame });
+                                if (name is "Ldflda" or "Ldsflda") operand = TypeName(operand);
+                                if (name == "Ldflda") data += $" ref={Get("Operand3")}";
                             }
                             if (name is "Call" or "Callvirt" or "Callvirt_IL" or "Callvirt_CLR" or "Newobj" or
-                                "Call_CLR_Bound" or "Callvirt_CLR_Bound" or "Call_Redirect" or "Ldftn" or "Ldvirtftn")
+                                "Call_CLR_Bound" or "Callvirt_CLR_Bound" or "Call_Redirect" or "Ldftn" or "Ldvirtftn" or
+                                "EventAdd" or "EventRemove" || indices != null && name == "Ldtoken" && (int)operand == 2)
                             {
                                 var token = (int)Get("Operand2");
                                 var target = stage == "reg"
@@ -79,7 +90,7 @@ static class CodeComparison
                                 if (stage == "exec" && target is ILMethod il && il.Name == "Increment")
                                     callsIncrement = true;
                             }
-                            lines.Add($"{stage}[{pc++}] {name} {Get("Register1")} {Get("Register2")} {operand} {data} {Get("Operand4")}");
+                            lines.Add($"{stage}[{pc++}] {name} {Get("Register1")} {Get("Register2")} {operand} {data} {extra}");
                         }
                     }
                     Dump("reg", snapshots[method]);

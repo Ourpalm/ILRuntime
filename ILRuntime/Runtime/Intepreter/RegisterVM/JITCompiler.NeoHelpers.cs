@@ -50,7 +50,29 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
         static bool FitsNeoInlineBudget(OpCodeR[] body)
         {
-            return body != null && body.Length <= Optimizer.MaximalInlineInstructionCount / 2;
+            if (body == null || body.Length > Optimizer.MaximalInlineInstructionCount / 2) return false;
+            // These instructions require the callee's own switch or local metadata.
+            foreach (var op in body)
+                if (op.Code == OpCodeREnum.Switch || op.Code == OpCodeREnum.Ldloca || op.Code == OpCodeREnum.Ldloca_S ||
+                    op.Code == OpCodeREnum.Ldarga || op.Code == OpCodeREnum.Ldarga_S || op.Code == OpCodeREnum.Initobj && op.Operand2 == 1)
+                    return false;
+            return true;
+        }
+
+        // An inline candidate supplies registers only. Preparing the caller must
+        // not publish a callee frame, even if the candidate exceeds the budget.
+        static OpCodeR[] InlineRegisters(ILMethod callee)
+        {
+            if (callee.IsRegisterBodyReady) return callee.DiagnosticFrame.CodeBody;
+            var compiler = new JITCompiler(callee.AppDomain, (ILType)callee.DeclearingType, callee);
+            CompiledFrame registers = default;
+            try
+            {
+                compiler.CompileCore(new System.Collections.Generic.Dictionary<ILRuntime.Mono.Cecil.Cil.Instruction, int>(),
+                    ref registers, registersOnly: true);
+                return registers.CodeBody;
+            }
+            finally { callee.Compiling = false; }
         }
 
         // A constructed CLR collection exposes ILTypeInstance in its physical

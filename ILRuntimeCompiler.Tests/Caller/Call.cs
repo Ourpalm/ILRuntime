@@ -4,6 +4,9 @@ namespace Example
     {
         public static int Cross() => Child.Sum(19, 23);
 
+        public static int InlineRoot(int value) => Increment(value);
+        static int Increment(int value) => value + 1;
+
         public static int AcrossGrowth() => Child.Sum(1, 2) + Grow() + Child.Sum(15, 16);
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -11,7 +14,10 @@ namespace Example
             One<float>() + One<double>() + One<char>() + One<bool>();
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        static int One<T>() => 1;
+        static int One<T>() => Unit<T>();
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static int Unit<T>() => 1;
 
         public static string Text() => "caller-literal-351a";
 
@@ -24,13 +30,63 @@ namespace Example
             return typeof(int[]) == values.GetType() && string.Empty.Length == 0 ? box.Value : -1;
         }
 
-        public static int WarmRoot(int n) => WarmLeft(n) + WarmLeft(n) + WarmLeft(n) + WarmLeft(n);
+        public static int WarmRoot(int n) => WarmLeft(n) + WarmLeft(n) + WarmLeft(n) + WarmLeft(n)
+            + WarmLeft(n) + WarmLeft(n) + WarmLeft(n) + WarmLeft(n);
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         static int WarmLeft(int n) => n == 0 ? 1 : WarmRight(n - 1);
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         static int WarmRight(int n) => n == 0 ? 2 : WarmLeft(n - 1);
+
+        public static int WarmPointers()
+        {
+            Receiver receiver = new OverrideReceiver();
+            System.Func<int, int> closed = Identity<int>;
+            System.Func<int, int> dispatched = receiver.Apply;
+            return dispatched(closed(40));
+        }
+
+        static T Identity<T>(T value) => value;
+
+        public class Receiver
+        {
+            public virtual int Apply(int value) => value + 1;
+        }
+
+        public sealed class OverrideReceiver : Receiver
+        {
+            public override int Apply(int value) => value + 2;
+        }
+
+        static class Cell<T>
+        {
+            public static int Value;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static T Store<T>(T value, int number)
+        {
+            var box = new System.Runtime.CompilerServices.StrongBox<T>();
+            box.Value = value;
+            Cell<T>.Value = number;
+            return box.Value;
+        }
+
+        public static int AcrossGenericFields()
+        {
+            int number = Store(20, 11);
+            string text = Store("ab", 8);
+            ref int slot = ref Cell<string>.Value;
+            slot++;
+            return number + text.Length + Cell<int>.Value + slot;
+        }
+
+        public static int CatchAcrossModules()
+        {
+            try { return Child.Fail(); }
+            catch (System.InvalidOperationException) { return 42; }
+        }
 
         public static string AcrossStrings() => Text() + Child.Text() + MoreText(8) + "caller-literal-351a";
 

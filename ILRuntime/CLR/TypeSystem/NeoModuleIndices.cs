@@ -12,10 +12,10 @@ namespace ILRuntime.CLR.TypeSystem
     internal sealed class NeoModuleIndices
     {
         readonly object writeLock = new object();
-        readonly Table<IMethod, IMethod> methods = new Table<IMethod, IMethod>(new ByReferenceKeyComparer<IMethod>(), 1);
-        readonly Table<IType, IType> types = new Table<IType, IType>(new ByReferenceKeyComparer<IType>(), 0);
-        readonly Table<(CLRType, int), ClrField> fields =
-            new Table<(CLRType, int), ClrField>(EqualityComparer<(CLRType, int)>.Default, 0);
+        readonly Table<IMethod, IMethod> methods;
+        readonly Table<IType, IType> types;
+        readonly Table<(CLRType, int), ClrField> fields;
+        internal readonly int IgnoredCall;
 
         internal readonly struct ClrField
         {
@@ -35,21 +35,41 @@ namespace ILRuntime.CLR.TypeSystem
         sealed class Table<TKey, TValue>
         {
             readonly Dictionary<TKey, int> indices;
-            TValue[] values = new TValue[8];
+            TValue[] values;
+            readonly int fixedCount;
             int count;
 
-            internal Table(IEqualityComparer<TKey> comparer, int first)
+            internal Table(IEqualityComparer<TKey> comparer, int fixedCount, int reserved = 0)
             {
                 indices = new Dictionary<TKey, int>(comparer);
-                count = first;
+                this.fixedCount = fixedCount;
+                count = checked(fixedCount + reserved);
+                values = new TValue[Math.Max(count, 8)];
             }
 
             internal TValue[] Values => Volatile.Read(ref values);
 
-            internal int Add(TKey key, TValue value, object gate)
+            internal int Add(TKey key, TValue value, object gate, int? fileIndex)
             {
                 lock (gate)
                 {
+                    if (fileIndex is int slot)
+                    {
+                        if ((uint)slot >= fixedCount) throw new IndexOutOfRangeException();
+                        var existing = values[slot];
+                        if (!EqualityComparer<TValue>.Default.Equals(existing, default))
+                        {
+                            if (!EqualityComparer<TValue>.Default.Equals(existing, value))
+                                throw new InvalidOperationException($"Conflicting module reference at index {slot}");
+                            return slot;
+                        }
+                        // Several file references may resolve to one runtime object.
+                        // Preserve each file slot and keep the first index for dynamic uses.
+                        if (!indices.ContainsKey(key)) indices.Add(key, slot);
+                        values[slot] = value;
+                        Volatile.Write(ref values, values);
+                        return slot;
+                    }
                     if (indices.TryGetValue(key, out int index)) return index;
                     index = count;
                     var next = values;
@@ -69,10 +89,15 @@ namespace ILRuntime.CLR.TypeSystem
         int stringCount;
         Dictionary<string, int> stringIndices;
 
-        internal NeoModuleIndices() : this(Array.Empty<string>(), null) { }
+        internal NeoModuleIndices() : this(Array.Empty<string>(), null, 0, 0, 0) { }
 
-        internal NeoModuleIndices(string[] literals, IlcProtection pool)
+        internal NeoModuleIndices(string[] literals, IlcProtection pool, int methodCount, int typeCount, int fieldCount)
         {
+            // File indices start at zero. Keep the ignored-call sentinel outside that range.
+            IgnoredCall = methodCount;
+            methods = new Table<IMethod, IMethod>(new ByReferenceKeyComparer<IMethod>(), methodCount, 1);
+            types = new Table<IType, IType>(new ByReferenceKeyComparer<IType>(), typeCount);
+            fields = new Table<(CLRType, int), ClrField>(EqualityComparer<(CLRType, int)>.Default, fieldCount);
             literalPool = pool;
             protectedCount = pool == null ? 0 : pool.Literals.Length;
             strings = pool == null ? literals : Array.Empty<string>();
@@ -114,11 +139,10 @@ namespace ILRuntime.CLR.TypeSystem
         internal IType[] Types => types.Values;
         internal ClrField[] Fields => fields.Values;
 
-        // Slot zero is reserved for ignored constructor calls.
-        internal int AddMethod(IMethod method) => method == null ? 0 : methods.Add(method, method, writeLock);
-        internal int AddType(IType type) => types.Add(type, type, writeLock);
-        internal int AddField(CLRType owner, int id) =>
-            fields.Add((owner, id), new ClrField(owner, id), writeLock);
+        internal int AddMethod(IMethod method, int? fileIndex) => methods.Add(method, method, writeLock, fileIndex);
+        internal int AddType(IType type, int? fileIndex = null) => types.Add(type, type, writeLock, fileIndex);
+        internal int AddField(CLRType owner, int id, int? fileIndex) =>
+            fields.Add((owner, id), new ClrField(owner, id), writeLock, fileIndex);
     }
 }
 #endif

@@ -14,10 +14,22 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 {
     partial struct JITCompiler
     {
+        // A closed generic method's formal signature may still mention !!0.
+        // Only the owner and actual arguments depend on the calling instance.
+        static bool DependsOnInstance(MethodReference reference)
+        {
+            if (reference.DeclaringType.ContainsGenericParameter) return true;
+            if (reference is GenericInstanceMethod instance)
+                foreach (var argument in instance.GenericArguments)
+                    if (argument.ContainsGenericParameter) return true;
+            return false;
+        }
+
         internal void BindTemplate(NeoPatchBody template, ref CompiledFrame destination)
         {
             var info = template.Info;
             var code = (OpCodeR[])info.CodeBodyRegister.Clone();
+            var fileIndices = new int?[code.Length];
             short registerCount = info.RegisterCount;
             Dictionary<int, List<OpCodeR>> before = null;
             Dictionary<int, OpCodeR> after = null;
@@ -62,6 +74,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         break;
                     case NeoRelocation.Catch:
                         var handler = frame.NeoExceptionHandlers[fix.Index];
+                        if (handler.HandlerType == ExceptionHandlerType.Catch &&
+                            !template.CatchTypes[fix.Index].ContainsGenericParameter)
+                            fileIndices[i] = info.ExceptionHandlers[fix.Index].CatchTypeIndex;
                         var caught = handler.HandlerType == ExceptionHandlerType.Filter ? appdomain.ObjectType : handler.CatchType;
                         appdomain.CacheType(caught);
                         op.Operand2 = caught.GetHashCode();
@@ -81,6 +96,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         break;
                     case NeoRelocation.String: op.OperandLong = fix.Index; break;
                     case NeoRelocation.Method:
+                        if (template.Constraints[i] == null && !DependsOnInstance((MethodReference)token))
+                            fileIndices[i] = fix.Index;
                         var receiver = BindCall(ref op, token, template.Constraints[i], out var target);
                         if (op.Code == OpCodeREnum.Call || op.Code == OpCodeREnum.Callvirt ||
                             op.Code == OpCodeREnum.Callvirt_CLR || receiver != null)
@@ -115,6 +132,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         BindRedirection(ref op, target, false);
                         break;
                     case NeoRelocation.Field:
+                        if (token is FieldReference field && !field.DeclaringType.ContainsGenericParameter)
+                            fileIndices[i] = fix.Index;
                         if (token is MethodReference)
                         {
                             short fieldReceiver = op.Register1, value = op.Register2;
@@ -143,6 +162,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         }
                         break;
                     case NeoRelocation.Type:
+                        if (!((TypeReference)token).ContainsGenericParameter) fileIndices[i] = fix.Index;
                         int type = method.GetTypeTokenHashCode(token);
                         switch (op.Code)
                         {
@@ -175,12 +195,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 code[i] = op;
             }
             if (before != null || after != null || omitted != null)
-                code = ExpandTemplate(code, before, after, omitted, frame.SwitchTargets, frame.NeoExceptionHandlers, method);
+                code = ExpandTemplate(code, before, after, omitted, frame.SwitchTargets, frame.NeoExceptionHandlers, method, ref fileIndices);
             short locals = checked((short)(def.Parameters.Count + (def.HasThis ? 1 : 0)));
             short bottom = checked((short)(locals + def.Body.Variables.Count));
+            FinishRegisters(new List<OpCodeR>(code), locals, bottom, registerCount, ref frame, null, fileIndices);
             destination = frame;
-            // Recursive calls need the parameter layout while lowering the caller.
-            FinishRegisters(new List<OpCodeR>(code), locals, bottom, registerCount, ref destination, null);
         }
 
         // Leading arguments use Push, the final three live in the call instruction.

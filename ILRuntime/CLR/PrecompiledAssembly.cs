@@ -60,7 +60,8 @@ namespace ILRuntime
         internal int StringCount => literals == null ? strings.Length : literals.Literals.Length;
 #if ENABLE_NEO_MODE
         internal CLR.TypeSystem.NeoModuleIndices CreateModuleIndices() =>
-            new CLR.TypeSystem.NeoModuleIndices(strings, literals);
+            new CLR.TypeSystem.NeoModuleIndices(strings, literals, MethodReferences.Length,
+                TypeReferences.Length, FieldReferences.Length);
 #endif
         // The instruction already carries the literal index. Bind the shared pool without boxing.
         internal object Literal(int index)

@@ -78,7 +78,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
         }
 
-        public static void LowerNeoOffsets(ref CompiledFrame frame, Enviorment.AppDomain domain, CLR.Method.ILMethod method, bool hasReturn)
+        public static void LowerNeoOffsets(ref CompiledFrame frame, Enviorment.AppDomain domain, CLR.Method.ILMethod method, bool hasReturn, int?[] fileIndices)
         {
             if (frame.TotalStructSize > ushort.MaxValue)
             {
@@ -848,6 +848,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                     {
                                         body[j] = body[j + 1];
                                     }
+                                    if (fileIndices != null)
+                                        Array.Copy(fileIndices, scanIdx + 1, fileIndices, scanIdx, body.Length - scanIdx - 1);
                                     Array.Resize(ref body, body.Length - 1);
                                     FixBranchTargetsAfterRemove(body, scanIdx, frame.SwitchTargets, frame.Symbols);
                                     method.RemoveSymbolAddress(scanIdx, body.Length + 1);

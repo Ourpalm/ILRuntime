@@ -271,7 +271,16 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #endif
 
 #endif
-            try { CompileCore(addr, ref frame); }
+            try
+            {
+#if ENABLE_NEO_MODE
+                CompiledFrame result = default;
+                CompileCore(addr, ref result);
+                frame = result;
+#else
+                CompileCore(addr, ref frame);
+#endif
+            }
             finally
             {
 #if DEBUG && !NO_PROFILER
@@ -285,7 +294,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
         }
 
-        void CompileCore(Dictionary<Instruction, int> addr, ref CompiledFrame frame)
+        void CompileCore(Dictionary<Instruction, int> addr, ref CompiledFrame frame, bool registersOnly = false)
         {
             var body = def.Body;
             if (symbolic == null) method.Compiling = true;
@@ -588,7 +597,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             if (symbolic?.Debug != null) reserved = symbolic.Set.DebugSlots(def);
             var totalRegCnt = Optimizer.CleanupRegister(res, reserved, hasReturn);
             frame.StackRegisterCount = Math.Max(totalRegCnt - baseRegStart, 0);
-            if (symbolic != null)
+            if (symbolic != null || registersOnly)
             {
                 frame.CodeBody = res.ToArray();
                 return;
@@ -597,7 +606,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         }
 
         void FinishRegisters(List<OpCodeR> res, short locVarRegStart, short baseRegStart,
-            int totalRegCnt, ref CompiledFrame frame, Dictionary<Instruction, int> addr)
+            int totalRegCnt, ref CompiledFrame frame, Dictionary<Instruction, int> addr, int?[] fileIndices = null)
         {
 #if ENABLE_NEO_MODE
             var initialTypes = BuildInitialRegisterTypes(locVarRegStart, totalRegCnt);
@@ -615,20 +624,19 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
 
 #endif
-            method.Compiling = false;
             frame.CodeBody = res.ToArray();
 #if !ENABLE_NEO_MODE
             ObserveRegisters?.Invoke(method, (Array)frame.CodeBody.Clone());
 #endif
 #if ENABLE_NEO_MODE
-            BindFrame(ref frame, registerTypes, addr);
+            BindFrame(ref frame, registerTypes, addr, fileIndices);
 #if OUTPUT_JIT_RESULT
             Console.WriteLine($"Neo Lowered Results for {method}:");
             for (int i = 0; i < frame.NeoExecuteBody.Length; i++)
                 Console.WriteLine($"    {i}: {frame.NeoExecuteBody[i].ToString(method, frame)}");
 #endif
 #endif
-
+            method.Compiling = false;
         }
 
 #if ENABLE_NEO_MODE
@@ -769,7 +777,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             op.Operand3 = type.GetHashCode();
         }
 
-        void BindFrame(ref CompiledFrame frame, IType[] registerTypes, Dictionary<Instruction,int> addr)
+        void BindFrame(ref CompiledFrame frame, IType[] registerTypes, Dictionary<Instruction,int> addr, int?[] fileIndices)
         {
             ObserveRegisters?.Invoke(method, (Array)frame.CodeBody.Clone());
             AllocateLocalStackSpaces(ref frame, registerTypes);
@@ -781,7 +789,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             frame.NeoExecuteBody = (OpCodeR[])frame.CodeBody.Clone();
             if (addr != null) BuildNeoExceptionHandlers(ref frame, addr);
             else if (frame.NeoExceptionHandlers != null) SetHandlerOffsets(ref frame, frame.NeoExceptionHandlers);
-            Optimizer.LowerNeoOffsets(ref frame, appdomain, method, method.ReturnType != appdomain.VoidType);
+            Optimizer.LowerNeoOffsets(ref frame, appdomain, method, method.ReturnType != appdomain.VoidType, fileIndices);
             Async.AsyncTemporaries.Mark(method, ref frame);
             // CodeBody exists only to feed Optimizer.InlineMethod when this method is later
             // considered as an inline callee. Methods above the inline threshold will never
@@ -793,8 +801,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             // Only the executable copy uses indices. Inlining and async analysis use tokens.
             var indices = declaringType.ModuleIndices;
             List<int> dependencies = null;
-            foreach (ref var op in frame.NeoExecuteBody.AsSpan())
+            for (int pc = 0; pc < frame.NeoExecuteBody.Length; pc++)
             {
+                ref var op = ref frame.NeoExecuteBody[pc];
+                var fileIndex = fileIndices?[pc];
                 switch (op.Code)
                 {
                     case OpCodeREnum.Box:
@@ -808,17 +818,18 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     case OpCodeREnum.Ldobj:
                     case OpCodeREnum.Stobj:
                     case OpCodeREnum.Cpobj:
-                        op.Operand = indices.AddType(appdomain.GetType(op.Operand));
+                        op.Operand = indices.AddType(appdomain.GetType(op.Operand), fileIndex);
                         break;
+                    case OpCodeREnum.EnterCatch:
                     case OpCodeREnum.Ldtoken when op.Operand == 1:
-                        op.Operand2 = indices.AddType(appdomain.GetType(op.Operand2));
+                        op.Operand2 = indices.AddType(appdomain.GetType(op.Operand2), fileIndex);
                         break;
                     case OpCodeREnum.Ldtoken when op.Operand == 0:
                         op.Operand4 = indices.AddType(appdomain.GetType(op.Operand4));
                         break;
                     case OpCodeREnum.Ldfld:
                     case OpCodeREnum.Stfld:
-                        op.Operand2 = indices.AddField((CLRType)appdomain.GetType(op.Operand3), op.Operand2);
+                        op.Operand2 = indices.AddField((CLRType)appdomain.GetType(op.Operand3), op.Operand2, fileIndex);
                         op.Operand3 = 0;
                         break;
                     case OpCodeREnum.Ldflda:
@@ -826,16 +837,19 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         var owner = appdomain.GetType(op.Operand);
                         op.Operand = indices.AddType(owner);
                         if (owner is CLRType clrOwner && clrOwner.StructStorage != StructStorage.Inline)
-                            op.Operand2 = indices.AddField(clrOwner, op.Operand2);
+                            op.Operand2 = indices.AddField(clrOwner, op.Operand2, fileIndex);
                         break;
                     }
                     case OpCodeREnum.Ldsfld:
                     case OpCodeREnum.Stsfld:
                     {
                         var owner = appdomain.GetType(op.Operand2);
+                        // Ldsfld no longer needs its field type token after specialization.
+                        // Stsfld uses the same word for a source reference offset.
+                        if (op.Code == OpCodeREnum.Ldsfld) op.Operand = 0;
                         op.Operand2 = indices.AddType(owner);
                         if (owner is CLRType clrOwner)
-                            op.Operand3 = indices.AddField(clrOwner, op.Operand3);
+                            op.Operand3 = indices.AddField(clrOwner, op.Operand3, fileIndex);
                         break;
                     }
                     case OpCodeREnum.Ldsflda:
@@ -844,7 +858,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         op.Operand3 = indices.AddType(owner);
                         op.Operand = indices.AddType(appdomain.GetType(op.Operand));
                         if (owner is CLRType clrOwner)
-                            op.Operand2 = indices.AddField(clrOwner, op.Operand2);
+                            op.Operand2 = indices.AddField(clrOwner, op.Operand2, fileIndex);
                         break;
                     }
                     case OpCodeREnum.Call:
@@ -857,10 +871,13 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     case OpCodeREnum.Ldftn:
                     case OpCodeREnum.Ldvirtftn:
                     case OpCodeREnum.Ldtoken when op.Operand == 2:
-                        // Ignored calls already carry slot zero and have no token to resolve.
-                        if (op.Operand2 == 0) break;
+                        if (op.Operand2 == 0)
+                        {
+                            op.Operand2 = indices.IgnoredCall;
+                            break;
+                        }
                         var target = appdomain.ResolveNeoMethodToken(op.Operand2);
-                        op.Operand2 = indices.AddMethod(target);
+                        op.Operand2 = indices.AddMethod(target, fileIndex);
                         if (target is ILMethod && op.Code != OpCodeREnum.Ldtoken)
                             (dependencies ??= new List<int>()).Add(op.Operand2);
                         // Async result ownership is final only after AsyncTemporaries.Mark.
@@ -1567,16 +1584,14 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             return;
                         }
 #endif
+                        OpCodeR[] inlineBody = null;
                         if (needInline)
                         {
-                            // BodyRegister returns null when the method was JITed but its
-                            // register-index body was released (over the inline threshold);
-                            // treat that as "too big to inline". Also handles small methods
-                            // via the length check.
-                            var inlineBody = toInline.BodyRegister;
 #if ENABLE_NEO_MODE
+                            inlineBody = InlineRegisters(toInline);
                             if (!FitsNeoInlineBudget(inlineBody))
 #else
+                            inlineBody = toInline.BodyRegister;
                             if (inlineBody == null || inlineBody.Length > Optimizer.MaximalInlineInstructionCount / 2)
 #endif
                                 needInline = false;
@@ -1671,7 +1686,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #endif
 
 #endif
-                            Optimizer.InlineMethod(block, toInline, link, ref jumptables, baseRegIdx, hasRet);
+                            Optimizer.InlineMethod(block, toInline, link, ref jumptables, baseRegIdx, hasRet, inlineBody);
 #if DEBUG && !NO_PROFILER
             if (System.Threading.Thread.CurrentThread.ManagedThreadId == method.AppDomain.UnityMainThreadID)
 #if UNITY_5_5_OR_NEWER
@@ -2154,7 +2169,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         // inside the call's region and outside any branch to the following instruction.
         static OpCodeR[] ExpandTemplate(OpCodeR[] code, Dictionary<int, List<OpCodeR>> before,
             Dictionary<int, OpCodeR> after, HashSet<int> omitted, Dictionary<int, int[]> switches,
-            CLR.Method.ExceptionHandler[] handlers, ILMethod method)
+            CLR.Method.ExceptionHandler[] handlers, ILMethod method
+#if ENABLE_NEO_MODE
+            , ref int?[] fileIndices
+#endif
+            )
         {
             var result = new List<OpCodeR>(code.Length);
             var address = new int[code.Length + 1];
@@ -2169,6 +2188,17 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             address[code.Length] = result.Count;
             method.SetSymbolAddresses(address);
             var expanded = result.ToArray();
+#if ENABLE_NEO_MODE
+            var expandedIndices = new int?[expanded.Length];
+            for (int i = 0; i < code.Length; i++)
+            {
+                if (omitted != null && omitted.Contains(i)) continue;
+                int pc = address[i];
+                if (before != null && before.TryGetValue(i, out var prefix)) pc += prefix.Count;
+                expandedIndices[pc] = fileIndices[i];
+            }
+            fileIndices = expandedIndices;
+#endif
             foreach (ref var op in expanded.AsSpan())
             {
                 if (Optimizer.IsBranching(op.Code) || op.Code == OpCodeREnum.Leave || op.Code == OpCodeREnum.Leave_S)

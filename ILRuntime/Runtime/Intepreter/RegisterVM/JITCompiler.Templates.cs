@@ -123,11 +123,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 if (!FitsNeoInlineBudget(code)) return false;
 #else
                 if (code.Length > Optimizer.MaximalInlineInstructionCount / 2) return false;
-#endif
                 foreach (var op in code)
                     if (op.Code == OpCodeREnum.Switch || op.Code == OpCodeREnum.Ldloca || op.Code == OpCodeREnum.Ldloca_S ||
                         op.Code == OpCodeREnum.Ldarga || op.Code == OpCodeREnum.Ldarga_S || op.Code == OpCodeREnum.Initobj && op.Operand2 == 1)
                         return false;
+#endif
                 foreach (var source in body.Sources)
                     if (source != null) references[source] = body.References[source];
                 var link = body.Debug == null ? null : new RegisterVMSymbolLink {

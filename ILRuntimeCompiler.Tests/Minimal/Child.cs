@@ -10,5 +10,7 @@ namespace Example
         public static string Text() => "library-literal-351a";
 
         public static object MakeArray() => new int[2];
+
+        public static int Fail() => throw new System.InvalidOperationException();
     }
 }

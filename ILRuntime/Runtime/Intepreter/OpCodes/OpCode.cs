@@ -100,6 +100,17 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
         static string FrameSlot(int offset) => $"[fp, #{offset}]";
 
 #if ENABLE_NEO_MODE
+        static string FieldName(ILMethod method, CLR.TypeSystem.IType owner, int operand, bool instanceAddress = false)
+        {
+            if (owner is CLR.TypeSystem.CLRType clr &&
+                (!instanceAddress || clr.StructStorage != CLR.TypeSystem.StructStorage.Inline))
+            {
+                var field = method.ModuleIndices.Fields[operand];
+                return $"{field.Owner.FullName}::{field.Owner.GetField(field.Id).Name}";
+            }
+            return $"{owner.FullName}+0x{operand:X8}";
+        }
+
         // The executable body uses dense method indices and frame byte offsets.
         // Operand aliases Register3/4 and holds a call map index after lowering.
         internal string ToString(ILMethod method, in RegisterVM.CompiledFrame frame)
@@ -113,6 +124,22 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                     var field = method.ModuleIndices.Fields[Operand2];
                     return $"{Mnemonic} {FrameSlot(DstOffset)}, {FrameSlot(SrcOffset)}, {field.Owner.FullName}::{field.Owner.GetField(field.Id).Name}";
                 }
+                case OpCodeREnum.Ldflda:
+                    return $"{Mnemonic} {FrameSlot(DstOffset)}, {FrameSlot(SrcOffset)}, {FieldName(method, method.ModuleIndices.Types[Operand], Operand2, true)}";
+                case OpCodeREnum.Ldsfld:
+                case OpCodeREnum.Stsfld:
+                    return $"{Mnemonic} {FrameSlot(Code == OpCodeREnum.Ldsfld ? DstOffset : SrcOffset)}, {FieldName(method, method.ModuleIndices.Types[Operand2], Operand3)}";
+                case OpCodeREnum.Ldsflda:
+                    return $"{Mnemonic} {FrameSlot(DstOffset)}, {FieldName(method, method.ModuleIndices.Types[Operand3], Operand2)}";
+                case OpCodeREnum.Ldtoken when Operand == 0:
+                    var owner = (CLR.TypeSystem.ILType)method.ModuleIndices.Types[Operand4];
+                    return $"{Mnemonic} {FrameSlot(DstOffset)}, {owner.FullName}::{owner.StaticFieldDefinitions[Operand2].Name}";
+                case OpCodeREnum.Ldobj:
+                case OpCodeREnum.Stobj:
+                case OpCodeREnum.Cpobj:
+                case OpCodeREnum.Unbox_NullableFrame:
+                    return $"{Mnemonic} {FrameSlot(DstOffset)}, {FrameSlot(SrcOffset)}, {method.ModuleIndices.Types[Operand]}";
+                case OpCodeREnum.EnterCatch:
                 case OpCodeREnum.Ldtoken when Operand == 1:
                     return $"{Mnemonic} {FrameSlot(DstOffset)}, {method.ModuleIndices.Types[Operand2]}";
                 case OpCodeREnum.Call:
@@ -122,7 +149,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                 case OpCodeREnum.Call_CLR_Bound:
                 case OpCodeREnum.Callvirt_CLR_Bound:
                 case OpCodeREnum.Newobj:
-                    if (Operand2 == 0) return Mnemonic + " <ignored>";
+                    if (Operand2 == method.ModuleIndices.IgnoredCall) return Mnemonic + " <ignored>";
                     operands = Register1 < 0 ? "-" : FrameSlot(DstOffset);
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
                     foreach (short reg in frame.NeoCallParams[Operand].SourceRegisters)

@@ -26,7 +26,28 @@
 
 Integration.ps1 的 --cross 覆盖 DLL 与 ILC 四种组合。Caller 的槽位 1 指向 Child.Sum，Minimal 的槽位 1 指向 Child.Add。AcrossGrowth 在两次 Sum 之间调用 Grow，注册八个不同的 One<T> 实例，验证扩容、旧数组可读、索引复用和重复调用。
 
-当前 ILC 仍经旧模板绑定路径注册动态方法索引。文件固定索引、类型、字段、字符串索引和递归预热尚未迁移。最终验收仍需重跑 ILRuntimePerf。
+以上为 c79dacb0 的阶段记录。后续实现见下节。
+
+## 阶段 2 模块索引与预热
+
+同一模块的类型和封闭实例共享 NeoModuleIndices。加载时为文件引用预留槽位，首次绑定使用原始文件索引。JIT 和依赖调用方泛型实参的引用按需追加。忽略调用保留在方法固定区之后，DLL 中为 0，ILC 中为 MethodReferences.Length。模板展开和删除 Push 时同步移动指令对应的文件索引。寄存器体仍用于优化和内联，BindFrame 在执行副本上完成以下转换。
+
+| 指令 | 绑定前 | 执行时 |
+| --- | --- | --- |
+| Call、Callvirt 及 IL、CLR、Bound 变体，Newobj、EventAdd、EventRemove、Ldftn、Ldvirtftn、方法 Ldtoken | Operand2 方法令牌 | Operand2 调用方方法索引。调用映射编号仍在 Operand。调试器与执行器读取同一方法表 |
+| Box、Unbox 及变体、Isinst、Castclass、Newarr、Initobj、Ldobj、Stobj、Cpobj | Operand 类型令牌 | Operand 类型索引。值布局编号仍属于当前 Frame |
+| EnterCatch、类型 Ldtoken、字段 Ldtoken | Operand2 异常或目标类型令牌，字段所有者在 Operand3 | 前两者用 Operand2 类型索引。字段所有者移到 Operand4 类型索引，Operand2 保留静态字段编号 |
+| Ldfld、Stfld | Operand3 所属类型令牌和 Operand2 CLR 字段标识 | Operand2 字段索引，Operand3 清零。专用数值、引用和值类型指令继续使用直接偏移 |
+| Ldflda | Operand4 接收者类型令牌，Operand2 字段标识或偏移 | Operand 所有者类型索引。Operand2 仅对非内联 CLR 字段改用字段索引 |
+| Ldsfld、Stsfld | Operand2 所有者令牌，Operand3 字段标识或组合偏移 | Operand2 类型索引。Operand3 为 CLR 字段索引或原 IL 偏移。Stsfld 的 Operand 保留来源引用偏移 |
+| Ldsflda | Operand 字段类型令牌，Operand3 所有者令牌，Operand2 字段标识或偏移 | 两个类型令牌原位改为类型索引。Operand2 为 CLR 字段索引或 IL 偏移 |
+| Ldstr | DLL 字面量或文件字符串编号 | Operand2 模块字符串索引。Harden 首次取值时按记录解密 |
+
+ExecuteNeo 每次进入方法取得方法、类型和字段数组快照。扩容复制并发布新数组，旧快照继续有效。普通字符串直接读数组，受保护字符串沿用首次解密同步。新增的模块写锁只用于绑定和追加，执行路径没有增加索引读锁。JIT 和模板均在索引与依赖就绪后发布 Frame。
+
+非递归预热只初始化当前执行体，内联候选只需提供寄存器指令。递归预热从 NeoDependencies 取得调用、构造和方法指针目标，用已访问集合终止互递归。虚方法只预热声明目标，实际调用时再分派。方法 Ldtoken 不产生调用依赖。
+
+普通 --cross 的四种 DLL/ILC 组合通过，覆盖固定槽位、Unit<T> 动态扩容、跨模块异常、泛型字段隔离、中间指令释放后递归预热、封闭方法指针和虚委托。五个内联结构对照方法差异为零。Harden AOT 的跨模块检查在内联候选改动前通过。阶段 4 仍须验证新格式最终执行体，详见实施计划的跨阶段待验收项。
 
 ## 本轮回归与性能
 
