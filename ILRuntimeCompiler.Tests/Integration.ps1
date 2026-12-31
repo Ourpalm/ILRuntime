@@ -95,6 +95,7 @@ try {
                 Invoke-CheckedProgram dotnet build $PSScriptRoot -c Release_Neo @build '-clp:ErrorsOnly'
                 $mixed = "$PSScriptRoot/bin/Release_Neo/net8.0/ILRuntimeCompiler.Tests.exe"
                 $callerDir = "$PSScriptRoot/Caller/bin/Release/netstandard2.1"
+                Invoke-CheckedProgram $mixed --cross "$callerDir/Minimal.dll" "$callerDir/Caller.dll" $key
                 Invoke-CheckedProgram $mixed --cross "$callerDir/Minimal.dll" "$work/Caller.ilc" $key
                 Invoke-CheckedProgram $mixed --cross "$work/Minimal.ilc" "$callerDir/Caller.dll" $key
                 Invoke-CheckedProgram $compiler $cases @options -o "$work/TestCases.ilc"

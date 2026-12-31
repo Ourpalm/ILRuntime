@@ -501,7 +501,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     break;
                 case OpCodeREnum.Ldfld_I8:
                 case OpCodeREnum.Ldfld_U8:
-                    resultType = appdomain.LongType;
+                    resultType = op.Operand == NeoArrayKind.IntPtr ? appdomain.IntPtrType :
+                        op.Operand == NeoArrayKind.UIntPtr ? appdomain.UIntPtrType : appdomain.LongType;
                     hasResult = true;
                     break;
                 case OpCodeREnum.Ldfld_R4:
@@ -517,7 +518,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     hasResult = true;
                     break;
                 case OpCodeREnum.Ldind_I:
-                    resultType = appdomain.IntPtrType;
+                    resultType = op.Operand4 == NeoArrayKind.UIntPtr ? appdomain.UIntPtrType : appdomain.IntPtrType;
                     hasResult = true;
                     break;
                 case OpCodeREnum.Ldind_I1:
@@ -931,7 +932,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 }
                 if (clr == typeof(IntPtr) || clr == typeof(UIntPtr))
                 {
-                    size = IntPtr.Size == 8 ? 8 : 4;
+                    size = 8;
                     refCount = 0;
                     return;
                 }
@@ -1019,7 +1020,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 return NeoPrimitiveTypeTag.R4;
             if (clr == typeof(double))
                 return NeoPrimitiveTypeTag.R8;
-            if (clr == typeof(IntPtr) || clr == typeof(UIntPtr))
+            if (clr == typeof(UIntPtr))
+                return IntPtr.Size == 8 ? NeoPrimitiveTypeTag.U8 : NeoPrimitiveTypeTag.U4;
+            if (clr == typeof(IntPtr))
                 return IntPtr.Size == 8 ? NeoPrimitiveTypeTag.I8 : NeoPrimitiveTypeTag.I4;
 
             return NeoPrimitiveTypeTag.I4;

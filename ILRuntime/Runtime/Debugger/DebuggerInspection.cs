@@ -163,7 +163,7 @@ namespace ILRuntime.Runtime.Debugger
             if (f.NeoCallParams == null || (uint)op.Operand >= f.NeoCallParams.Length)
                 throw new InvalidOperationException("Missing call map.");
             var map = f.NeoCallParams[op.Operand];
-            var target = service.AppDomain.NeoMethods[op.Operand2] ?? throw new MissingMethodException();
+            var target = m.NeoMethods[op.Operand2] ?? throw new MissingMethodException();
             var dl = map.DelegateLayout;
             return new { method = Signature(m), index, opcode = op.Code.ToString(), text = Describe(m, op),
                 target = target.ToString(), mapIndex = op.Operand,

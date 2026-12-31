@@ -679,7 +679,7 @@ namespace ILRuntime.CLR.TypeSystem
                 }
             }
 
-            if (structStorage == StructStorage.Inline && isValueType && totalReferenceCount == 0 &&
+            if (hasDirectClrLayout &&
                 target != null && (fi.FieldType.IsPrimitive || fi.FieldType.IsEnum ||
                                    fi.FieldType == typeof(IntPtr) || fi.FieldType == typeof(UIntPtr)))
             {
@@ -716,7 +716,7 @@ namespace ILRuntime.CLR.TypeSystem
             if (fi == null)
                 throw new MissingFieldException($"CLR field 0x{hash:X8} not found on {TypeForCLR}");
 
-            if (structStorage == StructStorage.Inline && isValueType && totalReferenceCount == 0 &&
+            if (hasDirectClrLayout &&
                 target != null && (fi.FieldType.IsPrimitive || fi.FieldType.IsEnum ||
                                    fi.FieldType == typeof(IntPtr) || fi.FieldType == typeof(UIntPtr)))
             {
@@ -1161,6 +1161,7 @@ namespace ILRuntime.CLR.TypeSystem
             Array.Sort(declaredFields, (a, b) => a.MetadataToken - b.MetadataToken);
             neoFieldOffsets = new Dictionary<int, ILTypeFieldOffset>();
             var refFieldInfos = new List<FieldInfo>();
+            bool directLayout = clrType.IsLayoutSequential && !isPrimitive && !isEnum;
             int primitiveOffset = 0;
             int referenceOffset = 0;
             int maxAlignment = 1;
@@ -1168,6 +1169,8 @@ namespace ILRuntime.CLR.TypeSystem
             foreach (var fi in declaredFields)
             {
                 var ft = fi.FieldType;
+                if (IntPtr.Size == 4 && (ft == typeof(IntPtr) || ft == typeof(UIntPtr)))
+                    directLayout = false;
                 int fSize = MemoryLayoutHelpers.GetPrimitiveSizeFromClrType(ft);
                 int fAlign = MemoryLayoutHelpers.GetPrimitiveAlignmentFromClrType(ft);
                 bool nestedInlineStruct = false;
@@ -1179,6 +1182,7 @@ namespace ILRuntime.CLR.TypeSystem
                     if (nestedType is ILType nt && nt.IsValueType)
                     {
                         nestedIlType = nt;
+                        directLayout = false;
                         fSize = nt.TotalPrimitiveSize;
                         fAlign = nt.NeoPrimitiveAlignment;
                         nestedInlineStruct = true;
@@ -1188,6 +1192,7 @@ namespace ILRuntime.CLR.TypeSystem
                         if (ct.StructStorage == StructStorage.Inline)
                         {
                             nestedClrType = ct;
+                            directLayout &= ct.HasDirectClrLayout;
                             fSize = ct.TotalPrimitiveSize;
                             fAlign = ct.MaxAlignment;
                             nestedInlineStruct = true;
@@ -1242,7 +1247,7 @@ namespace ILRuntime.CLR.TypeSystem
             totalPrimitiveSize = MemoryLayoutHelpers.AlignUp(primitiveOffset, maxAlignment);
             if (totalPrimitiveSize < 1) totalPrimitiveSize = 1;
             totalReferenceCount = referenceOffset;
-            hasDirectClrLayout = referenceOffset == 0 && clrType.IsLayoutSequential && !isPrimitive && !isEnum;
+            hasDirectClrLayout = referenceOffset == 0 && directLayout;
             inlineRefFieldInfos = refFieldInfos.ToArray();
             this.MaxAlignment = maxAlignment;
         }

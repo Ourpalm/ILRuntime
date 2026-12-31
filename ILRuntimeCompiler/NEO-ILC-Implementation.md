@@ -1,6 +1,6 @@
 # NEO ILC 完整预编译施工手册
 
-**交付范围**　本文件供后续开发和验收使用。以下步骤均为待实施工作，文中列出的结果是验收条件。本轮没有修改运行时代码或执行回归。
+**交付范围**　本文件列出完整施工步骤与验收条件。已执行的阶段 1 和阶段 2 工作见 [布局与模块索引记录](../ILRuntimeCompiler.Tests/Baselines/NativeSlots.md)，性能基线和内联复测见 [旧版基线](../ILRuntimeCompiler.Tests/Baselines/40c23e2f.md) 与 [内联复测](../ILRuntimeCompiler.Tests/Baselines/InlineCheck.md)。
 
 **目标**　独立编译器与 HybridPatch 产出标准 NEO ILC。完全确定的方法在首次使用时解码即可取得执行指令、Frame 和 CallMap。只有泛型实参和 CLR 值类型的运行时布局可以使部分编译工作推迟。
 
@@ -171,13 +171,14 @@ $compiler = './ILRuntimeCompiler/bin/Release_Neo/net8.0/ilrtc-neo.exe'
 
 ### 6.1 从仓库根目录逐项执行
 
-以下是后续施工命令，本轮未执行。先核对脚本使用的 SDK、配置和夹具。每项保留完整输出，失败时先定位对应阶段。不得把未运行的配置计为通过。
+先核对脚本使用的 SDK、配置和夹具。每项保留完整输出，失败时先定位对应阶段。不得把未运行的配置计为通过。NativeSlots.ps1 使用 Windows x86、x64 两套 .NET 8 宿主，可以通过 -X86 和 -X64 指定路径。运行 ILRuntimePerf 前按 6.2 归档输出。
 
 ```powershell
 ./ILRuntimeCompiler.Tests/Test.ps1
 ./ILRuntimeCompiler.Tests/Integration.ps1
 ./ILRuntimeCompiler.Tests/Symbols.ps1
 ./ILRuntimeCompiler.Tests/Regression.ps1
+pwsh -NoProfile -File ILRuntimeCompiler.Tests/NativeSlots.ps1
 pwsh -NoProfile -File ../ILRuntimePerf/Run.ps1
 ```
 

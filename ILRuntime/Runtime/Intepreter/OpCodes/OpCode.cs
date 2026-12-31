@@ -125,7 +125,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                     break;
                 case OpCodeREnum.EventAdd:
                 case OpCodeREnum.EventRemove:
-                    operands = method.AppDomain.NeoMethods[Operand2].HasThis
+                    operands = method.NeoMethods[Operand2].HasThis
                         ? $"{FrameSlot(DstOffset)}, {FrameSlot(SrcOffset)}" : FrameSlot(SrcOffset);
                     break;
                 case OpCodeREnum.Ldvirtftn:
@@ -140,7 +140,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                 default:
                     return ToString(method, true);
             }
-            var target = method.AppDomain.NeoMethods[Operand2];
+            var target = method.NeoMethods[Operand2];
             var name = target is CLRMethod ? target.DeclearingType.FullName + "::" + target : target.ToString();
             return $"{Mnemonic} {operands}, {name}";
         }

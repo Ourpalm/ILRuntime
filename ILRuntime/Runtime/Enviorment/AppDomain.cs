@@ -97,28 +97,7 @@ namespace ILRuntime.Runtime.Enviorment
         ThreadSafeDictionary<int, IType> mapTypeToken = new ThreadSafeDictionary<int, IType>();
         ThreadSafeDictionary<int, IMethod> mapMethod = new ThreadSafeDictionary<int, IMethod>();
 #if ENABLE_NEO_MODE
-        // Slot zero represents an ignored call (e.g. System.Object::.ctor).
-        readonly UncheckedList<IMethod> methodsByIndex = new UncheckedList<IMethod> { null };
-        readonly Dictionary<IMethod, int> methodIndices = new Dictionary<IMethod, int>(new ByReferenceKeyComparer<IMethod>());
-
-        internal IMethod[] NeoMethods => methodsByIndex.InnerArray;
-
-        internal int GetNeoMethodIndex(int tokenHash)
-        {
-            var method = GetMethod(tokenHash);
-            if (method == null)
-                return 0;
-            lock (methodsByIndex)
-            {
-                if (!methodIndices.TryGetValue(method, out int index))
-                {
-                    index = methodsByIndex.Count;
-                    methodsByIndex.Add(method);
-                    methodIndices.Add(method, index);
-                }
-                return index;
-            }
-        }
+        internal IMethod ResolveNeoMethodToken(int tokenHash) => mapMethod[tokenHash];
 #endif
         ThreadSafeDictionary<int, Exception> mapException = new ThreadSafeDictionary<int, Exception>();
         ThreadSafeDictionary<long, string> mapString = new ThreadSafeDictionary<long, string>();
@@ -895,6 +874,9 @@ namespace ILRuntime.Runtime.Enviorment
             EmbeddedSymbols symbols = null)
         {
             loadedModules.Add(module);
+#if ENABLE_NEO_MODE
+            var indices = new NeoModuleIndices();
+#endif
             if (module.HasAssemblyReferences) //如果此模块引用了其他模块
             {
                 /*foreach (var ar in module.AssemblyReferences)
@@ -914,6 +896,9 @@ namespace ILRuntime.Runtime.Enviorment
                     if (t.IsPrimitive)
                         continue;
                     ILType type = new ILType(t, this);
+#if ENABLE_NEO_MODE
+                    type.ModuleIndices = indices;
+#endif
                     if (templates != null && t.HasMethods)
                     {
                         type.PrecompiledBodies = templates[t];
@@ -2380,7 +2365,7 @@ namespace ILRuntime.Runtime.Enviorment
             }
             else if (fieldType == IntPtrType || fieldType == UIntPtrType)
             {
-                return IntPtr.Size;
+                return 8;
             }
             else
                 throw new NotImplementedException();

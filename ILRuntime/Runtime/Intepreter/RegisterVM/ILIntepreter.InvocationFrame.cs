@@ -646,14 +646,12 @@ namespace ILRuntime.Runtime.Intepreter
                 default:
                     if (clr == typeof(IntPtr))
                     {
-                        if (IntPtr.Size == 8) *(long*)dst = ((IntPtr)value).ToInt64();
-                        else *(int*)dst = ((IntPtr)value).ToInt32();
+                        *(long*)dst = ((IntPtr)value).ToInt64();
                         break;
                     }
                     if (clr == typeof(UIntPtr))
                     {
-                        if (IntPtr.Size == 8) *(ulong*)dst = ((UIntPtr)value).ToUInt64();
-                        else *(uint*)dst = ((UIntPtr)value).ToUInt32();
+                        *(ulong*)dst = ((UIntPtr)value).ToUInt64();
                         break;
                     }
                     throw new NotSupportedException("Unsupported primitive type " + clr.FullName);
@@ -661,7 +659,7 @@ namespace ILRuntime.Runtime.Intepreter
         }
 
         // Read a Neo-widened primitive slot into a boxed CLR value. Mirror of WriteNeoPrimitive:
-        // sub-int slots occupy 4 bytes; long/double/IntPtr occupy their native width. CLR enums box
+        // sub-int slots occupy 4 bytes; long/double/IntPtr/UIntPtr occupy 8 bytes. CLR enums box
         // back to their declared enum type. IL-defined enums box to their boxed underlying primitive
         // (matching Legacy StackObject.ToObject); ILEnumTypeInstance is only produced by explicit
         // `box` opcodes, not by boundary marshalling.

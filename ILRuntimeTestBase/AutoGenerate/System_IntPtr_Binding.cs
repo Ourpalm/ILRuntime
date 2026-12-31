@@ -102,10 +102,10 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.IntPtr @pointer = IntPtr.Size == 8 ? (System.IntPtr)ILIntepreter.ReadNeoInt64(__frameBase, ref __curPrim) : (System.IntPtr)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
+            System.IntPtr @pointer = (System.IntPtr)ILIntepreter.ReadNeoInt64(__frameBase, ref __curPrim);
             System.Int32 @offset = (System.Int32)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
             var result_of_this_method = System.IntPtr.Add(@pointer, @offset);
-            if (__retDst != null) *(IntPtr*)__retDst = result_of_this_method;
+            if (__retDst != null) *(long*)__retDst = result_of_this_method.ToInt64();
         }
 #else
         static StackObject* Add_0(ILIntepreter __intp, StackObject* __esp, AutoList __mStack, CLRMethod __method, bool isNewObj)
@@ -132,8 +132,8 @@ namespace ILRuntime.Runtime.Generated
         {
             ILRuntime.Runtime.Enviorment.AppDomain __domain = __intp.AppDomain;
             int __curPrim = 0;
-            System.IntPtr @value1 = IntPtr.Size == 8 ? (System.IntPtr)ILIntepreter.ReadNeoInt64(__frameBase, ref __curPrim) : (System.IntPtr)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
-            System.IntPtr @value2 = IntPtr.Size == 8 ? (System.IntPtr)ILIntepreter.ReadNeoInt64(__frameBase, ref __curPrim) : (System.IntPtr)ILIntepreter.ReadNeoInt32(__frameBase, ref __curPrim);
+            System.IntPtr @value1 = (System.IntPtr)ILIntepreter.ReadNeoInt64(__frameBase, ref __curPrim);
+            System.IntPtr @value2 = (System.IntPtr)ILIntepreter.ReadNeoInt64(__frameBase, ref __curPrim);
             var result_of_this_method = @value1 != @value2;
             if (__retDst != null) *(int*)__retDst = result_of_this_method ? 1 : 0;
         }

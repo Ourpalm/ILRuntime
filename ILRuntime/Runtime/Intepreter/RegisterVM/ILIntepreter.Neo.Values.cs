@@ -43,6 +43,16 @@ namespace ILRuntime.Runtime.Intepreter
         {
             if (type is CLRType clr && clr.TypeForCLR == typeof(T) && clr.IsValueType && !clr.IsNeoNullable)
             {
+                if (typeof(T) == typeof(IntPtr))
+                {
+                    Unsafe.WriteUnaligned(destination, Unsafe.As<T, IntPtr>(ref value).ToInt64());
+                    return;
+                }
+                if (typeof(T) == typeof(UIntPtr))
+                {
+                    Unsafe.WriteUnaligned(destination, Unsafe.As<T, UIntPtr>(ref value).ToUInt64());
+                    return;
+                }
                 if (clr.IsPrimitive || clr.IsEnum ||
                     CanCopyInline(clr, Unsafe.SizeOf<T>(), RuntimeHelpers.IsReferenceOrContainsReferences<T>()))
                 {

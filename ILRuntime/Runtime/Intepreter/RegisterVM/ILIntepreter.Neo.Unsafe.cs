@@ -107,12 +107,13 @@ namespace ILRuntime.Runtime.Intepreter
             int size = op->Operand;
             switch (op->Code)
             {
-                case OpCodeREnum.NativeFieldAddress: *(byte**)dst = address; break;
+                case OpCodeREnum.NativeFieldAddress: *(long*)dst = ((IntPtr)address).ToInt64(); break;
                 case OpCodeREnum.NativeClear: Unsafe.InitBlockUnaligned(address, 0, (uint)size); break;
                 case OpCodeREnum.NativeStore: Unsafe.CopyBlockUnaligned(address, frame + op->SrcOffset, (uint)size); break;
                 case OpCodeREnum.NativeLoad:
                     if (size == -1) *(int*)dst = *(sbyte*)address;
                     else if (size == -2) *(int*)dst = Unsafe.ReadUnaligned<short>(address);
+                    else if (size == -4) *(long*)dst = Unsafe.ReadUnaligned<int>(address);
                     else if (size == 1 && op->Operand3 == 0) *(int*)dst = *address;
                     else if (size == 2 && op->Operand3 == 0) *(int*)dst = Unsafe.ReadUnaligned<ushort>(address);
                     else Unsafe.CopyBlockUnaligned(dst, address, (uint)size);

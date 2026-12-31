@@ -60,6 +60,21 @@ if (args[0] == "--cross")
         runtime.LoadAssembly(caller, precompiledAsm: args[2].EndsWith(".ilc", StringComparison.OrdinalIgnoreCase));
         Check(library.CanRead && caller.CanRead, "Caller owns streams");
         Check((int)runtime.Invoke("Example.Call", "Cross", null) == 42, "Cross assembly call");
+        var cross = runtime.GetType("Example.Call").GetMethod("Cross", 0);
+        var sum = runtime.GetType("Example.Child").GetMethod("Sum", 2);
+        var methods = typeof(ILRuntime.CLR.Method.ILMethod).GetProperty("NeoMethods",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        Array Table(object method) => (Array)methods.GetValue(method);
+        var snapshot = Table(cross);
+        Check(ReferenceEquals(snapshot.GetValue(1), sum), "Caller slot 1 must target Child.Sum");
+        Check(ReferenceEquals(Table(sum).GetValue(1), runtime.GetType("Example.Child").GetMethod("Add", 2)),
+            "Library slot 1 must target Child.Add");
+        for (int i = 0; i < 2; i++)
+            Check((int)runtime.Invoke("Example.Call", "AcrossGrowth", null) == 42, "Nested method table growth");
+        var grown = Table(cross);
+        Check(grown.Length > snapshot.Length && ReferenceEquals(snapshot.GetValue(1), sum) &&
+            ReferenceEquals(grown.GetValue(1), sum) && grown.Cast<object>().Count(m => ReferenceEquals(m, sum)) == 1,
+            "Growth must preserve the old snapshot and reuse the method index");
         Console.WriteLine("Cross assembly passed");
     }
     finally { runtime.Dispose(); }

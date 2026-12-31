@@ -634,6 +634,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
         static int Measure(IType type)
         {
+            if (type.TypeForCLR == typeof(IntPtr) || type.TypeForCLR == typeof(UIntPtr))
+                return IntPtr.Size;
             if (!type.IsValueType || type.NeoValueLayout.ReferenceCount != 0)
                 throw new NotSupportedException(type.FullName);
             return type.NeoValueLayout.Size;
@@ -646,6 +648,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             if (type is ILType || owner != null && owner.StructStorage == StructStorage.Inline)
             {
                 op.Code = GetLdfldCodeForType(fieldType);
+                // A native integer uses the I8/U8 field access but retains platform arithmetic.
+                if (op.Code == OpCodeREnum.Ldfld_I8 || op.Code == OpCodeREnum.Ldfld_U8)
+                    op.Operand = fieldType == appdomain.IntPtrType ? NeoArrayKind.IntPtr :
+                        fieldType == appdomain.UIntPtrType ? NeoArrayKind.UIntPtr : 0;
                 op.Operand2 = offset.PrimitiveOffset;
                 op.Operand3 = offset.ReferenceOffset;
                 if (op.Code == OpCodeREnum.Ldfld_Value || op.Code == OpCodeREnum.Ldfld_Ref)
@@ -798,10 +804,13 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     case OpCodeREnum.Ldftn:
                     case OpCodeREnum.Ldvirtftn:
                     case OpCodeREnum.Ldtoken when op.Operand == 2:
-                        op.Operand2 = appdomain.GetNeoMethodIndex(op.Operand2);
+                        // Ignored calls already carry slot zero and have no token to resolve.
+                        if (op.Operand2 == 0) break;
+                        var target = appdomain.ResolveNeoMethodToken(op.Operand2);
+                        op.Operand2 = declaringType.ModuleIndices.AddMethod(target);
                         // Async result ownership is final only after AsyncTemporaries.Mark.
                         if ((op.Code == OpCodeREnum.Call || op.Code == OpCodeREnum.Callvirt_CLR) &&
-                            appdomain.NeoMethods[op.Operand2] is CLRMethod clr &&
+                            target is CLRMethod clr &&
                             !clr.IsDelegateInvoke && clr.RedirectionNeo != null)
                         {
                             ref var map = ref frame.NeoCallParams[op.Operand];
@@ -1156,7 +1165,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             if (clrType == typeof(long) || clrType == typeof(ulong) || clrType == typeof(double))
                 alignment = 8;
             else if (clrType == typeof(IntPtr) || clrType == typeof(UIntPtr))
-                alignment = IntPtr.Size;
+                alignment = 8;
             else if (clrType == typeof(short) || clrType == typeof(ushort) ||
                      clrType == typeof(char))
                 alignment = 2;

@@ -129,6 +129,9 @@ namespace ILRuntime.CLR.TypeSystem
         static int instance_id = 0x10000000;
         int jitFlags;
         public TypeDefinition TypeDefinition { get { return definition; } }
+#if ENABLE_NEO_MODE
+        internal NeoModuleIndices ModuleIndices { get; set; }
+#endif
         bool mToStringGot, mEqualsGot, mGetHashCodeGot;
         IMethod mToString, mEquals, mGetHashCode;
         int valuetypeFieldCount, valuetypeManagedCount;
@@ -2601,6 +2604,9 @@ namespace ILRuntime.CLR.TypeSystem
             }
             var res = new ILType ( def, appdomain );
             res.genericDefinition = this;
+#if ENABLE_NEO_MODE
+            res.ModuleIndices = ModuleIndices;
+#endif
             res.PrecompiledBodies = PrecompiledBodies;
             res.DebugSymbols = DebugSymbols;
             res.genericArguments = genericArguments;

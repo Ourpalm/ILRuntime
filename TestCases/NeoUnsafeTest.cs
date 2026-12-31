@@ -75,6 +75,46 @@ namespace TestCases
             }
         }
 
+        static IntPtr EchoPointer(int before, IntPtr pointer, uint after)
+        {
+            if (before != -1 || after != 0x80000001u)
+                throw new Exception("native integer argument alignment");
+            return pointer;
+        }
+
+        public static void NeoUnsafeNativeClrLayout()
+        {
+            NeoStep18CLRHost.NativeEnvelope value = default;
+            value.Header = 19;
+            value.Pair.Tag = 23;
+            WritePointers(ref value.Pair.Signed, ref value.Pair.Unsigned);
+            value = NeoStep18CLRHost.CheckNativeEnvelope(value);
+            byte* vm = (byte*)&value;
+            if (sizeof(NeoStep18CLRHost.NativeEnvelope) != 32 || *(uint*)vm != 19 ||
+                *(int*)(vm + 8) != 23 || *(long*)(vm + 16) != -11 || *(ulong*)(vm + 24) != 0xffffffffUL)
+                throw new Exception("CLR to VM native integer layout");
+        }
+
+        public static void NeoUnsafeNativeWidth()
+        {
+            if (sizeof(IntPtr) != IntPtr.Size || sizeof(UIntPtr) != UIntPtr.Size)
+                throw new Exception("platform sizeof folded by producer");
+            byte* bytes = stackalloc byte[16];
+            *(long*)bytes = 0;
+            *(long*)(bytes + 8) = 0;
+            IntPtr* raw = (IntPtr*)bytes;
+            raw[1] = new IntPtr(123);
+            raw[0] = new IntPtr(-9);
+            if (*(int*)(bytes + IntPtr.Size) != 123 || raw[1] != new IntPtr(123))
+                throw new Exception("native pointer stride or store width");
+            NativePair pair = default;
+            pair.Signed = EchoPointer(-1, raw[0], 0x80000001u);
+            pair.Unsigned = new UIntPtr(0xffffffffu);
+            byte* vm = (byte*)&pair;
+            if (*(long*)(vm + 8) != -9 || *(ulong*)(vm + 16) != 0xffffffffUL)
+                throw new Exception("native pointer load or argument extension");
+        }
+
         public static void NeoUnsafeGenericSize()
         {
             if (SizeOfValue<Packet>() != sizeof(Packet) || SizeOfValue<int>() != 4 ||

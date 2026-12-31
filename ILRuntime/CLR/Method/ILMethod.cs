@@ -28,6 +28,9 @@ namespace ILRuntime.CLR.Method
         List<IType> parameters;
         ILRuntime.Runtime.Enviorment.AppDomain appdomain;
         ILType declaringType;
+#if ENABLE_NEO_MODE
+        internal IMethod[] NeoMethods => declaringType.ModuleIndices.Methods;
+#endif
         ExceptionHandler[] exceptionHandler, exceptionHandlerR;
         KeyValuePair<string, IType>[] genericParameters;
         IType[] genericArguments;

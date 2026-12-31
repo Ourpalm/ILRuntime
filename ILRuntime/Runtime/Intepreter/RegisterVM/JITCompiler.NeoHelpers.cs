@@ -117,8 +117,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 else if (fieldType == appdomain.UIntType) kind = NeoStaticFieldKind.U4;
                 else if (fieldType == appdomain.LongType) kind = NeoStaticFieldKind.I8;
                 else if (fieldType == appdomain.ULongType) kind = NeoStaticFieldKind.U8;
-                else if (fieldType == appdomain.IntPtrType) kind = IntPtr.Size == 8 ? NeoStaticFieldKind.I8 : NeoStaticFieldKind.I4;
-                else if (fieldType == appdomain.UIntPtrType) kind = IntPtr.Size == 8 ? NeoStaticFieldKind.U8 : NeoStaticFieldKind.U4;
+                else if (fieldType == appdomain.IntPtrType) kind = NeoStaticFieldKind.I8;
+                else if (fieldType == appdomain.UIntPtrType) kind = NeoStaticFieldKind.U8;
                 else if (fieldType == appdomain.FloatType) kind = NeoStaticFieldKind.R4;
                 else if (fieldType == appdomain.DoubleType) kind = NeoStaticFieldKind.R8;
                 else
@@ -226,11 +226,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 }
                 else if (fieldType == appdomain.IntPtrType)
                 {
-                    res = IntPtr.Size == 8 ? OpCodeREnum.Ldfld_I8 : OpCodeREnum.Ldfld_I4;
+                    res = OpCodeREnum.Ldfld_I8;
                 }
                 else if (fieldType == appdomain.UIntPtrType)
                 {
-                    res = IntPtr.Size == 8 ? OpCodeREnum.Ldfld_U8 : OpCodeREnum.Ldfld_U4;
+                    res = OpCodeREnum.Ldfld_U8;
                 }
                 else
                     throw new NotImplementedException();
@@ -303,11 +303,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 }
                 else if (fieldType == appdomain.IntPtrType)
                 {
-                    res = IntPtr.Size == 8 ? OpCodeREnum.Stfld_I8 : OpCodeREnum.Stfld_I4;
+                    res = OpCodeREnum.Stfld_I8;
                 }
                 else if (fieldType == appdomain.UIntPtrType)
                 {
-                    res = IntPtr.Size == 8 ? OpCodeREnum.Stfld_U8 : OpCodeREnum.Stfld_U4;
+                    res = OpCodeREnum.Stfld_U8;
                 }
                 else
                     throw new NotImplementedException();

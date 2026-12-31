@@ -1419,7 +1419,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             if (clrType == typeof(long) || clrType == typeof(ulong) || clrType == typeof(double))
                 alignment = 8;
             else if (clrType == typeof(IntPtr) || clrType == typeof(UIntPtr))
-                alignment = IntPtr.Size;
+                alignment = 8;
             else if (clrType == typeof(short) || clrType == typeof(ushort) ||
                      clrType == typeof(char))
                 alignment = 2;

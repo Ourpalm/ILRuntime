@@ -52,7 +52,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 case OpCodeREnum.Stfld_I1: case OpCodeREnum.Stfld_U1: case OpCodeREnum.Stind_I1: size = 1; break;
                 case OpCodeREnum.Ldfld_U2: case OpCodeREnum.Ldind_U2:
                 case OpCodeREnum.Stfld_I2: case OpCodeREnum.Stfld_U2: case OpCodeREnum.Stind_I2: size = 2; break;
-                case OpCodeREnum.Ldind_I: case OpCodeREnum.Stind_I: size = IntPtr.Size; break;
+                // Negative widths sign-extend the raw load into its VM slot.
+                case OpCodeREnum.Ldind_I: size = IntPtr.Size == 4 ? -4 : 8; break;
+                case OpCodeREnum.Stind_I: size = IntPtr.Size; break;
                 case OpCodeREnum.Ldind_I8: case OpCodeREnum.Ldind_R8: case OpCodeREnum.Ldfld_I8:
                 case OpCodeREnum.Ldfld_U8: case OpCodeREnum.Ldfld_R8: case OpCodeREnum.Stind_I8:
                 case OpCodeREnum.Stind_R8: case OpCodeREnum.Stfld_I8: case OpCodeREnum.Stfld_U8:

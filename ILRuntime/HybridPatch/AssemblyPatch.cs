@@ -153,6 +153,9 @@ namespace ILRuntime.Hybrid
             internalTypes = new Dictionary<string, TypeDefinition>();
             List<TypeDefinition> defs = new List<TypeDefinition>();
             List<ILType> types = new List<ILType>();
+#if ENABLE_NEO_MODE
+            var indices = new NeoModuleIndices();
+#endif
             foreach (var i in patchInfo.Types)
             {
                 string name = i.IsNew ? i.Name : $"{i.Name}___Extra";
@@ -167,6 +170,7 @@ namespace ILRuntime.Hybrid
                 }
                 ILType type = new ILType(td, domain);
 #if ENABLE_NEO_MODE
+                type.ModuleIndices = indices;
                 type.PrecompiledBodies = new NeoPatchBody[i.Methods.Length];
 #endif
                 domain.AddType(type);

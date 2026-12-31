@@ -21,7 +21,7 @@ namespace ILRuntime.CLR.TypeSystem
             if (t == typeof(short) || t == typeof(ushort) || t == typeof(char)) return 2;
             if (t == typeof(bool) || t == typeof(byte) || t == typeof(sbyte)) return 1;
             if (t == typeof(long) || t == typeof(ulong) || t == typeof(double)) return 8;
-            if (t == typeof(IntPtr) || t == typeof(UIntPtr)) return IntPtr.Size;
+            if (t == typeof(IntPtr) || t == typeof(UIntPtr)) return 8;
             if (t.IsEnum)
             {
                 var ut = t.GetEnumUnderlyingType();
@@ -36,7 +36,7 @@ namespace ILRuntime.CLR.TypeSystem
             if (t == typeof(short) || t == typeof(ushort) || t == typeof(char)) return 2;
             if (t == typeof(bool) || t == typeof(byte) || t == typeof(sbyte)) return 1;
             if (t == typeof(long) || t == typeof(ulong) || t == typeof(double)) return 8;
-            if (t == typeof(IntPtr) || t == typeof(UIntPtr)) return IntPtr.Size;
+            if (t == typeof(IntPtr) || t == typeof(UIntPtr)) return 8;
             if (t.IsEnum)
             {
                 var ut = t.GetEnumUnderlyingType();
@@ -67,13 +67,13 @@ namespace ILRuntime.CLR.TypeSystem
             if (fieldType == typeof(IntPtr))
             {
                 if (IntPtr.Size == 8) *(long*)dst = Unsafe.ReadUnaligned<long>(ref src);
-                else *(int*)dst = Unsafe.ReadUnaligned<int>(ref src);
+                else *(long*)dst = Unsafe.ReadUnaligned<int>(ref src);
                 return;
             }
             if (fieldType == typeof(UIntPtr))
             {
                 if (IntPtr.Size == 8) *(ulong*)dst = Unsafe.ReadUnaligned<ulong>(ref src);
-                else *(uint*)dst = Unsafe.ReadUnaligned<uint>(ref src);
+                else *(ulong*)dst = Unsafe.ReadUnaligned<uint>(ref src);
                 return;
             }
             throw new NotSupportedException($"Primitive read: unsupported type {fieldType.FullName}");

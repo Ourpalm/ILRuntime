@@ -60,7 +60,7 @@ static class CodeComparison
                                 var token = (int)Get("Operand2");
                                 var target = stage == "reg"
                                     ? typeof(Domain).GetMethod("GetMethod", Hidden, new[] { typeof(int) }).Invoke(domain, new object[] { token })
-                                    : ((Array)typeof(Domain).GetProperty("NeoMethods", Hidden).GetValue(domain)).GetValue(token);
+                                    : ((Array)typeof(ILMethod).GetProperty("NeoMethods", Hidden).GetValue(method)).GetValue(token);
                                 data = $"{target} {Get("Operand3")}";
                                 if (stage == "exec" && target is ILMethod il && il.Name == "Increment")
                                     callsIncrement = true;

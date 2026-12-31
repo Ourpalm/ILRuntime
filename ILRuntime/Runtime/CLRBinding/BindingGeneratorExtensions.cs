@@ -150,7 +150,7 @@ namespace ILRuntime.Runtime.CLRBinding
                         if (pt == typeof(IntPtr) || pt == typeof(UIntPtr))
                         {
                             string read = pt == typeof(IntPtr) ? "ReadNeoInt" : "ReadNeoUInt";
-                            sb.AppendLine($"            {realClsName} {varName} = IntPtr.Size == 8 ? ({realClsName})ILIntepreter.{read}64(__frameBase, ref __curPrim) : ({realClsName})ILIntepreter.{read}32(__frameBase, ref __curPrim);");
+                            sb.AppendLine($"            {realClsName} {varName} = ({realClsName})ILIntepreter.{read}64(__frameBase, ref __curPrim);");
                         }
                         else
                         {
@@ -483,8 +483,10 @@ namespace ILRuntime.Runtime.CLRBinding
                 else if (type == typeof(uint)) sb.AppendLine("            if (__retDst != null) *(uint*)__retDst = (uint)result_of_this_method;");
                 else if (type == typeof(ulong)) sb.AppendLine("            if (__retDst != null) *(ulong*)__retDst = (ulong)result_of_this_method;");
                 else if (type == typeof(char)) sb.AppendLine("            if (__retDst != null) *(int*)__retDst = (char)result_of_this_method;");
-                else if (type == typeof(IntPtr) || type == typeof(UIntPtr))
-                    sb.AppendLine($"            if (__retDst != null) *({type.Name}*)__retDst = result_of_this_method;");
+                else if (type == typeof(IntPtr))
+                    sb.AppendLine("            if (__retDst != null) *(long*)__retDst = result_of_this_method.ToInt64();");
+                else if (type == typeof(UIntPtr))
+                    sb.AppendLine("            if (__retDst != null) *(ulong*)__retDst = result_of_this_method.ToUInt64();");
                 else sb.AppendLine($"            throw new NotImplementedException(\"Primitive return {type.Name}\");");
             }
             else if (type.IsValueType)

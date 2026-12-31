@@ -8,6 +8,29 @@ namespace ILRuntimeTest.TestFramework
 {
     public static partial class NeoStep18CLRHost
     {
+        public struct NativePair
+        {
+            public int Tag;
+            public IntPtr Signed;
+            public UIntPtr Unsigned;
+        }
+
+        public struct NativeEnvelope
+        {
+            public uint Header;
+            public NativePair Pair;
+        }
+
+        public static NativeEnvelope CheckNativeEnvelope(NativeEnvelope value)
+        {
+            if (value.Header != 19 || value.Pair.Tag != 23 ||
+                value.Pair.Signed.ToInt64() != -7 || value.Pair.Unsigned.ToUInt64() != 0x80000001UL)
+                throw new Exception("VM to CLR native integer layout");
+            value.Pair.Signed = new IntPtr(-11);
+            value.Pair.Unsigned = new UIntPtr(uint.MaxValue);
+            return value;
+        }
+
         public static unsafe void RegisterArrayTupleConstructor()
         {
 #if ENABLE_NEO_MODE

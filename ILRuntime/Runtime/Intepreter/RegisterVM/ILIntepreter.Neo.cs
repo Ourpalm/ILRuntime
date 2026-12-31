@@ -1158,7 +1158,7 @@ namespace ILRuntime.Runtime.Intepreter
             {
             OpCodeR[] body = nf.NeoExecuteBody;
             // All slots used by this body already exist and are never reused.
-            var methods = AppDomain.NeoMethods;
+            var methods = method.NeoMethods;
             CLRFieldAddressFallback lastBoxedField = null;
             AutoList mStack = stack.ManagedStack;
             int frameSize = nf.TotalStructSize;
@@ -1297,8 +1297,8 @@ namespace ILRuntime.Runtime.Intepreter
                                     *(uint*)(frameBase + ip->DstOffset) = checked(*(uint*)(frameBase + ip->SrcOffset) * *(uint*)(frameBase + ip->OperandOffset));
                                 break;
                             case OpCodeREnum.Localloc:
-                                *(IntPtr*)(frameBase + ip->DstOffset) = (native ??= new NativeFrame()).Allocate(
-                                    checked((int)ReadConvU8(frameBase, ip->SrcOffset, (NeoPrimitiveTypeTag)ip->Operand2)));
+                                *(long*)(frameBase + ip->DstOffset) = (native ??= new NativeFrame()).Allocate(
+                                    checked((int)ReadConvU8(frameBase, ip->SrcOffset, (NeoPrimitiveTypeTag)ip->Operand2))).ToInt64();
                                 break;
                             case OpCodeREnum.Conv_I:
                             case OpCodeREnum.Conv_U:
@@ -1307,16 +1307,22 @@ namespace ILRuntime.Runtime.Intepreter
                                     int index = *(int*)(frameBase + ip->SrcOffset);
                                     // Roslyn adds OffsetToStringData after converting the pinned string.
 #pragma warning disable CS0618
-                                    *(IntPtr*)(frameBase + ip->DstOffset) = index < 0 ? IntPtr.Zero :
-                                        (native ??= new NativeFrame()).Pin((string)mStack[index], -RuntimeHelpers.OffsetToStringData);
+                                    *(long*)(frameBase + ip->DstOffset) = index < 0 ? 0 :
+                                        (native ??= new NativeFrame()).Pin((string)mStack[index], -RuntimeHelpers.OffsetToStringData).ToInt64();
 #pragma warning restore CS0618
                                 }
                                 else if (ip->Operand2 == (int)NeoPrimitiveTypeTag.ManagedAddress)
-                                    *(IntPtr*)(frameBase + ip->DstOffset) = NativeAddress(frameBase + ip->SrcOffset, mStack, ref native);
-                                else if (code == OpCodeREnum.Conv_U && ip->Operand2 == (int)NeoPrimitiveTypeTag.I4)
-                                    *(UIntPtr*)(frameBase + ip->DstOffset) = (UIntPtr)(*(uint*)(frameBase + ip->SrcOffset));
+                                    *(long*)(frameBase + ip->DstOffset) = NativeAddress(frameBase + ip->SrcOffset, mStack, ref native).ToInt64();
+                                else if (code == OpCodeREnum.Conv_U)
+                                {
+                                    ulong value = ReadConvU8(frameBase, ip->SrcOffset, (NeoPrimitiveTypeTag)ip->Operand2);
+                                    *(ulong*)(frameBase + ip->DstOffset) = IntPtr.Size == 4 ? unchecked((uint)value) : value;
+                                }
                                 else
-                                    *(IntPtr*)(frameBase + ip->DstOffset) = (IntPtr)ReadConvI8(frameBase, ip->SrcOffset, (NeoPrimitiveTypeTag)ip->Operand2);
+                                {
+                                    long value = ReadConvI8(frameBase, ip->SrcOffset, (NeoPrimitiveTypeTag)ip->Operand2);
+                                    *(long*)(frameBase + ip->DstOffset) = IntPtr.Size == 4 ? unchecked((int)value) : value;
+                                }
                                 break;
                             // Keep primitive array and Int32 field accesses on the dispatch fast path.
                             case OpCodeREnum.Ldelem_I4:
@@ -1515,17 +1521,14 @@ namespace ILRuntime.Runtime.Intepreter
                                 ExecuteNeoLdind_U2(ip, frameBase, frameRefBase, mStack, stackBase);
                                 break;
                             case OpCodeREnum.Ldind_I:
-                                if (IntPtr.Size == 8)
-                                    goto case OpCodeREnum.Ldind_I8;
-                                goto case OpCodeREnum.Ldind_I4;
+                            case OpCodeREnum.Ldind_I8:
+                                ExecuteNeoLdind_I8(ip, frameBase, frameRefBase, mStack, stackBase);
+                                break;
                             case OpCodeREnum.Ldind_I4:
                                 ExecuteNeoLdind_I4(ip, frameBase, frameRefBase, mStack, stackBase);
                                 break;
                             case OpCodeREnum.Ldind_U4:
                                 ExecuteNeoLdind_U4(ip, frameBase, frameRefBase, mStack, stackBase);
-                                break;
-                            case OpCodeREnum.Ldind_I8:
-                                ExecuteNeoLdind_I8(ip, frameBase, frameRefBase, mStack, stackBase);
                                 break;
                             case OpCodeREnum.Ldind_R4:
                                 ExecuteNeoLdind_R4(ip, frameBase, frameRefBase, mStack, stackBase);
@@ -1543,14 +1546,11 @@ namespace ILRuntime.Runtime.Intepreter
                                 ExecuteNeoStind_I2(ip, frameBase, mStack, stackBase);
                                 break;
                             case OpCodeREnum.Stind_I:
-                                if (IntPtr.Size == 8)
-                                    goto case OpCodeREnum.Stind_I8;
-                                goto case OpCodeREnum.Stind_I4;
-                            case OpCodeREnum.Stind_I4:
-                                ExecuteNeoStind_I4(ip, frameBase, mStack, stackBase);
-                                break;
                             case OpCodeREnum.Stind_I8:
                                 ExecuteNeoStind_I8(ip, frameBase, mStack, stackBase);
+                                break;
+                            case OpCodeREnum.Stind_I4:
+                                ExecuteNeoStind_I4(ip, frameBase, mStack, stackBase);
                                 break;
                             case OpCodeREnum.Stind_R4:
                                 ExecuteNeoStind_R4(ip, frameBase, mStack, stackBase);
@@ -1627,17 +1627,11 @@ namespace ILRuntime.Runtime.Intepreter
                                 sz = *(int*)(frameBase + ip->OperandOffset);
                                 if (ip->Operand4 == NeoArrayKind.IntPtr)
                                 {
-                                    if (IntPtr.Size == 8)
-                                        *(long*)(frameBase + ip->DstOffset) = ((IntPtr[])mStack[objIndex])[sz].ToInt64();
-                                    else
-                                        *(int*)(frameBase + ip->DstOffset) = ((IntPtr[])mStack[objIndex])[sz].ToInt32();
+                                    *(long*)(frameBase + ip->DstOffset) = ((IntPtr[])mStack[objIndex])[sz].ToInt64();
                                 }
                                 else if (ip->Operand4 == NeoArrayKind.UIntPtr)
                                 {
-                                    if (IntPtr.Size == 8)
-                                        *(ulong*)(frameBase + ip->DstOffset) = ((UIntPtr[])mStack[objIndex])[sz].ToUInt64();
-                                    else
-                                        *(uint*)(frameBase + ip->DstOffset) = ((UIntPtr[])mStack[objIndex])[sz].ToUInt32();
+                                    *(ulong*)(frameBase + ip->DstOffset) = ((UIntPtr[])mStack[objIndex])[sz].ToUInt64();
                                 }
                                 else LoadNeoTypedArraySlow(mStack, objIndex, sz, code, frameBase + ip->DstOffset);
                                 break;
@@ -5621,7 +5615,11 @@ namespace ILRuntime.Runtime.Intepreter
         internal static unsafe void CopyFrameToBoxedClrObjectStatic(object boxed, ILRuntime.CLR.TypeSystem.CLRType clrType,
                                                                     byte* frameBase, AutoList mStack, int refBase)
         {
-            if (clrType.IsTupleValue || clrType.TotalReferenceCount > 0) { CopyClrFields(boxed, clrType, frameBase, mStack, refBase, false); return; }
+            if (clrType.IsTupleValue || !clrType.HasDirectClrLayout)
+            {
+                CopyClrFields(boxed, clrType, frameBase, mStack, refBase, false);
+                return;
+            }
             ref byte payload = ref Unsafe.As<ILRuntime.CLR.TypeSystem.RawObjectPayload>(boxed).Data;
             CopyFrameToClrObjectPayload(ref payload, clrType, frameBase, mStack, refBase);
         }
@@ -5630,6 +5628,8 @@ namespace ILRuntime.Runtime.Intepreter
                                                                   byte* frameBase, AutoList mStack, int refBase)
             where T : struct
         {
+            if (!CanCopyInline(clrType, Unsafe.SizeOf<T>(), RuntimeHelpers.IsReferenceOrContainsReferences<T>()))
+                throw new NotSupportedException(clrType.FullName);
             ref byte payload = ref Unsafe.As<T, byte>(ref value);
             CopyFrameToClrObjectPayload(ref payload, clrType, frameBase, mStack, refBase);
         }
@@ -5732,7 +5732,11 @@ namespace ILRuntime.Runtime.Intepreter
         internal static unsafe void CopyBoxedClrObjectToFrameStatic(object boxed, ILRuntime.CLR.TypeSystem.CLRType clrType,
                                                                     byte* frameBase, AutoList mStack, int refBase)
         {
-            if (clrType.IsTupleValue || clrType.TotalReferenceCount > 0) { CopyClrFields(boxed, clrType, frameBase, mStack, refBase, true); return; }
+            if (clrType.IsTupleValue || !clrType.HasDirectClrLayout)
+            {
+                CopyClrFields(boxed, clrType, frameBase, mStack, refBase, true);
+                return;
+            }
             ref byte payload = ref Unsafe.As<ILRuntime.CLR.TypeSystem.RawObjectPayload>(boxed).Data;
             uint size = (uint)clrType.TotalPrimitiveSize;
             if (size == 0)
@@ -5745,6 +5749,8 @@ namespace ILRuntime.Runtime.Intepreter
                                                                   byte* frameBase, AutoList mStack, int refBase)
             where T : struct
         {
+            if (!CanCopyInline(clrType, Unsafe.SizeOf<T>(), RuntimeHelpers.IsReferenceOrContainsReferences<T>()))
+                throw new NotSupportedException(clrType.FullName);
             ref byte payload = ref Unsafe.As<T, byte>(ref value);
             uint size = (uint)clrType.TotalPrimitiveSize;
             if (size == 0)
