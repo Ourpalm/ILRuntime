@@ -871,11 +871,11 @@ namespace ILRuntime.Runtime.Enviorment
         }
 
         internal void InitializeFromModule(ModuleDefinition module, Dictionary<TypeDefinition, NeoPatchBody[]> templates = null,
-            EmbeddedSymbols symbols = null)
+            PrecompiledAssembly assembly = null)
         {
             loadedModules.Add(module);
 #if ENABLE_NEO_MODE
-            var indices = new NeoModuleIndices();
+            var indices = assembly == null ? new NeoModuleIndices() : assembly.CreateModuleIndices();
 #endif
             if (module.HasAssemblyReferences) //如果此模块引用了其他模块
             {
@@ -902,7 +902,7 @@ namespace ILRuntime.Runtime.Enviorment
                     if (templates != null && t.HasMethods)
                     {
                         type.PrecompiledBodies = templates[t];
-                        type.DebugSymbols = symbols;
+                        type.DebugSymbols = assembly.DebugSymbols;
                     }
 
                     AddType(type);

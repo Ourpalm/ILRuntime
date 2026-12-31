@@ -127,6 +127,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         public CLR.Method.ExceptionHandler[] TemplateHandlers;
 #else
         public NeoCallParamMap[] NeoCallParams;
+        public int[] NeoDependencies;
 #if DEBUG
         public int MaxOutgoingBytes;
 #endif
@@ -412,8 +413,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
 
 #if OUTPUT_JIT_RESULT
-            if (symbolic == null) DumpBlocks("JIT", blocks, method, appdomain);
-            static void DumpBlocks(string stage, List<CodeBasicBlock> items, ILMethod owner, Enviorment.AppDomain domain)
+            if (symbolic == null) DumpBlocks("JIT", blocks, method);
+            static void DumpBlocks(string stage, List<CodeBasicBlock> items, ILMethod owner)
             {
                 int cnt = 1;
                 Console.WriteLine($"{stage} Results for {owner}:");
@@ -423,7 +424,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     for (int i = 0; i < b.FinalInstructions.Count; i++)
                     {
                         string canRemove = b.CanRemove.Contains(i) ? "(x)" : "";
-                        Console.WriteLine($"    {i}:{canRemove}{b.FinalInstructions[i].ToString(domain)}");
+                        Console.WriteLine($"    {i}:{canRemove}{b.FinalInstructions[i].ToString(owner)}");
                     }
                 }
             }
@@ -448,7 +449,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #endif
 
 #if OUTPUT_JIT_RESULT
-            if (symbolic == null) DumpBlocks("Optimizer", blocks, method, appdomain);
+            if (symbolic == null) DumpBlocks("Optimizer", blocks, method);
 #endif
 
             List<OpCodeR> res = new List<OpCodeR>();
@@ -610,7 +611,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
             for (int i = 0; i < res.Count; i++)
             {
-                Console.WriteLine($"    {i}:{res[i].ToString(appdomain)}");
+                Console.WriteLine($"    {i}:{res[i].ToString(method)}");
             }
 
 #endif
@@ -790,10 +791,62 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 frame.CodeBody = null;
             }
             // Only the executable copy uses indices. Inlining and async analysis use tokens.
+            var indices = declaringType.ModuleIndices;
+            List<int> dependencies = null;
             foreach (ref var op in frame.NeoExecuteBody.AsSpan())
             {
                 switch (op.Code)
                 {
+                    case OpCodeREnum.Box:
+                    case OpCodeREnum.Unbox:
+                    case OpCodeREnum.Unbox_Any:
+                    case OpCodeREnum.Unbox_NullableFrame:
+                    case OpCodeREnum.Isinst:
+                    case OpCodeREnum.Castclass:
+                    case OpCodeREnum.Newarr:
+                    case OpCodeREnum.Initobj:
+                    case OpCodeREnum.Ldobj:
+                    case OpCodeREnum.Stobj:
+                    case OpCodeREnum.Cpobj:
+                        op.Operand = indices.AddType(appdomain.GetType(op.Operand));
+                        break;
+                    case OpCodeREnum.Ldtoken when op.Operand == 1:
+                        op.Operand2 = indices.AddType(appdomain.GetType(op.Operand2));
+                        break;
+                    case OpCodeREnum.Ldtoken when op.Operand == 0:
+                        op.Operand4 = indices.AddType(appdomain.GetType(op.Operand4));
+                        break;
+                    case OpCodeREnum.Ldfld:
+                    case OpCodeREnum.Stfld:
+                        op.Operand2 = indices.AddField((CLRType)appdomain.GetType(op.Operand3), op.Operand2);
+                        op.Operand3 = 0;
+                        break;
+                    case OpCodeREnum.Ldflda:
+                    {
+                        var owner = appdomain.GetType(op.Operand);
+                        op.Operand = indices.AddType(owner);
+                        if (owner is CLRType clrOwner && clrOwner.StructStorage != StructStorage.Inline)
+                            op.Operand2 = indices.AddField(clrOwner, op.Operand2);
+                        break;
+                    }
+                    case OpCodeREnum.Ldsfld:
+                    case OpCodeREnum.Stsfld:
+                    {
+                        var owner = appdomain.GetType(op.Operand2);
+                        op.Operand2 = indices.AddType(owner);
+                        if (owner is CLRType clrOwner)
+                            op.Operand3 = indices.AddField(clrOwner, op.Operand3);
+                        break;
+                    }
+                    case OpCodeREnum.Ldsflda:
+                    {
+                        var owner = appdomain.GetType(op.Operand3);
+                        op.Operand3 = indices.AddType(owner);
+                        op.Operand = indices.AddType(appdomain.GetType(op.Operand));
+                        if (owner is CLRType clrOwner)
+                            op.Operand2 = indices.AddField(clrOwner, op.Operand2);
+                        break;
+                    }
                     case OpCodeREnum.Call:
                     case OpCodeREnum.Callvirt:
                     case OpCodeREnum.Callvirt_IL:
@@ -807,7 +860,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         // Ignored calls already carry slot zero and have no token to resolve.
                         if (op.Operand2 == 0) break;
                         var target = appdomain.ResolveNeoMethodToken(op.Operand2);
-                        op.Operand2 = declaringType.ModuleIndices.AddMethod(target);
+                        op.Operand2 = indices.AddMethod(target);
+                        if (target is ILMethod && op.Code != OpCodeREnum.Ldtoken)
+                            (dependencies ??= new List<int>()).Add(op.Operand2);
                         // Async result ownership is final only after AsyncTemporaries.Mark.
                         if ((op.Code == OpCodeREnum.Call || op.Code == OpCodeREnum.Callvirt_CLR) &&
                             target is CLRMethod clr &&
@@ -822,6 +877,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         break;
                 }
             }
+            frame.NeoDependencies = dependencies == null ? Array.Empty<int>() : dependencies.ToArray();
         }
 
         void BuildNeoExceptionHandlers(ref CompiledFrame frame, Dictionary<Instruction, int> addr)
@@ -880,50 +936,21 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             int totalRegSlots = paramCnt + varCnt + frame.StackRegisterCount;
             StackSlotInfo[] localInfo = new StackSlotInfo[totalRegSlots];
             bool[] localIsRef = new bool[localInfo.Length];
-            StackSlotInfo[] paramInfo = new StackSlotInfo[paramCnt];
-            int offset = 0;
-            int refOffset = 0;
-            int paramIdx = 0;
-            if (method.HasThis)
+            var parameters = method.NeoParameters;
+            parameters.Slots.CopyTo(localInfo, 0);
+            for (int i = 0; i < paramCnt; i++)
             {
-                StackSlotInfo slot = default;
-                if (declaringType.IsValueType)
-                {
-                    slot.Offset = offset;
-                    slot.RefOffset = refOffset;
-                    slot.Size = 8;
-                    slot.RefCount = 0;
-                    slot.IsRef = true;
-                    offset += 8;
-                }
+                if (method.HasThis && i == 0)
+                    localIsRef[i] = !declaringType.IsValueType;
                 else
                 {
-                    slot.Offset = offset;
-                    slot.RefOffset = refOffset;
-                    slot.Size = 4;
-                    slot.RefCount = 1;
-                    offset += 4;
-                    refOffset++;
-                    localIsRef[paramIdx] = true;
+                    var type = method.Parameters[i - (method.HasThis ? 1 : 0)];
+                    localIsRef[i] = !type.IsByRef && !type.IsPrimitive && !type.IsValueType;
                 }
-                paramInfo[paramIdx] = slot;
-                localInfo[paramIdx] = slot;
-                paramIdx++;
             }
-            for (int i = 0; i < method.ParameterCount; i++)
-            {
-                var pDef = def.Parameters[i];
-                var pt = appdomain.GetType(pDef.ParameterType, declaringType, method);
-                StackSlotInfo slot = AllocateSlotForType(pt, ref offset, ref refOffset);
-                if (!pt.IsByRef && !pt.IsPrimitive && !pt.IsValueType)
-                    localIsRef[paramIdx] = true;
-                paramInfo[paramIdx] = slot;
-                localInfo[paramIdx] = slot;
-                paramIdx++;
-            }
-            frame.ParamInfos = paramInfo;
-            frame.ParamPrimitiveSize = offset;
-            frame.ParamReferenceCount = refOffset;
+            frame.ParamInfos = parameters.Slots;
+            int offset = frame.ParamPrimitiveSize = parameters.Bytes;
+            int refOffset = frame.ParamReferenceCount = parameters.References;
 
             int localsPrimStart = offset;
             int localsRefStart = refOffset;
@@ -1340,7 +1367,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     break;
                 case Code.Ldstr:
                     op.Register1 = baseRegIdx++;
+#if ENABLE_NEO_MODE
+                    if (symbolic == null) op.OperandLong = declaringType.ModuleIndices.AddString((string)token);
+#else
                     if (symbolic == null) op.OperandLong = appdomain.CacheString(token);
+#endif
                     break;
                 case Code.Newobj:
                     {

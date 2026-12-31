@@ -75,6 +75,43 @@ if (args[0] == "--cross")
         Check(grown.Length > snapshot.Length && ReferenceEquals(snapshot.GetValue(1), sum) &&
             ReferenceEquals(grown.GetValue(1), sum) && grown.Cast<object>().Count(m => ReferenceEquals(m, sum)) == 1,
             "Growth must preserve the old snapshot and reuse the method index");
+        foreach (var (owner, path, expected) in new[] {
+            ("Example.Call", args[2], "caller-literal-351a"),
+            ("Example.Child", args[1], "library-literal-351a") })
+        {
+            runtime.Prewarm(new[] { new ILRuntime.Runtime.Enviorment.PrewarmInfo {
+                TypeName = owner, MethodNames = new[] { "Text" } } }, false);
+            var method = runtime.GetType(owner).GetMethod("Text", 0);
+            const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance;
+            var indices = method.GetType().GetProperty("ModuleIndices", hidden).GetValue(method);
+            if (key != null && path.EndsWith(".ilc", StringComparison.OrdinalIgnoreCase))
+            {
+                var pool = indices.GetType().GetField("literalPool", hidden).GetValue(indices);
+                var records = (Array)pool.GetType().GetField("records", hidden).GetValue(pool);
+                var ids = (int[])pool.GetType().GetField("Literals", hidden).GetValue(pool);
+                var record = records.GetValue(ids[0]);
+                Check(record.GetType().GetField("Text", hidden).GetValue(record) == null,
+                    "Prewarm decrypted the module literal");
+            }
+            var value = runtime.Invoke(owner, "Text", null);
+            Check((string)value == expected && ReferenceEquals(value,
+                indices.GetType().GetMethod("GetString", hidden).Invoke(indices, new object[] { 0 })),
+                "Incorrect module literal at index zero");
+        }
+        for (int i = 0; i < 2; i++)
+            Check((string)runtime.Invoke("Example.Call", "AcrossStrings", null) ==
+                "caller-literal-351alibrary-literal-351aeightcaller-literal-351a", "Nested string table growth");
+        Check((int)runtime.Invoke("Example.Call", "AcrossTypes", null) == 42, "Module types and CLR field address");
+        var call = runtime.GetType("Example.Call");
+        var root = (ILRuntime.CLR.Method.ILMethod)call.GetMethod("WarmRoot", 1);
+        var left = (ILRuntime.CLR.Method.ILMethod)call.GetMethod("WarmLeft", 1);
+        var right = (ILRuntime.CLR.Method.ILMethod)call.GetMethod("WarmRight", 1);
+        root.Prewarm(false);
+        Check(root.IsRegisterBodyReady && !left.IsRegisterBodyReady && !right.IsRegisterBodyReady,
+            "Nonrecursive prewarm reached a callee");
+        root.Prewarm(true);
+        Check(left.IsRegisterBodyReady && right.IsRegisterBodyReady &&
+            (int)runtime.Invoke("Example.Call", "WarmRoot", null, 3) == 8, "Recursive prewarm of initialized root");
         Console.WriteLine("Cross assembly passed");
     }
     finally { runtime.Dispose(); }
@@ -230,9 +267,22 @@ if (args[0] == "--execute")
         Check(bindings.GetValue(template) == null, "Unused method already bound");
         // Inspect the shared pool through NameOfField, which has already executed.
         var used = runtime.GetType("Example.Child").GetMethod("NameOfField", 0);
-        var usedTemplate = used.GetType().GetProperty("Template", hidden).GetValue(used);
         var poolType = typeof(PrecompiledAssembly).Assembly.GetType("ILRuntime.IlcProtection", true);
-        var pool = key == null ? null : ((object[])bindings.GetValue(usedTemplate)).Single(poolType.IsInstanceOfType);
+        object pool = null;
+        if (key != null)
+        {
+            if (runtime.IsNeoMode)
+            {
+                var indices = used.GetType().GetProperty("ModuleIndices", hidden).GetValue(used);
+                pool = indices.GetType().GetField("literalPool", hidden).GetValue(indices);
+            }
+            else
+            {
+                var usedTemplate = used.GetType().GetProperty("Template", hidden).GetValue(used);
+                pool = ((object[])bindings.GetValue(usedTemplate)).Single(poolType.IsInstanceOfType);
+            }
+            Check(poolType.IsInstanceOfType(pool), "Missing encrypted literal pool");
+        }
         string CachedSecret()
         {
             const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
@@ -243,7 +293,7 @@ if (args[0] == "--execute")
         Check(pool == null || CachedSecret() == null, "Premature literal decryption");
         Check((string)Data("Secret") == "uninvoked-literal-7ac8", "Lazy string");
         var bound = (object[])bindings.GetValue(template);
-        Check(bound != null && (pool == null || bound.Contains(pool)), "Missing lazy bindings");
+        Check(bound != null && (pool == null || bound.Contains(pool) == !runtime.IsNeoMode), "Literal binding ownership");
         Check(pool == null || ReferenceEquals(CachedSecret(), Data("Secret")), "Uncached literal");
         Check(ReferenceEquals(bound, bindings.GetValue(template)), "Bindings replaced");
         if (pool != null) ProtectionTests.CheckPool(poolType, key, runtime);

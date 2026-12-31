@@ -37,14 +37,21 @@ public static class SmokeRunner
     {
         // Read the pool from an executed method without forcing Secret to bind.
         var method = (ILRuntime.CLR.Method.ILMethod)domain.GetType("Example.Child").GetMethod("NameOfField", 0);
-        var template = method.GetType().GetProperty("Template", BindingFlags.NonPublic | BindingFlags.Instance)
-            .GetValue(method) ?? throw new Exception("Missing template");
-        var bindings = (object[])template.GetType().GetField("Bindings", BindingFlags.NonPublic | BindingFlags.Instance)
-            .GetValue(template);
         var poolType = typeof(AssemblyPatch).Assembly.GetType("ILRuntime.IlcProtection", true);
-        var pool = Array.Find(bindings, poolType.IsInstanceOfType)
-            ?? throw new Exception("Missing encrypted literal");
         const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        object pool;
+        if (domain.IsNeoMode)
+        {
+            var indices = method.GetType().GetProperty("ModuleIndices", flags).GetValue(method);
+            pool = indices.GetType().GetField("literalPool", flags).GetValue(indices);
+        }
+        else
+        {
+            var template = method.GetType().GetProperty("Template", flags).GetValue(method);
+            var bindings = (object[])template.GetType().GetField("Bindings", flags).GetValue(template);
+            pool = Array.Find(bindings, poolType.IsInstanceOfType);
+        }
+        if (pool == null) throw new Exception("Missing encrypted literal");
         var records = (Array)poolType.GetField("records", flags).GetValue(pool);
         var text = records.GetType().GetElementType().GetField("Text", flags);
         foreach (var record in records)

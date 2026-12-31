@@ -45,8 +45,21 @@ static class ProtectionTests
         for (int i = 1; i <= samples.Length + 3; i++)
             if (read(reader) != i) throw new Exception("Record index");
         type.GetField("Literals", flags).SetValue(pool, new[] { 0 });
-        var bind = domain.GetType().GetMethod("BindString", flags).CreateDelegate<Func<object, int, long>>(domain);
-        var get = domain.GetType().GetMethod("GetString", flags).CreateDelegate<Func<long, string>>(domain);
+        Func<object, int, long> bind;
+        Func<long, string> get;
+        if (domain.IsNeoMode)
+        {
+            var table = type.Assembly.GetType("ILRuntime.CLR.TypeSystem.NeoModuleIndices", true);
+            var indices = Activator.CreateInstance(table, flags, null, new object[] { null, pool }, null);
+            var readString = table.GetMethod("GetString", flags).CreateDelegate<Func<int, string>>(indices);
+            bind = (_, index) => index;
+            get = index => readString(checked((int)index));
+        }
+        else
+        {
+            bind = domain.GetType().GetMethod("BindString", flags).CreateDelegate<Func<object, int, long>>(domain);
+            get = domain.GetType().GetMethod("GetString", flags).CreateDelegate<Func<long, string>>(domain);
+        }
         var blob = type.GetMethod("GetBlob", flags).CreateDelegate<Func<int, byte[]>>(pool);
         var text = type.GetMethod("GetString", flags).CreateDelegate<Func<int, string>>(pool);
         var tokens = new long[64];

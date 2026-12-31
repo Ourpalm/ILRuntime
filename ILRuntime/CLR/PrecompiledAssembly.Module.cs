@@ -185,7 +185,11 @@ namespace ILRuntime
                     case NeoRelocation.Registers: case NeoRelocation.Catch: break;
                     case NeoRelocation.Local: tokens[i] = body.Variables[fix.Index].VariableType; break;
                     case NeoRelocation.Switch: tokens[i] = JumpTables[fix.Index]; break;
-                    case NeoRelocation.String: tokens[i] = Literal(fix.Index); break;
+                    case NeoRelocation.String:
+#if !ENABLE_NEO_MODE
+                        tokens[i] = Literal(fix.Index);
+#endif
+                        break;
                     case NeoRelocation.Type: tokens[i] = TypeAt(fix.Index); break;
                     case NeoRelocation.Field: tokens[i] = FieldAt(fix.Index); break;
                     case NeoRelocation.Method:
@@ -289,7 +293,7 @@ namespace ILRuntime.Runtime.Enviorment
                     return il.TypeDefinition.Fields.Single(field => !field.IsStatic).FieldType;
                 return module.ImportReference(Enum.GetUnderlyingType(type.TypeForCLR));
             };
-            InitializeFromModule(module, templates, assembly.DebugSymbols);
+            InitializeFromModule(module, templates, assembly);
         }
     }
 }

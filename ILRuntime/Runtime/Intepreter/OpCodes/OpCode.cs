@@ -107,6 +107,14 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
             string operands;
             switch (Code)
             {
+                case OpCodeREnum.Ldfld:
+                case OpCodeREnum.Stfld:
+                {
+                    var field = method.ModuleIndices.Fields[Operand2];
+                    return $"{Mnemonic} {FrameSlot(DstOffset)}, {FrameSlot(SrcOffset)}, {field.Owner.FullName}::{field.Owner.GetField(field.Id).Name}";
+                }
+                case OpCodeREnum.Ldtoken when Operand == 1:
+                    return $"{Mnemonic} {FrameSlot(DstOffset)}, {method.ModuleIndices.Types[Operand2]}";
                 case OpCodeREnum.Call:
                 case OpCodeREnum.Callvirt:
                 case OpCodeREnum.Callvirt_IL:
@@ -324,7 +332,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                         param = string.Format("{0}, {1}, {2}", Slot(Register1), Slot(Register2), Operand);
                     else
                     {
-                        var type = domain.GetType(Operand);
+                        var type = ResolveTypeOperand(domain, method, isNeoMode, Operand);
                         param = string.Format("{0}, {1}, {2}", Slot(Register1), Slot(Register2), type);
                     }
                     break;
@@ -871,10 +879,15 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                     param = string.Format("{0}, {1}", Slot(Register1), OperandDouble);
                     break;
                 case OpCodeREnum.Ldstr:
+#if ENABLE_NEO_MODE
+                    param = method == null ? $"{Slot(Register1)}, #{Operand2}" :
+                        $"{Slot(Register1)}, \"{method.ModuleIndices.GetString(Operand2)}\"";
+#else
                     if (domain == null)
                         param = string.Format("{0}, 0x{1:X}", Slot(Register1), OperandLong);
                     else
                         param = string.Format("{0}, \"{1}\"", Slot(Register1), domain.GetString(OperandLong));
+#endif
                     break;
                 case OpCodeREnum.Ldtoken:
                     if (domain == null)
@@ -914,7 +927,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                         param = string.Format("{0}, {1}", Slot(Register1), Operand);
                     else
                     {
-                        var type = domain.GetType(Operand);
+                        var type = ResolveTypeOperand(domain, method, isNeoMode, Operand);
                         param = string.Format("{0}, {1}", Slot(Register1), type);
                     }
                     break;
@@ -923,12 +936,20 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                         param = string.Format("{0}, {1}", Slot(Register1), Slot(Register2));
                     else
                     {
-                        var type = domain.GetType(Operand);
+                        var type = ResolveTypeOperand(domain, method, isNeoMode, Operand);
                         param = string.Format("{0}, {2}, {1}", Slot(Register1), Slot(Register2), type);
                     }
                     break;
             }
             return string.Format("{0}{1} {2}", Mnemonic, nameSuffix, param);
+        }
+
+        static CLR.TypeSystem.IType ResolveTypeOperand(Enviorment.AppDomain domain, ILMethod method, bool lowered, int operand)
+        {
+#if ENABLE_NEO_MODE
+            if (lowered) return method.ModuleIndices.Types[operand];
+#endif
+            return domain.GetType(operand);
         }
     }
 }

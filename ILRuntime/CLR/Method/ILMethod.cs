@@ -29,7 +29,40 @@ namespace ILRuntime.CLR.Method
         ILRuntime.Runtime.Enviorment.AppDomain appdomain;
         ILType declaringType;
 #if ENABLE_NEO_MODE
-        internal IMethod[] NeoMethods => declaringType.ModuleIndices.Methods;
+        internal NeoModuleIndices ModuleIndices => declaringType.ModuleIndices;
+        internal IMethod[] NeoMethods => ModuleIndices.Methods;
+
+        // A caller needs only the closed signature, even for mutually recursive methods.
+        internal sealed class NeoParameterLayout
+        {
+            internal readonly StackSlotInfo[] Slots;
+            internal readonly int Bytes, References;
+
+            internal NeoParameterLayout(ILMethod method)
+            {
+                int count = method.ParameterCount + (method.HasThis ? 1 : 0);
+                Slots = count == 0 ? Array.Empty<StackSlotInfo>() : new StackSlotInfo[count];
+                int bytes = 0, references = 0, position = 0;
+                if (method.HasThis)
+                {
+                    IType receiver = method.declaringType;
+                    if (receiver.IsValueType) receiver = receiver.MakeByRefType();
+                    Slots[position++] = JITCompiler.AllocateNeoFrameSlot(receiver, ref bytes, ref references, method.appdomain);
+                }
+                for (int i = 0; i < method.ParameterCount; i++)
+                {
+                    // Delegate constructors receive the method object in the function pointer slot.
+                    var parameter = method.IsConstructor && method.declaringType.IsDelegate && i == 1
+                        ? method.appdomain.ObjectType : method.Parameters[i];
+                    Slots[position++] = JITCompiler.AllocateNeoFrameSlot(parameter, ref bytes, ref references, method.appdomain);
+                }
+                Bytes = bytes;
+                References = references;
+            }
+        }
+
+        NeoParameterLayout neoParameters;
+        internal NeoParameterLayout NeoParameters => neoParameters ??= new NeoParameterLayout(this);
 #endif
         ExceptionHandler[] exceptionHandler, exceptionHandlerR;
         KeyValuePair<string, IType>[] genericParameters;
@@ -787,6 +820,14 @@ namespace ILRuntime.CLR.Method
                 return;
             if (GenericParameterCount > 0 && !IsGenericInstance)
                 return;
+#if ENABLE_NEO_MODE
+            if (!def.HasBody || declaringType.HasGenericParameter) return;
+            var dependencies = CompiledFrame.NeoDependencies;
+            if (alreadyPrewarmed == null) return;
+            var methods = NeoMethods;
+            foreach (int index in dependencies)
+                ((ILMethod)methods[index]).Prewarm(alreadyPrewarmed);
+#else
             //当前方法用到的CLR局部变量，提前InitializeFields()、GetTypeFlags()
             for (int i = 0; i < LocalVariableCount; i++)
             {
@@ -812,6 +853,7 @@ namespace ILRuntime.CLR.Method
                 PrewarmBodyRegister(alreadyPrewarmed);
             else
                 PrewarmBody(alreadyPrewarmed);
+#endif
         }
 
         internal void InitCodeBody(bool register)

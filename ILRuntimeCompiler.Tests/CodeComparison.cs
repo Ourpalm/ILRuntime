@@ -39,6 +39,9 @@ static class CodeComparison
                         typeof(ILMethod).GetMethod("InitCodeBody", Hidden).Invoke(method, new object[] { true });
                     var frame = typeof(ILMethod).GetField("compiledFrame", Hidden).GetValue(method);
                     object Field(string key) => frame.GetType().GetField(key).GetValue(frame);
+                    var indices = typeof(ILMethod).GetProperty("ModuleIndices", Hidden)?.GetValue(method);
+                    object Entry(string table, int index) =>
+                        ((Array)indices.GetType().GetProperty(table, Hidden).GetValue(indices)).GetValue(index);
                     var lines = new List<string> { $"stack={Field("StackRegisterCount")} bytes={Field("TotalStructSize")} refs={Field("TotalRefSize")}" };
                     bool callsIncrement = false;
                     void Dump(string stage, Array body)
@@ -53,7 +56,18 @@ static class CodeComparison
                                 name is "Ldfld" or "Ldflda" or "Stfld" or "Ldsfld" or "Ldsflda" or "Stsfld")
                                 data = $"{domain.GetType((int)Get("Operand3")).FullName} {Get("Operand2")}";
                             if (name is "Box" or "Unbox" or "Unbox_Any" or "Newarr" or "Initobj" or "Isinst" or "Castclass")
-                                operand = domain.GetType((int)operand).FullName;
+                                operand = stage == "exec"
+                                    ? ((ILRuntime.CLR.TypeSystem.IType)Entry("Types", (int)operand)).FullName
+                                    : domain.GetType((int)operand).FullName;
+                            if (indices != null && name == "Ldstr")
+                                data = indices.GetType().GetMethod("GetString", Hidden).Invoke(indices, new[] { Get("Operand2") });
+                            if (stage == "exec" && name is "Ldfld" or "Stfld")
+                            {
+                                var field = Entry("Fields", (int)Get("Operand2"));
+                                var owner = (ILRuntime.CLR.TypeSystem.CLRType)field.GetType().GetField("Owner", Hidden).GetValue(field);
+                                var key = (int)field.GetType().GetField("Id", Hidden).GetValue(field);
+                                data = $"{owner.FullName}.{owner.GetField(key).Name}";
+                            }
                             if (name is "Call" or "Callvirt" or "Callvirt_IL" or "Callvirt_CLR" or "Newobj" or
                                 "Call_CLR_Bound" or "Callvirt_CLR_Bound" or "Call_Redirect" or "Ldftn" or "Ldvirtftn")
                             {

@@ -67,6 +67,16 @@
 
 **完成条件**　用两个 DLL 构造相同索引对应不同目标的用例，往返调用结果正确。检查同一模块重复引用、泛型追加和扩容后旧索引仍然有效。验证递归预热终止、方法指针和委托行为。审查执行热路径没有新增读锁。
 
+### 跨阶段待验收项
+
+依赖后续实现的目标先挂账，保留原验收条件。依赖就绪后再验证并记录结果，不为提前通过用例增加临时路径。
+
+| 来源 | 待验收目标 | 验证时机 |
+| --- | --- | --- |
+| 2.2、3.1 | 调用方生成映射时不初始化被调方法，且被调方法的动态局部变量不影响调用方离线编译。现有互递归用例只覆盖初始化边界。 | 3.1 核对各调用形式，3.2 产出离线方法后检查映射和方法分类 |
+| 2.1 | ILC 方法、类型、字段的固定索引从文件到执行保持原值，动态追加后旧索引仍有效。 | 4.1 切换文件读写后验证 |
+| 2.2 | 最终 ILC 仅有最终执行体时，先非递归再递归预热，仍能遍历封闭泛型和方法指针目标。 | 4.2 完成初始化和特化后验证，旧模板路径的结果不计入此项 |
+
 ## 阶段 3　拆分离线编译与局部绑定
 
 ### 3.1 先使参数布局独立于目标方法体
@@ -171,7 +181,7 @@ $compiler = './ILRuntimeCompiler/bin/Release_Neo/net8.0/ilrtc-neo.exe'
 
 ### 6.1 从仓库根目录逐项执行
 
-先核对脚本使用的 SDK、配置和夹具。每项保留完整输出，失败时先定位对应阶段。不得把未运行的配置计为通过。NativeSlots.ps1 使用 Windows x86、x64 两套 .NET 8 宿主，可以通过 -X86 和 -X64 指定路径。运行 ILRuntimePerf 前按 6.2 归档输出。
+开发期间按改动范围运行针对性回归。先核对脚本使用的 SDK、配置和夹具。每项保留完整输出，失败时先定位对应阶段。不得把未运行的配置计为通过。NativeSlots.ps1 使用 Windows x86、x64 两套 .NET 8 宿主，可以通过 -X86 和 -X64 指定路径。最终验收还须执行 6.2 的完整性能矩阵。
 
 ```powershell
 ./ILRuntimeCompiler.Tests/Test.ps1
@@ -179,7 +189,6 @@ $compiler = './ILRuntimeCompiler/bin/Release_Neo/net8.0/ilrtc-neo.exe'
 ./ILRuntimeCompiler.Tests/Symbols.ps1
 ./ILRuntimeCompiler.Tests/Regression.ps1
 pwsh -NoProfile -File ILRuntimeCompiler.Tests/NativeSlots.ps1
-pwsh -NoProfile -File ../ILRuntimePerf/Run.ps1
 ```
 
 | 检查组 | 对照方式与交付证据 |
@@ -193,7 +202,9 @@ pwsh -NoProfile -File ../ILRuntimePerf/Run.ps1
 
 ### 6.2 性能对照
 
-- 最终验收必须运行同级 `ILRuntimePerf`。先归档已有输出或使用独立副本，记录运行时版本、输入哈希、CLR 参考值、各模式的逐次耗时、分配、保留量、峰值工作集和私有字节。保存 BattleResults.csv 与 BattleSummary.csv。标准 Run.ps1 覆盖 Native、LegacyNoJIT、LegacyJIT 和 Neo。另用配套编译器从相同 BattleHotfix.dll 生成 ILC，在相同 Neo 宿主、绑定、分层编译配置、预热和采样次数下验证解析结果及性能。阶段性结果不能代替最终版本复测。
+- 将同级 `ILRuntimePerf` 的完整矩阵放在最终验收，开发步骤不逐次运行。每次执行性能验收前先按当时的工程、脚本和用例发现结果列出全部套件、模式及输入组合，归档已有输出或使用独立副本。逐项核对计划与实际运行集合，单列漏测、跳过、失败及原因。历史 BattleInfo 单项数据仅作阶段记录。
+- `../ILRuntimePerf/Run.ps1` 覆盖 BattleInfo 解析的 Native、LegacyNoJIT、LegacyJIT 和 Neo。保存 BattleResults.csv 与 BattleSummary.csv。另用配套编译器从同源 BattleHotfix.dll 生成 ILC，在相同宿主、绑定、分层编译配置、预热和采样次数下比较。记录版本、输入哈希、CLR 参考值、逐次耗时、分配、保留量、峰值工作集和私有字节。
+- 微基准按 `ILRuntimeTestCLI/CompareHotfix.ps1` 和 `ILRuntimeTestCLI --benchmark` 发现并运行全部 HotfixPerformance 项目。核对 LegacyNoJIT、LegacyRegister、Neo 的用例集合，另覆盖配套 ILC 和适用 AOT 组合。逐项保存原始输出和 ns/op 对照，连同 ILRuntimePerf 的其余测试矩阵一起交付。
 - 用阶段 1 归档的 TestCases.dll 重新生成 ILC，复测 HotfixPerformance.InstanceCall。按同一窗口报告中位数及原始样本，核实旧版约两倍的差距是否消失。即使两边耗时接近，也要检查两边都实际内联了 Counter.Increment。
 
 - 同一输入、构建优化、保护选项和硬件下比较。不同调试及保护配置分开报告。旧 ILC 用旧编译器和旧运行时，新 ILC 用新编译器和新运行时，新 JIT 用同源 DLL。阶段 1 保存的旧 JIT 可辅助定位执行器变化。

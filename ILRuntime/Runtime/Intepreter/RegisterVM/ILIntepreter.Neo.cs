@@ -1158,7 +1158,10 @@ namespace ILRuntime.Runtime.Intepreter
             {
             OpCodeR[] body = nf.NeoExecuteBody;
             // All slots used by this body already exist and are never reused.
-            var methods = method.NeoMethods;
+            var indices = method.ModuleIndices;
+            var methods = indices.Methods;
+            var types = indices.Types;
+            var fields = indices.Fields;
             CLRFieldAddressFallback lastBoxedField = null;
             AutoList mStack = stack.ManagedStack;
             int frameSize = nf.TotalStructSize;
@@ -1455,7 +1458,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 if (ip->Operand2 >= 0 && TryCopyNeoValueAtAddresses(code, ip,
                                     nf.NeoValueLayouts[ip->Operand2], frameBase, frameRefBase, mStack))
                                     break;
-                                t = AppDomain.GetType(ip->Operand);
+                                t = types[ip->Operand];
                                 if (code == OpCodeREnum.Ldobj || code == OpCodeREnum.Cpobj)
                                     obj = ReadAddress(*(int*)(frameBase + ip->SrcOffset),
                                         *(int*)(frameBase + ip->SrcOffset + 4), t, mStack);
@@ -1495,18 +1498,23 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 break;
                             case OpCodeREnum.Ldflda:
+                            {
+                                var owner = types[ip->Operand];
+                                int offset = owner is CLRType clrOwner && clrOwner.StructStorage != StructStorage.Inline
+                                    ? fields[ip->Operand2].Id : ip->Operand2;
                                 CreateFieldAddress(frameBase + ip->DstOffset, frameBase + ip->SrcOffset,
-                                    ip->Operand4, ip->Operand2, frameRefBase + ip->Operand3,
-                                    AppDomain.GetType(ip->Operand), mStack, ref lastBoxedField);
+                                    ip->Operand4, offset, frameRefBase + ip->Operand3,
+                                    owner, mStack, ref lastBoxedField);
                                 break;
+                            }
                             case OpCodeREnum.Ldsfld:
-                                ExecuteNeoLdsfld(ip, frameBase, frameRefBase, mStack);
+                                ExecuteNeoLdsfld(ip, frameBase, frameRefBase, mStack, types, fields);
                                 break;
                             case OpCodeREnum.Stsfld:
-                                ExecuteNeoStsfld(ip, frameBase, frameRefBase, mStack);
+                                ExecuteNeoStsfld(ip, frameBase, frameRefBase, mStack, types, fields);
                                 break;
                             case OpCodeREnum.Ldsflda:
-                                ExecuteNeoLdsflda(ip, frameBase, frameRefBase, mStack);
+                                ExecuteNeoLdsflda(ip, frameBase, frameRefBase, mStack, types, fields);
                                 break;
                             case OpCodeREnum.Ldind_I1:
                                 ExecuteNeoLdind_I1(ip, frameBase, frameRefBase, mStack, stackBase);
@@ -1562,7 +1570,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 ExecuteNeoStind_Ref(ip, frameBase, mStack, stackBase);
                                 break;
                             case OpCodeREnum.Newarr:
-                                ExecuteNeoNewarr(ip, frameBase, frameRefBase, mStack);
+                                ExecuteNeoNewarr(ip, frameBase, frameRefBase, mStack, types);
                                 break;
                             case OpCodeREnum.Ldlen:
                                 ExecuteNeoLdlen(ip, frameBase, mStack);
@@ -1774,17 +1782,17 @@ namespace ILRuntime.Runtime.Intepreter
                                 break;
                             case OpCodeREnum.Ldstr:
                                 dstIdx = frameRefBase + ip->Operand;
-                                mStack[dstIdx] = AppDomain.GetString(ip->OperandLong);
+                                mStack[dstIdx] = indices.GetString(ip->Operand2);
                                 *(int*)(frameBase + ip->DstOffset) = dstIdx;
                                 break;
                             case OpCodeREnum.Ldtoken:
                                 object token;
-                                var fieldType = ip->Operand == 0 ? AppDomain.GetType(ip->Operand4) as ILType : null;
+                                var fieldType = ip->Operand == 0 ? types[ip->Operand4] as ILType : null;
                                 if (fieldType != null &&
                                     fieldType.StaticFieldDefinitions[ip->Operand2].InitialValue.Length != 0)
                                     token = fieldType.StaticFieldDefinitions[ip->Operand2];
                                 else if (ip->Operand == 1)
-                                    token = AppDomain.GetType(ip->Operand2).ReflectionType;
+                                    token = types[ip->Operand2].ReflectionType;
                                 else if (ip->Operand == 2)
                                     token = methods[ip->Operand2] switch
                                     {
@@ -3076,18 +3084,18 @@ namespace ILRuntime.Runtime.Intepreter
                                 }
                                 goto Return;
                             case OpCodeREnum.Initobj:
-                                ExecuteNeoInitobj(ip, frameBase, frameRefBase, mStack, nf.NeoValueLayouts);
+                                ExecuteNeoInitobj(ip, frameBase, frameRefBase, mStack, nf.NeoValueLayouts, types);
                                 break;
                             case OpCodeREnum.Box:
-                                ExecuteNeoBox(ip, frameBase, frameRefBase, mStack);
+                                ExecuteNeoBox(ip, frameBase, frameRefBase, mStack, types);
                                 break;
                             case OpCodeREnum.Isinst:
                             case OpCodeREnum.Castclass:
-                                ExecuteNeoTypeCheck(ip, frameBase, frameRefBase, mStack);
+                                ExecuteNeoTypeCheck(ip, frameBase, frameRefBase, mStack, types);
                                 break;
                             case OpCodeREnum.Ldfld:
                             case OpCodeREnum.Stfld:
-                                ExecuteNeoField(ip, frameBase, frameRefBase, mStack);
+                                ExecuteNeoField(ip, frameBase, frameRefBase, mStack, fields);
                                 break;
                             case OpCodeREnum.Ldfld_I1:
                                 ExecuteNeoLdfld_I1(ip, frameBase, mStack, stackBase);
@@ -3154,11 +3162,11 @@ namespace ILRuntime.Runtime.Intepreter
                                 ExecuteNeoStfld_Value(ip, frameBase, frameRefBase, mStack, stackBase);
                                 break;
                             case OpCodeREnum.Unbox_NullableFrame:
-                                ExecuteNeoUnbox_NullableFrame(ip, frameBase, frameRefBase, mStack, stackBase);
+                                ExecuteNeoUnbox_NullableFrame(ip, frameBase, frameRefBase, mStack, stackBase, types);
                                 break;
                             case OpCodeREnum.Unbox:
                             case OpCodeREnum.Unbox_Any:
-                                ExecuteNeoUnbox(ip, frameBase, frameRefBase, mStack);
+                                ExecuteNeoUnbox(ip, frameBase, frameRefBase, mStack, types);
                                 break;
                             default:
                                 throw new NotImplementedException(string.Format("Opcode {0} is not implemented.", code));
@@ -3224,7 +3232,7 @@ namespace ILRuntime.Runtime.Intepreter
 
         // Mono reserves space for temporaries from all switch arms on every recursive call.
         // Dispatch directly to the selected operation so cold paths do not repeat the opcode switch.
-        void ExecuteNeoLdsfld(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
+        void ExecuteNeoLdsfld(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, IType[] types, NeoModuleIndices.ClrField[] fields)
         {
             IType t;
             ILType ilType;
@@ -3232,7 +3240,7 @@ namespace ILRuntime.Runtime.Intepreter
             CLRType clrType;
             object obj;
             int sz, refCnt, srcIdx, dstIdx, srcRefOffset;
-            t = AppDomain.GetType(ip->Operand2);
+            t = types[ip->Operand2];
             ilType = t as ILType;
             if (ilType == null)
             {
@@ -3241,7 +3249,7 @@ namespace ILRuntime.Runtime.Intepreter
                     throw new TypeLoadException("Ldsfld static declaring type could not be resolved.");
                 dstIdx = frameRefBase + (ushort)ip->Register2;
                 clrType.CopyStaticFieldToNeoFrame(
-                    ip->Operand3, this, frameBase + ip->DstOffset, dstIdx, mStack);
+                    fields[ip->Operand3].Id, this, frameBase + ip->DstOffset, dstIdx, mStack);
                 return;
             }
             ins = ilType.StaticInstance;
@@ -3283,14 +3291,14 @@ namespace ILRuntime.Runtime.Intepreter
             }
         }
 
-        void ExecuteNeoStsfld(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
+        void ExecuteNeoStsfld(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, IType[] types, NeoModuleIndices.ClrField[] fields)
         {
             IType t;
             ILType ilType;
             ILTypeInstance ins;
             CLRType clrType;
             int sz, refCnt, srcIdx, dstIdx, dstRefOffset;
-            t = AppDomain.GetType(ip->Operand2);
+            t = types[ip->Operand2];
             ilType = t as ILType;
             if (ilType == null)
             {
@@ -3298,7 +3306,7 @@ namespace ILRuntime.Runtime.Intepreter
                 if (clrType == null)
                     throw new TypeLoadException("Stsfld static declaring type could not be resolved.");
                 clrType.AssignStaticFieldFromNeoFrame(
-                    ip->Operand3, this, frameBase + ip->SrcOffset, mStack);
+                    fields[ip->Operand3].Id, this, frameBase + ip->SrcOffset, mStack);
                 return;
             }
             ins = ilType.StaticInstance;
@@ -3338,25 +3346,25 @@ namespace ILRuntime.Runtime.Intepreter
             }
         }
 
-        void ExecuteNeoLdsflda(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
+        void ExecuteNeoLdsflda(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, IType[] types, NeoModuleIndices.ClrField[] fields)
         {
             IType t;
             ILType ilType;
             ILTypeInstance ins;
             int dstIdx;
-            t = AppDomain.GetType(ip->Operand);
+            t = types[ip->Operand];
 #if DEBUG
             if (t == null)
                 throw new TypeLoadException("Ldsflda field type could not be resolved.");
 #endif
 
-            ilType = AppDomain.GetType(ip->Operand3) as ILType;
+            ilType = types[ip->Operand3] as ILType;
             if (ilType == null)
             {
                 dstIdx = frameRefBase + ip->Operand4;
-                mStack[dstIdx] = CreateCLRStaticFieldAddressFallback((CLRType)AppDomain.GetType(ip->Operand3));
+                mStack[dstIdx] = CreateCLRStaticFieldAddressFallback((CLRType)types[ip->Operand3]);
                 *(int*)(frameBase + ip->DstOffset) = dstIdx;
-                *(int*)(frameBase + ip->DstOffset + 4) = ip->Operand2;
+                *(int*)(frameBase + ip->DstOffset + 4) = fields[ip->Operand2].Id;
                 return;
             }
             ins = ilType.StaticInstance;
@@ -3897,13 +3905,13 @@ namespace ILRuntime.Runtime.Intepreter
         static bool SameNeoReference(object left, object right) =>
             ReferenceEquals(ILRuntimeValueTypeArray.Identity(left), ILRuntimeValueTypeArray.Identity(right));
 
-        void ExecuteNeoNewarr(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
+        void ExecuteNeoNewarr(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, IType[] types)
         {
             IType t;
             ILType ilType;
             object array;
             int sz, dstIdx;
-            t = AppDomain.GetType(ip->Operand);
+            t = types[ip->Operand];
             if (t == null)
                 throw new TypeLoadException("Newarr element type could not be resolved.");
             sz = *(int*)(frameBase + ip->SrcOffset);
@@ -4106,7 +4114,7 @@ namespace ILRuntime.Runtime.Intepreter
                 array.SetValue(ReadNeoPrimitive(frameBase + ip->OperandOffset, t), sz);
         }
 
-        void ExecuteNeoInitobj(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, NeoValueLayout[] layouts)
+        void ExecuteNeoInitobj(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, NeoValueLayout[] layouts, IType[] types)
         {
             IType t;
             object obj;
@@ -4135,7 +4143,7 @@ namespace ILRuntime.Runtime.Intepreter
                     return;
                 }
             }
-            t = AppDomain.GetType(ip->Operand);
+            t = types[ip->Operand];
             if (ip->Operand4 < 0)
             {
                 obj = t is ILType initIL && initIL.IsValueType
@@ -4151,7 +4159,7 @@ namespace ILRuntime.Runtime.Intepreter
                     t.IsValueType ? ((CLRType)t).CreateZeroInitializedValue() : null, mStack, frameRefBase + ip->Operand3);
         }
 
-        void ExecuteNeoBox(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
+        void ExecuteNeoBox(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, IType[] types)
         {
             IType t;
             ILType ilType;
@@ -4161,7 +4169,7 @@ namespace ILRuntime.Runtime.Intepreter
             int sz, srcIdx, dstIdx, srcRefOffset, dstRefOffset;
             dstRefOffset = ip->Operand3;
             srcRefOffset = (short)ip->Operand4;
-            t = AppDomain.GetType(ip->Operand);
+            t = types[ip->Operand];
             if (t is CLRType { IsNeoNullable: true } boxedNullable)
             {
                 obj = ReadNullable(frameBase + ip->SrcOffset, boxedNullable, mStack, frameRefBase + srcRefOffset);
@@ -4253,13 +4261,13 @@ namespace ILRuntime.Runtime.Intepreter
             }
         }
 
-        void ExecuteNeoTypeCheck(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
+        void ExecuteNeoTypeCheck(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, IType[] types)
         {
             IType t;
             object obj;
             int srcIdx, dstIdx, dstRefOffset;
             dstRefOffset = ip->Operand3;
-            t = AppDomain.GetType(ip->Operand);
+            t = types[ip->Operand];
             if (t == null)
                 throw new NullReferenceException();
 
@@ -4301,7 +4309,7 @@ namespace ILRuntime.Runtime.Intepreter
             }
         }
 
-        void ExecuteNeoField(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
+        void ExecuteNeoField(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, NeoModuleIndices.ClrField[] fields)
         {
             IType t;
             CLRType clrType;
@@ -4310,7 +4318,8 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 bool load = ip->Code == OpCodeREnum.Ldfld;
                 byte* receiver = frameBase + (load ? ip->SrcOffset : ip->DstOffset);
-                clrType = (CLRType)AppDomain.GetType(ip->Operand3);
+                ref readonly var field = ref fields[ip->Operand2];
+                clrType = field.Owner;
                 objIndex = *(int*)receiver;
                 if (ip->Operand4 < 0)
                     obj = ReadAddress(objIndex, *(int*)(receiver + 4), clrType, mStack);
@@ -4322,10 +4331,10 @@ namespace ILRuntime.Runtime.Intepreter
                     if (obj is ILTypeInstance)
                         obj = ((ILTypeInstance)obj).CLRInstance;
                 }
-                t = AppDomain.GetType(clrType.Fields[ip->Operand2].FieldType);
+                t = field.ValueType;
                 if (load)
                 {
-                    object value = clrType.GetFieldValue(ip->Operand2, obj);
+                    object value = clrType.GetFieldValue(field.Id, obj);
                     if (t.IsValueType)
                         WriteValue(frameBase + ip->DstOffset, t, value, mStack, frameRefBase + ip->Operand);
                     else
@@ -4334,7 +4343,7 @@ namespace ILRuntime.Runtime.Intepreter
                 else
                 {
                     object value = ReadValue(frameBase + ip->SrcOffset, t, mStack, frameRefBase + ip->Operand);
-                    clrType.SetFieldValue(ip->Operand2, ref obj, value);
+                    clrType.SetFieldValue(field.Id, ref obj, value);
                     if (ip->Operand4 < 0 && clrType.IsValueType)
                         WriteAddress(objIndex, *(int*)(receiver + 4), clrType, obj, mStack);
                 }
@@ -5248,10 +5257,10 @@ namespace ILRuntime.Runtime.Intepreter
             }
         }
 
-        void ExecuteNeoUnbox_NullableFrame(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase)
+        void ExecuteNeoUnbox_NullableFrame(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, byte* stackBase, IType[] types)
         {
             {
-                var nullable = (CLRType)AppDomain.GetType(ip->Operand);
+                var nullable = (CLRType)types[ip->Operand];
                 int sourceIndex = *(int*)(frameBase + ip->SrcOffset);
                 byte* value = frameBase + ip->Operand2;
                 WriteNullable(value, nullable, sourceIndex >= 0 ? mStack[sourceIndex] : null,
@@ -5261,7 +5270,7 @@ namespace ILRuntime.Runtime.Intepreter
             }
         }
 
-        void ExecuteNeoUnbox(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack)
+        void ExecuteNeoUnbox(OpCodeR* ip, byte* frameBase, int frameRefBase, AutoList mStack, IType[] types)
         {
             IType t;
             ILType ilType;
@@ -5271,7 +5280,7 @@ namespace ILRuntime.Runtime.Intepreter
             int sz, srcIdx, dstIdx, dstRefOffset;
             NeoValueOwner owner;
             dstRefOffset = ip->Operand3;
-            t = AppDomain.GetType(ip->Operand);
+            t = types[ip->Operand];
             if (t == null)
                 throw new NullReferenceException();
             srcIdx = *(int*)(frameBase + ip->SrcOffset);

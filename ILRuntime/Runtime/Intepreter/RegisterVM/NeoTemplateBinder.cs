@@ -79,7 +79,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         appdomain.CacheType(local);
                         op.Operand = local.GetHashCode();
                         break;
-                    case NeoRelocation.String: op.OperandLong = appdomain.BindString(token, fix.Index); break;
+                    case NeoRelocation.String: op.OperandLong = fix.Index; break;
                     case NeoRelocation.Method:
                         var receiver = BindCall(ref op, token, template.Constraints[i], out var target);
                         if (op.Code == OpCodeREnum.Call || op.Code == OpCodeREnum.Callvirt ||

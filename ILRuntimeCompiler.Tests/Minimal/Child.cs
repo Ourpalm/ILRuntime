@@ -6,5 +6,9 @@ namespace Example
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         static int Add(int a, int b) => a + b;
+
+        public static string Text() => "library-literal-351a";
+
+        public static object MakeArray() => new int[2];
     }
 }

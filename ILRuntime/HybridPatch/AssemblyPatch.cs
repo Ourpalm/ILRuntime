@@ -154,7 +154,7 @@ namespace ILRuntime.Hybrid
             List<TypeDefinition> defs = new List<TypeDefinition>();
             List<ILType> types = new List<ILType>();
 #if ENABLE_NEO_MODE
-            var indices = new NeoModuleIndices();
+            var indices = patchInfo.CreateModuleIndices();
 #endif
             foreach (var i in patchInfo.Types)
             {
