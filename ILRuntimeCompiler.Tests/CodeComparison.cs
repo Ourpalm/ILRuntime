@@ -9,6 +9,10 @@ static class CodeComparison
 
     internal static void Run(string[] args)
     {
+        bool checkInlining = args[0] == "--check-inlining";
+        var selected = checkInlining
+            ? new[] { "InstanceCall", "InstanceField", "InterfaceCall", "ComplexInstanceCall", "Loop" }
+            : args[5..];
         foreach (string name in new[] { "LitJson", "HotfixAOT" })
             Assembly.LoadFrom(Path.Combine(args[1], name + ".dll"));
         var host = Assembly.LoadFrom(Path.Combine(args[1], "ILRuntimeTestBase.dll"));
@@ -29,13 +33,14 @@ static class CodeComparison
                 domain.InitializeBindings();
                 foreach (var method in domain.GetType(args[4]).GetMethods().OfType<ILMethod>())
                 {
-                    if (args.Length > 5 && !args[5..].Contains(method.Name)) continue;
+                    if (selected.Length != 0 && !selected.Contains(method.Name)) continue;
                     var id = method.Definition.FullName;
                     if (!snapshots.ContainsKey(method))
                         typeof(ILMethod).GetMethod("InitCodeBody", Hidden).Invoke(method, new object[] { true });
                     var frame = typeof(ILMethod).GetField("compiledFrame", Hidden).GetValue(method);
                     object Field(string key) => frame.GetType().GetField(key).GetValue(frame);
                     var lines = new List<string> { $"stack={Field("StackRegisterCount")} bytes={Field("TotalStructSize")} refs={Field("TotalRefSize")}" };
+                    bool callsIncrement = false;
                     void Dump(string stage, Array body)
                     {
                         int pc = 0;
@@ -57,14 +62,21 @@ static class CodeComparison
                                     ? typeof(Domain).GetMethod("GetMethod", Hidden, new[] { typeof(int) }).Invoke(domain, new object[] { token })
                                     : ((Array)typeof(Domain).GetProperty("NeoMethods", Hidden).GetValue(domain)).GetValue(token);
                                 data = $"{target} {Get("Operand3")}";
+                                if (stage == "exec" && target is ILMethod il && il.Name == "Increment")
+                                    callsIncrement = true;
                             }
                             lines.Add($"{stage}[{pc++}] {name} {Get("Register1")} {Get("Register2")} {operand} {data} {Get("Operand4")}");
                         }
                     }
                     Dump("reg", snapshots[method]);
                     if (frame.GetType().GetField("NeoExecuteBody") != null) Dump("exec", (Array)Field("NeoExecuteBody"));
+                    if (checkInlining && method.Name == "InstanceCall" &&
+                        (callsIncrement || !lines.Any(line => line.StartsWith("exec[") && line.Contains(" Stfld_I4 "))))
+                        throw new InvalidOperationException($"{path}: Counter.Increment was not inlined in {id}");
                     result.Add(id, lines.ToArray());
                 }
+                if (checkInlining && result.Count != selected.Length)
+                    throw new InvalidOperationException($"{path}: incomplete inlining comparison");
                 return result;
             }
             finally { observer.SetValue(null, null); domain.Dispose(); }

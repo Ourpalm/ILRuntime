@@ -1515,7 +1515,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 ExecuteNeoLdind_U2(ip, frameBase, frameRefBase, mStack, stackBase);
                                 break;
                             case OpCodeREnum.Ldind_I:
-                                if (IntPtr.Size == 8 && ip->Operand4 != NeoArrayKind.IntPtr && ip->Operand4 != NeoArrayKind.UIntPtr)
+                                if (IntPtr.Size == 8)
                                     goto case OpCodeREnum.Ldind_I8;
                                 goto case OpCodeREnum.Ldind_I4;
                             case OpCodeREnum.Ldind_I4:
@@ -1543,7 +1543,7 @@ namespace ILRuntime.Runtime.Intepreter
                                 ExecuteNeoStind_I2(ip, frameBase, mStack, stackBase);
                                 break;
                             case OpCodeREnum.Stind_I:
-                                if (IntPtr.Size == 8 && ip->Operand4 != NeoArrayKind.IntPtr && ip->Operand4 != NeoArrayKind.UIntPtr)
+                                if (IntPtr.Size == 8)
                                     goto case OpCodeREnum.Stind_I8;
                                 goto case OpCodeREnum.Stind_I4;
                             case OpCodeREnum.Stind_I4:
@@ -3509,8 +3509,8 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 if (ip->Operand4 == (int)TypeCode.Int32) *(int*)(frameBase + ip->DstOffset) = GetArrayItem<int>(array, dstIdx);
                 else if (ip->Operand4 == (int)TypeCode.UInt32) *(uint*)(frameBase + ip->DstOffset) = GetArrayItem<uint>(array, dstIdx);
-                else if (ip->Operand4 == NeoArrayKind.IntPtr) { if (IntPtr.Size == 8) *(long*)(frameBase + ip->DstOffset) = GetArrayItem<IntPtr>(array, dstIdx).ToInt64(); else *(int*)(frameBase + ip->DstOffset) = GetArrayItem<IntPtr>(array, dstIdx).ToInt32(); }
-                else if (ip->Operand4 == NeoArrayKind.UIntPtr) { if (IntPtr.Size == 8) *(ulong*)(frameBase + ip->DstOffset) = GetArrayItem<UIntPtr>(array, dstIdx).ToUInt64(); else *(uint*)(frameBase + ip->DstOffset) = GetArrayItem<UIntPtr>(array, dstIdx).ToUInt32(); }
+                else if (ip->Operand4 == NeoArrayKind.IntPtr) *(int*)(frameBase + ip->DstOffset) = GetArrayItem<IntPtr>(array, dstIdx).ToInt32();
+                else if (ip->Operand4 == NeoArrayKind.UIntPtr) *(uint*)(frameBase + ip->DstOffset) = GetArrayItem<UIntPtr>(array, dstIdx).ToUInt32();
                 else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
                         mStack, frameRefBase + ip->Operand);
             }
@@ -3565,6 +3565,8 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 if (ip->Operand4 == (int)TypeCode.Int64) *(long*)(frameBase + ip->DstOffset) = GetArrayItem<long>(array, dstIdx);
                 else if (ip->Operand4 == (int)TypeCode.UInt64) *(ulong*)(frameBase + ip->DstOffset) = GetArrayItem<ulong>(array, dstIdx);
+                else if (ip->Operand4 == NeoArrayKind.IntPtr) *(long*)(frameBase + ip->DstOffset) = GetArrayItem<IntPtr>(array, dstIdx).ToInt64();
+                else if (ip->Operand4 == NeoArrayKind.UIntPtr) *(ulong*)(frameBase + ip->DstOffset) = GetArrayItem<UIntPtr>(array, dstIdx).ToUInt64();
                 else LoadNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->DstOffset,
                         mStack, frameRefBase + ip->Operand);
             }
@@ -3753,8 +3755,8 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 if (ip->Operand4 == (int)TypeCode.Int32) SetArrayItem<int>(array, dstIdx, *(int*)(frameBase + ip->SrcOffset));
                 else if (ip->Operand4 == (int)TypeCode.UInt32) SetArrayItem<uint>(array, dstIdx, *(uint*)(frameBase + ip->SrcOffset));
-                else if (ip->Operand4 == NeoArrayKind.IntPtr) SetArrayItem<IntPtr>(array, dstIdx, IntPtr.Size == 8 ? new IntPtr(*(long*)(frameBase + ip->SrcOffset)) : new IntPtr(*(int*)(frameBase + ip->SrcOffset)));
-                else if (ip->Operand4 == NeoArrayKind.UIntPtr) SetArrayItem<UIntPtr>(array, dstIdx, IntPtr.Size == 8 ? new UIntPtr(*(ulong*)(frameBase + ip->SrcOffset)) : new UIntPtr(*(uint*)(frameBase + ip->SrcOffset)));
+                else if (ip->Operand4 == NeoArrayKind.IntPtr) SetArrayItem<IntPtr>(array, dstIdx, new IntPtr(*(int*)(frameBase + ip->SrcOffset)));
+                else if (ip->Operand4 == NeoArrayKind.UIntPtr) SetArrayItem<UIntPtr>(array, dstIdx, new UIntPtr(*(uint*)(frameBase + ip->SrcOffset)));
                 else StoreNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->SrcOffset, mStack);
             }
             else
@@ -3786,6 +3788,8 @@ namespace ILRuntime.Runtime.Intepreter
             {
                 if (ip->Operand4 == (int)TypeCode.Int64) SetArrayItem<long>(array, dstIdx, *(long*)(frameBase + ip->SrcOffset));
                 else if (ip->Operand4 == (int)TypeCode.UInt64) SetArrayItem<ulong>(array, dstIdx, *(ulong*)(frameBase + ip->SrcOffset));
+                else if (ip->Operand4 == NeoArrayKind.IntPtr) SetArrayItem<IntPtr>(array, dstIdx, new IntPtr(*(long*)(frameBase + ip->SrcOffset)));
+                else if (ip->Operand4 == NeoArrayKind.UIntPtr) SetArrayItem<UIntPtr>(array, dstIdx, new UIntPtr(*(ulong*)(frameBase + ip->SrcOffset)));
                 else StoreNeoArrayIndirect(array, dstIdx, ip->Code, frameBase + ip->SrcOffset, mStack);
             }
             else

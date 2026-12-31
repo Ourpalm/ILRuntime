@@ -35,7 +35,7 @@ if (args[0] == "--symbols")
     return;
 }
 
-if (args[0] == "--code")
+if (args[0] is "--code" or "--check-inlining")
 {
     CodeComparison.Run(args);
     return;
@@ -63,6 +63,12 @@ if (args[0] == "--cross")
         Console.WriteLine("Cross assembly passed");
     }
     finally { runtime.Dispose(); }
+    return;
+}
+
+if (args[0] == "--measure")
+{
+    NeoMeasurements.Run(args);
     return;
 }
 

@@ -779,7 +779,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             // CodeBody exists only to feed Optimizer.InlineMethod when this method is later
             // considered as an inline callee. Methods above the inline threshold will never
             // qualify, so drop the pre-lowered copy to halve the JIT-time memory footprint.
-            if (frame.CodeBody.Length > Optimizer.MaximalInlineInstructionCount / 2)
+            if (!FitsNeoInlineBudget(frame.CodeBody))
             {
                 frame.CodeBody = null;
             }
@@ -1534,7 +1534,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             // treat that as "too big to inline". Also handles small methods
                             // via the length check.
                             var inlineBody = toInline.BodyRegister;
+#if ENABLE_NEO_MODE
+                            if (!FitsNeoInlineBudget(inlineBody))
+#else
                             if (inlineBody == null || inlineBody.Length > Optimizer.MaximalInlineInstructionCount / 2)
+#endif
                                 needInline = false;
                         }
                         if (!needInline)
@@ -2192,12 +2196,16 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 {
                     isILMethod = !m.IsDelegateInvoke;
                     var ilm = (ILMethod)m;
+#if ENABLE_NEO_MODE
+                    if (!ilm.IsDelegateInvoke && !ilm.Compiling && !ilm.IsEventAdd && !ilm.IsEventRemove &&
+                        CanInlineNeo(def, ilm.Definition, ilm.JITFlags, ilm.IsRegisterBodyReady))
+                    {
+                        canInline = true;
+                        toInline = ilm;
+                    }
+#else
                     bool noJIT = (ilm.JITFlags & ILRuntimeJITFlags.NoJIT) != ILRuntimeJITFlags.None;
                     bool fixedTarget = !ilm.IsVirtual;
-#if ENABLE_NEO_MODE
-                    noJIT |= ilm.Definition.NoInlining;
-                    fixedTarget |= HasFixedVirtualTarget(ilm);
-#endif
                     bool forceInline = (ilm.JITFlags & ILRuntimeJITFlags.ForceInline) != ILRuntimeJITFlags.None;
                     bool hasExceptionHandler = ilm.Definition.HasBody && ilm.Definition.Body.HasExceptionHandlers;
                     if (!ilm.IsDelegateInvoke && fixedTarget && !noJIT && !hasExceptionHandler && !ilm.Compiling && !ilm.IsEventAdd && !ilm.IsEventRemove)
@@ -2231,6 +2239,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             }
                         }
                     }
+#endif
                 }
                 else
                     isILMethod = false;

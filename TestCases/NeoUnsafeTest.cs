@@ -26,6 +26,55 @@ namespace TestCases
 
         static int SizeOfValue<T>() where T : unmanaged => sizeof(T);
 
+        struct NativePair
+        {
+            public int Tag;
+            public IntPtr Signed;
+            public UIntPtr Unsigned;
+        }
+
+        struct NativeEnvelope
+        {
+            public uint Header;
+            public NativePair Pair;
+        }
+
+        static void WritePointers(ref IntPtr signed, ref UIntPtr unsigned)
+        {
+            signed = new IntPtr(-7);
+            unsigned = new UIntPtr(0x80000001u);
+            if (signed != new IntPtr(-7) || unsigned != new UIntPtr(0x80000001u))
+                throw new Exception("native integer indirect read");
+        }
+
+        public static void NeoUnsafeNativeSlots()
+        {
+            if (SizeOfValue<IntPtr>() != IntPtr.Size || SizeOfValue<UIntPtr>() != UIntPtr.Size)
+                throw new Exception("standalone native integer sizeof");
+            if (sizeof(NativePair) != 24 || sizeof(NativeEnvelope) != 32)
+                throw new Exception("native integer VM struct size");
+            var signedArray = new IntPtr[2];
+            var unsignedArray = new UIntPtr[2];
+            WritePointers(ref signedArray[1], ref unsignedArray[1]);
+            if (signedArray[1] != new IntPtr(-7) || unsignedArray[1] != new UIntPtr(0x80000001u))
+                throw new Exception("native integer array writeback");
+            var values = new NativeEnvelope[2];
+            values[0].Pair.Tag = 17;
+            values[1].Header = 19;
+            values[1].Pair.Tag = 23;
+            WritePointers(ref values[1].Pair.Signed, ref values[1].Pair.Unsigned);
+            fixed (NativeEnvelope* first = values)
+            {
+                byte* second = (byte*)first + 32;
+                if (first->Pair.Tag != 17 || *(uint*)second != 19 || *(int*)(second + 8) != 23)
+                    throw new Exception("native integer VM offsets or stride");
+                long signed = *(long*)(second + 16);
+                ulong unsigned = *(ulong*)(second + 24);
+                if (signed != -7L || unsigned != 0x80000001UL)
+                    throw new Exception($"native integer writeback: {signed}, {unsigned}");
+            }
+        }
+
         public static void NeoUnsafeGenericSize()
         {
             if (SizeOfValue<Packet>() != sizeof(Packet) || SizeOfValue<int>() != 4 ||

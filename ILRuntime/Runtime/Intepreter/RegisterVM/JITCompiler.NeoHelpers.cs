@@ -23,9 +23,34 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
         static bool HasFixedVirtualTarget(ILMethod target)
         {
-            return target.IsVirtual && !target.Definition.IsAbstract && !target.IsDelegateInvoke &&
-                target.DeclearingType is ILType type && !type.IsInterface && !type.IsValueType &&
-                (target.Definition.IsFinal || type.TypeDefinition.IsSealed);
+            return !target.IsDelegateInvoke && HasFixedVirtualTarget(target.Definition);
+        }
+
+        static bool HasFixedVirtualTarget(MethodDefinition target)
+        {
+            var type = target.DeclaringType;
+            return target.IsVirtual && !target.IsAbstract && !type.IsInterface && !type.IsValueType &&
+                (target.IsFinal || type.IsSealed);
+        }
+
+        static bool CanInlineNeo(MethodDefinition caller, MethodDefinition callee, int flags, bool compiled)
+        {
+            if (caller.Module != callee.Module || !callee.HasBody || callee.IsConstructor ||
+                callee.IsAddOn || callee.IsRemoveOn || callee.NoInlining ||
+                (flags & ILRuntimeJITFlags.NoJIT) != 0 ||
+                (callee.IsVirtual && !HasFixedVirtualTarget(callee)) || callee.Body.HasExceptionHandlers)
+                return false;
+            // Removing the call must not bypass the target type's static initializer.
+            if (caller.DeclaringType != callee.DeclaringType)
+                foreach (var method in callee.DeclaringType.Methods)
+                    if (method.IsStatic && method.IsConstructor) return false;
+            return compiled || (flags & ILRuntimeJITFlags.ForceInline) != 0 ||
+                callee.Body.Instructions.Count <= Optimizer.MaximalInlineInstructionCount;
+        }
+
+        static bool FitsNeoInlineBudget(OpCodeR[] body)
+        {
+            return body != null && body.Length <= Optimizer.MaximalInlineInstructionCount / 2;
         }
 
         // A constructed CLR collection exposes ILTypeInstance in its physical

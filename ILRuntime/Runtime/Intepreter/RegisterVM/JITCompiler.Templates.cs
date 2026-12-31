@@ -98,8 +98,15 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             internal bool TryInline(MethodDefinition caller, Instruction call, MethodReference reference, CodeBasicBlock block,
                 short start, bool returns, ref Dictionary<int, int[]> tables, Dictionary<Instruction, NeoPatchOperand> references)
             {
-                if (!(reference is MethodDefinition callee) || !methods.ContainsKey(callee) || active.Contains(callee) ||
-                    callee.IsVirtual || callee.IsConstructor || callee.IsAddOn || callee.IsRemoveOn ||
+                if (!(reference is MethodDefinition callee) || !methods.ContainsKey(callee) || active.Contains(callee))
+                    return false;
+#if ENABLE_NEO_MODE
+                // An open template cannot substitute the caller's generic arguments here.
+                if (callee.HasGenericParameters || callee.DeclaringType.HasGenericParameters ||
+                    !CanInlineNeo(caller, callee, InlineFlags(callee), compiled.ContainsKey(callee)))
+                    return false;
+#else
+                if (callee.IsVirtual || callee.IsConstructor || callee.IsAddOn || callee.IsRemoveOn ||
                     callee.NoInlining || callee.HasGenericParameters || callee.DeclaringType.HasGenericParameters ||
                     callee.Body.HasExceptionHandlers ||
                     callee.DeclaringType != caller.DeclaringType && callee.DeclaringType.Methods.Any(m => m.IsConstructor && m.IsStatic))
@@ -108,10 +115,15 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 if ((flags & ILRuntimeJITFlags.NoJIT) != 0 ||
                     (flags & ILRuntimeJITFlags.ForceInline) == 0 && !compiled.ContainsKey(callee) &&
                     callee.Body.Instructions.Count > Optimizer.MaximalInlineInstructionCount) return false;
+#endif
                 var body = Compile(callee);
                 var entry = methods[callee];
                 var code = entry.Owner.Methods[entry.Index].CodeBodyRegister;
+#if ENABLE_NEO_MODE
+                if (!FitsNeoInlineBudget(code)) return false;
+#else
                 if (code.Length > Optimizer.MaximalInlineInstructionCount / 2) return false;
+#endif
                 foreach (var op in code)
                     if (op.Code == OpCodeREnum.Switch || op.Code == OpCodeREnum.Ldloca || op.Code == OpCodeREnum.Ldloca_S ||
                         op.Code == OpCodeREnum.Ldarga || op.Code == OpCodeREnum.Ldarga_S || op.Code == OpCodeREnum.Initobj && op.Operand2 == 1)

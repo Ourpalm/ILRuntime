@@ -98,6 +98,9 @@ try {
                 Invoke-CheckedProgram $mixed --cross "$callerDir/Minimal.dll" "$work/Caller.ilc" $key
                 Invoke-CheckedProgram $mixed --cross "$work/Minimal.ilc" "$callerDir/Caller.dll" $key
                 Invoke-CheckedProgram $compiler $cases @options -o "$work/TestCases.ilc"
+                if (!$hardened) {
+                    Invoke-CheckedProgram $mixed --check-inlining $hosts $cases "$work/TestCases.ilc" TestCases.HotfixPerformance
+                }
                 $keyArg = @()
                 if ($hardened) { $keyArg += $key }
                 $actual = Invoke-CheckedProgram $test --compare $hosts "$work/TestCases.ilc" @keyArg
