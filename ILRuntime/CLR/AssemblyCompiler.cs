@@ -74,7 +74,7 @@ namespace ILRuntime
             try
             {
                 domain.InitializeFromModule(module);
-                BuildMethods(output, output.Types, members, fieldIds, null, methods, domain);
+                var templates = BuildMethods(output, output.Types, members, fieldIds, null, methods, domain);
                 var bindings = new Dictionary<TypeDefinition, bool>();
                 bool RequiresBinding(TypeDefinition definition)
                 {
@@ -114,12 +114,14 @@ namespace ILRuntime
                     }
                     catch (Exception error) { throw new TypeLoadException(owner.Definition.FullName, error); }
                 }
+                output.MethodReferences = methods.ToArray();
+                templates.LowerMethods();
             }
             finally { domain.Dispose(); }
 #else
             BuildMethods(output, output.Types, members, fieldIds, null, methods);
-#endif
             output.MethodReferences = methods.ToArray();
+#endif
             if (debug) output.DebugSymbols.Encode(output);
             output.declarations = DeclarationWriter.Encode(module, definitions, members);
             return output;

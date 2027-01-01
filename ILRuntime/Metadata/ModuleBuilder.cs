@@ -237,6 +237,32 @@ namespace ILRuntime.Metadata
             return type;
         }
 
+#if ENABLE_NEO_MODE
+        // EnsureBound holds the builder lock. The runtime caches synthesized array
+        // and async methods by Cecil token, so a fixed file slot needs one token.
+        MethodReference[] closedMethods;
+
+        internal MethodReference MethodAt(int index, MethodDefinition caller)
+        {
+            closedMethods ??= new MethodReference[assembly.MethodReferences.Length];
+            if (closedMethods[index] != null) return closedMethods[index];
+            var reference = Method(assembly.MethodReferences[index], caller.DeclaringType, caller);
+            if (!DependsOnInstance(reference)) closedMethods[index] = reference;
+            return reference;
+        }
+
+        // A closed generic method's formal signature may still mention !!0.
+        // Only the owner and actual arguments depend on the calling instance.
+        internal static bool DependsOnInstance(MethodReference reference)
+        {
+            if (reference.DeclaringType.ContainsGenericParameter) return true;
+            if (reference is GenericInstanceMethod instance)
+                foreach (var argument in instance.GenericArguments)
+                    if (argument.ContainsGenericParameter) return true;
+            return false;
+        }
+#endif
+
         internal MethodReference Method(MethodReferencePatchInfo s, TypeReference owner, MethodReference caller)
         {
             if (s.DefinitionId != 0) return methods[s.DefinitionId - 1];

@@ -494,6 +494,9 @@ namespace ILRuntime.Metadata
         internal OpCodeR[] CodeBodyRegister { get; set; }
         internal short RegisterCount { get; set; }
         internal NeoPatchOperand[] Relocations { get; set; }
+#if ENABLE_NEO_MODE
+        internal Runtime.Intepreter.RegisterVM.MethodPlan Plan;
+#endif
         public void WriteToStream(BinaryWriter bw, BinaryWriter bodies)
         {
             bw.Write(Name);

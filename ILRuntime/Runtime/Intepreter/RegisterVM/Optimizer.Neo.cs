@@ -78,7 +78,251 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
         }
 
-        public static void LowerNeoOffsets(ref CompiledFrame frame, Enviorment.AppDomain domain, CLR.Method.ILMethod method, bool hasReturn, int?[] fileIndices)
+        // These opcodes only replace the leading register operands with byte offsets.
+        // The same classification is used when preparing a partially fixed frame.
+        internal static int OffsetOperands(RegisterCode code)
+        {
+            switch (code)
+            {
+                case OpCodeREnum.Add:
+                case OpCodeREnum.Sub:
+                case OpCodeREnum.Mul:
+                case OpCodeREnum.Div:
+                case OpCodeREnum.Div_Un:
+                case OpCodeREnum.Rem:
+                case OpCodeREnum.Rem_Un:
+                case OpCodeREnum.And:
+                case OpCodeREnum.Or:
+                case OpCodeREnum.Xor:
+                case OpCodeREnum.Shl:
+                case OpCodeREnum.Shr:
+                case OpCodeREnum.Shr_Un:
+                case OpCodeREnum.Ceq:
+                case OpCodeREnum.Ceq_Ref:
+                case OpCodeREnum.Cgt:
+                case OpCodeREnum.Cgt_Un:
+                case OpCodeREnum.Cgt_Un_Ref:
+                case OpCodeREnum.Clt:
+                case OpCodeREnum.Clt_Un:
+                case OpCodeREnum.Div_I8:
+                case OpCodeREnum.Div_Un_I8:
+                case OpCodeREnum.Rem_I8:
+                case OpCodeREnum.Rem_Un_I8:
+                case OpCodeREnum.And_I8:
+                case OpCodeREnum.Or_I8:
+                case OpCodeREnum.Xor_I8:
+                case OpCodeREnum.Shl_I8:
+                case OpCodeREnum.Shr_I8:
+                case OpCodeREnum.Shr_Un_I8:
+                case OpCodeREnum.Add_R4:
+                case OpCodeREnum.Sub_R4:
+                case OpCodeREnum.Mul_Ovf_Un:
+                case OpCodeREnum.Mul_R4:
+                case OpCodeREnum.Div_R4:
+                case OpCodeREnum.Rem_R4:
+                case OpCodeREnum.Add_R8:
+                case OpCodeREnum.Sub_R8:
+                case OpCodeREnum.Mul_R8:
+                case OpCodeREnum.Div_R8:
+                case OpCodeREnum.Rem_R8:
+                case OpCodeREnum.Ceq_I8:
+                case OpCodeREnum.Cgt_I8:
+                case OpCodeREnum.Cgt_Un_I8:
+                case OpCodeREnum.Clt_I8:
+                case OpCodeREnum.Clt_Un_I8:
+                case OpCodeREnum.Ceq_R4:
+                case OpCodeREnum.Cgt_R4:
+                case OpCodeREnum.Cgt_Un_R4:
+                case OpCodeREnum.Clt_R4:
+                case OpCodeREnum.Clt_Un_R4:
+                case OpCodeREnum.Ceq_R8:
+                case OpCodeREnum.Cgt_R8:
+                case OpCodeREnum.Cgt_Un_R8:
+                case OpCodeREnum.Clt_R8:
+                case OpCodeREnum.Clt_Un_R8:
+                    return 3;
+                case OpCodeREnum.Neg:
+                case OpCodeREnum.Not:
+                case OpCodeREnum.Neg_I8:
+                case OpCodeREnum.Not_I8:
+                case OpCodeREnum.Neg_R4:
+                case OpCodeREnum.Neg_R8:
+                case OpCodeREnum.Localloc:
+                case OpCodeREnum.Conv_I:
+                case OpCodeREnum.Conv_I1:
+                case OpCodeREnum.Conv_I2:
+                case OpCodeREnum.Conv_I4:
+                case OpCodeREnum.Conv_I8:
+                case OpCodeREnum.Conv_R4:
+                case OpCodeREnum.Conv_R8:
+                case OpCodeREnum.Conv_R_Un:
+                case OpCodeREnum.Conv_U:
+                case OpCodeREnum.Conv_U1:
+                case OpCodeREnum.Conv_U2:
+                case OpCodeREnum.Conv_U4:
+                case OpCodeREnum.Conv_U8:
+                case OpCodeREnum.Addi:
+                case OpCodeREnum.Subi:
+                case OpCodeREnum.Muli:
+                case OpCodeREnum.Divi:
+                case OpCodeREnum.Divi_Un:
+                case OpCodeREnum.Remi:
+                case OpCodeREnum.Remi_Un:
+                case OpCodeREnum.Andi:
+                case OpCodeREnum.Ori:
+                case OpCodeREnum.Xori:
+                case OpCodeREnum.Shli:
+                case OpCodeREnum.Shri:
+                case OpCodeREnum.Shri_Un:
+                case OpCodeREnum.Ceqi:
+                case OpCodeREnum.Cgti:
+                case OpCodeREnum.Cgti_Un:
+                case OpCodeREnum.Clti:
+                case OpCodeREnum.Clti_Un:
+                case OpCodeREnum.Addi_I8:
+                case OpCodeREnum.Subi_I8:
+                case OpCodeREnum.Muli_I8:
+                case OpCodeREnum.Divi_I8:
+                case OpCodeREnum.Divi_Un_I8:
+                case OpCodeREnum.Remi_I8:
+                case OpCodeREnum.Remi_Un_I8:
+                case OpCodeREnum.Andi_I8:
+                case OpCodeREnum.Ori_I8:
+                case OpCodeREnum.Xori_I8:
+                case OpCodeREnum.Shli_I8:
+                case OpCodeREnum.Shri_I8:
+                case OpCodeREnum.Shri_Un_I8:
+                case OpCodeREnum.Addi_R4:
+                case OpCodeREnum.Subi_R4:
+                case OpCodeREnum.Muli_R4:
+                case OpCodeREnum.Divi_R4:
+                case OpCodeREnum.Remi_R4:
+                case OpCodeREnum.Addi_R8:
+                case OpCodeREnum.Subi_R8:
+                case OpCodeREnum.Muli_R8:
+                case OpCodeREnum.Divi_R8:
+                case OpCodeREnum.Remi_R8:
+                case OpCodeREnum.Ceqi_I8:
+                case OpCodeREnum.Cgti_I8:
+                case OpCodeREnum.Cgti_Un_I8:
+                case OpCodeREnum.Clti_I8:
+                case OpCodeREnum.Clti_Un_I8:
+                case OpCodeREnum.Ceqi_R4:
+                case OpCodeREnum.Cgti_R4:
+                case OpCodeREnum.Cgti_Un_R4:
+                case OpCodeREnum.Clti_R4:
+                case OpCodeREnum.Clti_Un_R4:
+                case OpCodeREnum.Ceqi_R8:
+                case OpCodeREnum.Cgti_R8:
+                case OpCodeREnum.Cgti_Un_R8:
+                case OpCodeREnum.Clti_R8:
+                case OpCodeREnum.Clti_Un_R8:
+                case OpCodeREnum.Beq:
+                case OpCodeREnum.Bne_Un:
+                case OpCodeREnum.Blt:
+                case OpCodeREnum.Blt_Un:
+                case OpCodeREnum.Bgt:
+                case OpCodeREnum.Bgt_Un:
+                case OpCodeREnum.Ble:
+                case OpCodeREnum.Ble_Un:
+                case OpCodeREnum.Bge:
+                case OpCodeREnum.Bge_Un:
+                case OpCodeREnum.Beq_Ref:
+                case OpCodeREnum.Bne_Un_Ref:
+                case OpCodeREnum.Beq_I8:
+                case OpCodeREnum.Bne_Un_I8:
+                case OpCodeREnum.Blt_I8:
+                case OpCodeREnum.Blt_Un_I8:
+                case OpCodeREnum.Bgt_I8:
+                case OpCodeREnum.Bgt_Un_I8:
+                case OpCodeREnum.Ble_I8:
+                case OpCodeREnum.Ble_Un_I8:
+                case OpCodeREnum.Bge_I8:
+                case OpCodeREnum.Bge_Un_I8:
+                case OpCodeREnum.Beq_R4:
+                case OpCodeREnum.Bne_Un_R4:
+                case OpCodeREnum.Blt_R4:
+                case OpCodeREnum.Blt_Un_R4:
+                case OpCodeREnum.Bgt_R4:
+                case OpCodeREnum.Bgt_Un_R4:
+                case OpCodeREnum.Ble_R4:
+                case OpCodeREnum.Ble_Un_R4:
+                case OpCodeREnum.Bge_R4:
+                case OpCodeREnum.Bge_Un_R4:
+                case OpCodeREnum.Beq_R8:
+                case OpCodeREnum.Bne_Un_R8:
+                case OpCodeREnum.Blt_R8:
+                case OpCodeREnum.Blt_Un_R8:
+                case OpCodeREnum.Bgt_R8:
+                case OpCodeREnum.Bgt_Un_R8:
+                case OpCodeREnum.Ble_R8:
+                case OpCodeREnum.Ble_Un_R8:
+                case OpCodeREnum.Bge_R8:
+                case OpCodeREnum.Bge_Un_R8:
+                    return 2;
+                case OpCodeREnum.Beqi:
+                case OpCodeREnum.Bnei_Un:
+                case OpCodeREnum.Blti:
+                case OpCodeREnum.Blti_Un:
+                case OpCodeREnum.Bgti:
+                case OpCodeREnum.Bgti_Un:
+                case OpCodeREnum.Blei:
+                case OpCodeREnum.Blei_Un:
+                case OpCodeREnum.Bgei:
+                case OpCodeREnum.Bgei_Un:
+                case OpCodeREnum.Beqi_I8:
+                case OpCodeREnum.Bnei_Un_I8:
+                case OpCodeREnum.Blti_I8:
+                case OpCodeREnum.Blti_Un_I8:
+                case OpCodeREnum.Bgti_I8:
+                case OpCodeREnum.Bgti_Un_I8:
+                case OpCodeREnum.Blei_I8:
+                case OpCodeREnum.Blei_Un_I8:
+                case OpCodeREnum.Bgei_I8:
+                case OpCodeREnum.Bgei_Un_I8:
+                case OpCodeREnum.Beqi_R4:
+                case OpCodeREnum.Bnei_Un_R4:
+                case OpCodeREnum.Blti_R4:
+                case OpCodeREnum.Blti_Un_R4:
+                case OpCodeREnum.Bgti_R4:
+                case OpCodeREnum.Bgti_Un_R4:
+                case OpCodeREnum.Blei_R4:
+                case OpCodeREnum.Blei_Un_R4:
+                case OpCodeREnum.Bgei_R4:
+                case OpCodeREnum.Bgei_Un_R4:
+                case OpCodeREnum.Beqi_R8:
+                case OpCodeREnum.Bnei_Un_R8:
+                case OpCodeREnum.Blti_R8:
+                case OpCodeREnum.Blti_Un_R8:
+                case OpCodeREnum.Bgti_R8:
+                case OpCodeREnum.Bgti_Un_R8:
+                case OpCodeREnum.Blei_R8:
+                case OpCodeREnum.Blei_Un_R8:
+                case OpCodeREnum.Bgei_R8:
+                case OpCodeREnum.Bgei_Un_R8:
+                case OpCodeREnum.Ldnull:
+                case OpCodeREnum.Ldc_I4_M1:
+                case OpCodeREnum.Ldc_I4_0:
+                case OpCodeREnum.Ldc_I4_1:
+                case OpCodeREnum.Ldc_I4_2:
+                case OpCodeREnum.Ldc_I4_3:
+                case OpCodeREnum.Ldc_I4_4:
+                case OpCodeREnum.Ldc_I4_5:
+                case OpCodeREnum.Ldc_I4_6:
+                case OpCodeREnum.Ldc_I4_7:
+                case OpCodeREnum.Ldc_I4_8:
+                case OpCodeREnum.Ldc_I4:
+                case OpCodeREnum.Ldc_I4_S:
+                case OpCodeREnum.Ldc_I8:
+                case OpCodeREnum.Ldc_R4:
+                case OpCodeREnum.Ldc_R8:
+                    return 1;
+                default: return 0;
+            }
+        }
+
+        public static void LowerNeoOffsets(ref CompiledFrame frame, Enviorment.AppDomain domain, CLR.Method.ILMethod method, bool hasReturn, int?[] fileIndices,
+            RegisterPlan registers = null, List<int> positions = null)
         {
             if (frame.TotalStructSize > ushort.MaxValue)
             {
@@ -88,88 +332,34 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             var localIsRef = frame.LocalIsReference;
             var localInfos = frame.LocalInfos;
             var body = frame.NeoExecuteBody;
-            SelectFrameNullableUnboxes(ref frame, domain, hasReturn);
+            SelectFrameNullableUnboxes(ref frame, domain, hasReturn, registers?.Lower);
             List<NeoCallParamMap> callParams = new List<NeoCallParamMap>();
             List<(StackSlotInfo Slot, IType Type)> temporaryValueSlots = null;
             List<NeoValueLayout> valueLayouts = null;
-            for (int i = 0; i < body.Length; i++)
+            var work = registers?.Lower;
+            registers?.BindOffsets(body, localInfos);
+            int length = body.Length;
+            for (int n = 0; n < (work == null ? length : work.Length); n++)
             {
+                int pc = work == null ? n : work[n];
+                int i = pc - (length - body.Length);
                 OpCodeR op = body[i];
+                if (op.Code != OpCodeREnum.Push) positions?.Add(i);
                 if (LowerNativeAccess(ref op, ref frame, domain))
                 {
                     body[i] = op;
                     continue;
                 }
+                switch (OffsetOperands(op.Code))
+                {
+                    case 1: LowerR1(ref op, localInfos); body[i] = op; continue;
+                    case 2: LowerR1R2(ref op, localInfos); body[i] = op; continue;
+                    case 3: LowerR1R2R3(ref op, localInfos); body[i] = op; continue;
+                }
                 bool handled = true;
                 switch (op.Code)
                 {
-                    case OpCodeREnum.Add:
-                    case OpCodeREnum.Sub:
-                    case OpCodeREnum.Mul:
-                    case OpCodeREnum.Div:
-                    case OpCodeREnum.Div_Un:
-                    case OpCodeREnum.Rem:
-                    case OpCodeREnum.Rem_Un:
-                    case OpCodeREnum.And:
-                    case OpCodeREnum.Or:
-                    case OpCodeREnum.Xor:
-                    case OpCodeREnum.Shl:
-                    case OpCodeREnum.Shr:
-                    case OpCodeREnum.Shr_Un:
-                    case OpCodeREnum.Ceq:
-                    case OpCodeREnum.Ceq_Ref:
-                    case OpCodeREnum.Cgt:
-                    case OpCodeREnum.Cgt_Un:
-                    case OpCodeREnum.Cgt_Un_Ref:
-                    case OpCodeREnum.Clt:
-                    case OpCodeREnum.Clt_Un:
-                    case OpCodeREnum.Div_I8:
-                    case OpCodeREnum.Div_Un_I8:
-                    case OpCodeREnum.Rem_I8:
-                    case OpCodeREnum.Rem_Un_I8:
-                    case OpCodeREnum.And_I8:
-                    case OpCodeREnum.Or_I8:
-                    case OpCodeREnum.Xor_I8:
-                    case OpCodeREnum.Shl_I8:
-                    case OpCodeREnum.Shr_I8:
-                    case OpCodeREnum.Shr_Un_I8:
-                    case OpCodeREnum.Add_R4:
-                    case OpCodeREnum.Sub_R4:
-                    case OpCodeREnum.Mul_Ovf_Un:
-                    case OpCodeREnum.Mul_R4:
-                    case OpCodeREnum.Div_R4:
-                    case OpCodeREnum.Rem_R4:
-                    case OpCodeREnum.Add_R8:
-                    case OpCodeREnum.Sub_R8:
-                    case OpCodeREnum.Mul_R8:
-                    case OpCodeREnum.Div_R8:
-                    case OpCodeREnum.Rem_R8:
-                    case OpCodeREnum.Ceq_I8:
-                    case OpCodeREnum.Cgt_I8:
-                    case OpCodeREnum.Cgt_Un_I8:
-                    case OpCodeREnum.Clt_I8:
-                    case OpCodeREnum.Clt_Un_I8:
-                    case OpCodeREnum.Ceq_R4:
-                    case OpCodeREnum.Cgt_R4:
-                    case OpCodeREnum.Cgt_Un_R4:
-                    case OpCodeREnum.Clt_R4:
-                    case OpCodeREnum.Clt_Un_R4:
-                    case OpCodeREnum.Ceq_R8:
-                    case OpCodeREnum.Cgt_R8:
-                    case OpCodeREnum.Cgt_Un_R8:
-                    case OpCodeREnum.Clt_R8:
-                    case OpCodeREnum.Clt_Un_R8:
-                        LowerR1R2R3(ref op, localInfos);
-                        break;
 
-                    case OpCodeREnum.Neg:
-                    case OpCodeREnum.Not:
-                    case OpCodeREnum.Neg_I8:
-                    case OpCodeREnum.Not_I8:
-                    case OpCodeREnum.Neg_R4:
-                    case OpCodeREnum.Neg_R8:
-                        LowerR1R2(ref op, localInfos);
-                        break;
                     case OpCodeREnum.Add_I8:
                     case OpCodeREnum.Sub_I8:
                     case OpCodeREnum.Mul_I8:
@@ -222,123 +412,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             }
                         }
                         break;
-                    case OpCodeREnum.Localloc:
-                    case OpCodeREnum.Conv_I:
-                    case OpCodeREnum.Conv_I1:
-                    case OpCodeREnum.Conv_I2:
-                    case OpCodeREnum.Conv_I4:
-                    case OpCodeREnum.Conv_I8:
-                    case OpCodeREnum.Conv_R4:
-                    case OpCodeREnum.Conv_R8:
-                    case OpCodeREnum.Conv_R_Un:
-                    case OpCodeREnum.Conv_U:
-                    case OpCodeREnum.Conv_U1:
-                    case OpCodeREnum.Conv_U2:
-                    case OpCodeREnum.Conv_U4:
-                    case OpCodeREnum.Conv_U8:
-                    case OpCodeREnum.Addi:
-                    case OpCodeREnum.Subi:
-                    case OpCodeREnum.Muli:
-                    case OpCodeREnum.Divi:
-                    case OpCodeREnum.Divi_Un:
-                    case OpCodeREnum.Remi:
-                    case OpCodeREnum.Remi_Un:
-                    case OpCodeREnum.Andi:
-                    case OpCodeREnum.Ori:
-                    case OpCodeREnum.Xori:
-                    case OpCodeREnum.Shli:
-                    case OpCodeREnum.Shri:
-                    case OpCodeREnum.Shri_Un:
-                    case OpCodeREnum.Ceqi:
-                    case OpCodeREnum.Cgti:
-                    case OpCodeREnum.Cgti_Un:
-                    case OpCodeREnum.Clti:
-                    case OpCodeREnum.Clti_Un:
-                    case OpCodeREnum.Addi_I8:
-                    case OpCodeREnum.Subi_I8:
-                    case OpCodeREnum.Muli_I8:
-                    case OpCodeREnum.Divi_I8:
-                    case OpCodeREnum.Divi_Un_I8:
-                    case OpCodeREnum.Remi_I8:
-                    case OpCodeREnum.Remi_Un_I8:
-                    case OpCodeREnum.Andi_I8:
-                    case OpCodeREnum.Ori_I8:
-                    case OpCodeREnum.Xori_I8:
-                    case OpCodeREnum.Shli_I8:
-                    case OpCodeREnum.Shri_I8:
-                    case OpCodeREnum.Shri_Un_I8:
-                    case OpCodeREnum.Addi_R4:
-                    case OpCodeREnum.Subi_R4:
-                    case OpCodeREnum.Muli_R4:
-                    case OpCodeREnum.Divi_R4:
-                    case OpCodeREnum.Remi_R4:
-                    case OpCodeREnum.Addi_R8:
-                    case OpCodeREnum.Subi_R8:
-                    case OpCodeREnum.Muli_R8:
-                    case OpCodeREnum.Divi_R8:
-                    case OpCodeREnum.Remi_R8:
-                    case OpCodeREnum.Ceqi_I8:
-                    case OpCodeREnum.Cgti_I8:
-                    case OpCodeREnum.Cgti_Un_I8:
-                    case OpCodeREnum.Clti_I8:
-                    case OpCodeREnum.Clti_Un_I8:
-                    case OpCodeREnum.Ceqi_R4:
-                    case OpCodeREnum.Cgti_R4:
-                    case OpCodeREnum.Cgti_Un_R4:
-                    case OpCodeREnum.Clti_R4:
-                    case OpCodeREnum.Clti_Un_R4:
-                    case OpCodeREnum.Ceqi_R8:
-                    case OpCodeREnum.Cgti_R8:
-                    case OpCodeREnum.Cgti_Un_R8:
-                    case OpCodeREnum.Clti_R8:
-                    case OpCodeREnum.Clti_Un_R8:
-                        LowerR1R2(ref op, localInfos);
-                        break;
 
-                    case OpCodeREnum.Beq:
-                    case OpCodeREnum.Bne_Un:
-                    case OpCodeREnum.Blt:
-                    case OpCodeREnum.Blt_Un:
-                    case OpCodeREnum.Bgt:
-                    case OpCodeREnum.Bgt_Un:
-                    case OpCodeREnum.Ble:
-                    case OpCodeREnum.Ble_Un:
-                    case OpCodeREnum.Bge:
-                    case OpCodeREnum.Bge_Un:
-                    case OpCodeREnum.Beq_Ref:
-                    case OpCodeREnum.Bne_Un_Ref:
-                    case OpCodeREnum.Beq_I8:
-                    case OpCodeREnum.Bne_Un_I8:
-                    case OpCodeREnum.Blt_I8:
-                    case OpCodeREnum.Blt_Un_I8:
-                    case OpCodeREnum.Bgt_I8:
-                    case OpCodeREnum.Bgt_Un_I8:
-                    case OpCodeREnum.Ble_I8:
-                    case OpCodeREnum.Ble_Un_I8:
-                    case OpCodeREnum.Bge_I8:
-                    case OpCodeREnum.Bge_Un_I8:
-                    case OpCodeREnum.Beq_R4:
-                    case OpCodeREnum.Bne_Un_R4:
-                    case OpCodeREnum.Blt_R4:
-                    case OpCodeREnum.Blt_Un_R4:
-                    case OpCodeREnum.Bgt_R4:
-                    case OpCodeREnum.Bgt_Un_R4:
-                    case OpCodeREnum.Ble_R4:
-                    case OpCodeREnum.Ble_Un_R4:
-                    case OpCodeREnum.Bge_R4:
-                    case OpCodeREnum.Bge_Un_R4:
-                    case OpCodeREnum.Beq_R8:
-                    case OpCodeREnum.Bne_Un_R8:
-                    case OpCodeREnum.Blt_R8:
-                    case OpCodeREnum.Blt_Un_R8:
-                    case OpCodeREnum.Bgt_R8:
-                    case OpCodeREnum.Bgt_Un_R8:
-                    case OpCodeREnum.Ble_R8:
-                    case OpCodeREnum.Ble_Un_R8:
-                    case OpCodeREnum.Bge_R8:
-                    case OpCodeREnum.Bge_Un_R8:
-                        LowerR1R2(ref op, localInfos);
-                        break;
 
                     case OpCodeREnum.Brtrue:
                     case OpCodeREnum.Brtrue_S:
@@ -353,65 +427,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             op.DstOffset = (ushort)off1;
                         }
                         break;
-                    case OpCodeREnum.Beqi:
-                    case OpCodeREnum.Bnei_Un:
-                    case OpCodeREnum.Blti:
-                    case OpCodeREnum.Blti_Un:
-                    case OpCodeREnum.Bgti:
-                    case OpCodeREnum.Bgti_Un:
-                    case OpCodeREnum.Blei:
-                    case OpCodeREnum.Blei_Un:
-                    case OpCodeREnum.Bgei:
-                    case OpCodeREnum.Bgei_Un:
-                    case OpCodeREnum.Beqi_I8:
-                    case OpCodeREnum.Bnei_Un_I8:
-                    case OpCodeREnum.Blti_I8:
-                    case OpCodeREnum.Blti_Un_I8:
-                    case OpCodeREnum.Bgti_I8:
-                    case OpCodeREnum.Bgti_Un_I8:
-                    case OpCodeREnum.Blei_I8:
-                    case OpCodeREnum.Blei_Un_I8:
-                    case OpCodeREnum.Bgei_I8:
-                    case OpCodeREnum.Bgei_Un_I8:
-                    case OpCodeREnum.Beqi_R4:
-                    case OpCodeREnum.Bnei_Un_R4:
-                    case OpCodeREnum.Blti_R4:
-                    case OpCodeREnum.Blti_Un_R4:
-                    case OpCodeREnum.Bgti_R4:
-                    case OpCodeREnum.Bgti_Un_R4:
-                    case OpCodeREnum.Blei_R4:
-                    case OpCodeREnum.Blei_Un_R4:
-                    case OpCodeREnum.Bgei_R4:
-                    case OpCodeREnum.Bgei_Un_R4:
-                    case OpCodeREnum.Beqi_R8:
-                    case OpCodeREnum.Bnei_Un_R8:
-                    case OpCodeREnum.Blti_R8:
-                    case OpCodeREnum.Blti_Un_R8:
-                    case OpCodeREnum.Bgti_R8:
-                    case OpCodeREnum.Bgti_Un_R8:
-                    case OpCodeREnum.Blei_R8:
-                    case OpCodeREnum.Blei_Un_R8:
-                    case OpCodeREnum.Bgei_R8:
-                    case OpCodeREnum.Bgei_Un_R8:
-                    case OpCodeREnum.Ldnull:
                     case OpCodeREnum.Ldstr:
-                    case OpCodeREnum.Ldc_I4_M1:
-                    case OpCodeREnum.Ldc_I4_0:
-                    case OpCodeREnum.Ldc_I4_1:
-                    case OpCodeREnum.Ldc_I4_2:
-                    case OpCodeREnum.Ldc_I4_3:
-                    case OpCodeREnum.Ldc_I4_4:
-                    case OpCodeREnum.Ldc_I4_5:
-                    case OpCodeREnum.Ldc_I4_6:
-                    case OpCodeREnum.Ldc_I4_7:
-                    case OpCodeREnum.Ldc_I4_8:
-                    case OpCodeREnum.Ldc_I4:
-                    case OpCodeREnum.Ldc_I4_S:
-                    case OpCodeREnum.Ldc_I8:
-                    case OpCodeREnum.Ldc_R4:
-                    case OpCodeREnum.Ldc_R8:
-                        if (op.Code == OpCodeREnum.Ldstr)
-                            op.Operand = localInfos[op.Register1].RefOffset;
+                        op.Operand = localInfos[op.Register1].RefOffset;
                         LowerR1(ref op, localInfos);
                         break;
                     case OpCodeREnum.Initobj:
@@ -814,27 +831,14 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             if (targetMethod == null)
                                 break;
 
-                            int pCnt = targetMethod.ParameterCount;
                             bool isNewobj = op.Code == OpCodeREnum.Newobj;
                             var constructedType = isNewobj ? targetMethod.DeclearingType : null;
                             bool isValueNewobj = constructedType != null && constructedType.IsValueType;
-                            int newobjArgumentRefCount = 0;
-                            if (targetMethod.HasThis && op.Code != OpCodeREnum.Newobj) pCnt++;
-
-                            // 接口 callvirt 已在 InitializeCallvirtDispatch 里把接口内 slot 编入 Operand4 低 16 位。
-                            // 若同时被 constrained 判定命中会误吞 slot=1 的接口方法，因此这里显式排除接口目标。
-                            bool targetIsInterface = targetMethod.DeclearingType != null && targetMethod.DeclearingType.IsInterface;
-                            bool hasConstrained = op.Code != OpCodeREnum.Callvirt_IL &&
-                                op.Code != OpCodeREnum.Callvirt_CLR &&
-                                !(op.Code == OpCodeREnum.Callvirt && targetIsInterface) &&
-                                op.Operand4 == 1;
-                            int pushCnt = hasConstrained ? pCnt : Math.Max(pCnt - 3, 0);
-                            int regCnt = pCnt - pushCnt;
-
-                            short[] srcRegs = new short[pCnt];
-                            if (regCnt > 0) srcRegs[pCnt - regCnt] = op.Register2;
-                            if (regCnt > 1) srcRegs[pCnt - regCnt + 1] = op.Register3;
-                            if (regCnt > 2) srcRegs[pCnt - regCnt + 2] = op.Register4;
+                            RegisterPlan.Call call = null;
+                            registers?.Calls.TryGetValue(pc, out call);
+                            int pushCnt = 0;
+                            var srcRegs = call?.Sources is { Length: <= 3 } cached && op.Operand4 != 1
+                                ? cached : CallSources(op, targetMethod, out pushCnt);
 
                             int foundPushes = 0;
                             int scanIdx = i - 1;
@@ -851,6 +855,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                     if (fileIndices != null)
                                         Array.Copy(fileIndices, scanIdx + 1, fileIndices, scanIdx, body.Length - scanIdx - 1);
                                     Array.Resize(ref body, body.Length - 1);
+                                    if (positions != null)
+                                        for (int k = positions.Count - 1; k >= 0 && positions[k] > scanIdx; k--)
+                                            positions[k]--;
                                     FixBranchTargetsAfterRemove(body, scanIdx, frame.SwitchTargets, frame.Symbols);
                                     method.RemoveSymbolAddress(scanIdx, body.Length + 1);
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
@@ -894,191 +901,64 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 op.Operand3 = slot.ReferenceOffset;
                                 if (eventAccessor.HasThis)
                                     op.DstOffset = (ushort)localInfos[srcRegs[0]].Offset;
-                                op.SrcOffset = (ushort)localInfos[srcRegs[pCnt - 1]].Offset;
+                                op.SrcOffset = (ushort)localInfos[srcRegs[srcRegs.Length - 1]].Offset;
                                 break;
                             }
 
-                            StackSlotInfo[] paramInfos = null;
-                            IType[] delegateParameters = null;
-                            if (targetMethod is ILRuntime.CLR.Method.ILMethod ilm)
+                            var delegateParameters = targetMethod is CLRMethod { IsDelegateInvoke: true } invoke
+                                ? GetErasedDelegateValues(invoke, srcRegs, frame.LocalTypes) : null;
+                            StackSlotInfo[] paramInfos;
+                            NeoCallParamMap map;
+                            int newobjArgumentRefCount;
+                            if (call != null)
                             {
-                                paramInfos = ilm.NeoParameters.Slots;
+                                paramInfos = call.Parameters;
+                                newobjArgumentRefCount = call.ArgumentRefs;
                             }
-                            else if (targetMethod is CLRMethod clrMethod)
+                            else
+                                paramInfos = GetCallParameters(targetMethod, isNewobj, delegateParameters,
+                                    domain, out newobjArgumentRefCount);
+                            map = call?.Sources != null ? call.Bind(localInfos) :
+                                BuildCallMap(targetMethod, isNewobj, op.Code == OpCodeREnum.Callvirt,
+                                    srcRegs, localInfos, frame.LocalTypes, paramInfos, delegateParameters, domain);
+                            if (targetMethod is CLRMethod clrTarget && clrTarget.NullableBinding?.IlComparer != null)
                             {
-                                clrMethod.ValidateNeoNullableSignature();
-                                var declaringClrType = clrMethod.RectangularArrayType == null ?
-                                    clrMethod.MethodInfo?.DeclaringType : null;
-                                // Generate contiguous paramInfos for CLRMethod
-                                int totalParams = pCnt + (op.Code == OpCodeREnum.Newobj ? 1 : 0);
-                                paramInfos = new StackSlotInfo[totalParams];
-                                int curPrim = 0, curRef = 0;
-                                if (op.Code == OpCodeREnum.Newobj)
-                                {
-                                    int thisSize = targetMethod.DeclearingType is CLRType { IsNeoNullable: true } ? 0 : 4;
-                                    paramInfos[0] = new StackSlotInfo { Offset = curPrim, Size = thisSize, RefOffset = curRef, RefCount = 1 };
-                                    curPrim += thisSize;
-                                    if (!isValueNewobj)
-                                        curRef += 1;
-                                }
-                                for (int p = 0; p < pCnt; p++)
-                                {
-                                    int dstIndex = (op.Code == OpCodeREnum.Newobj) ? p + 1 : p;
-                                    CLR.TypeSystem.IType paramType;
-                                    if (targetMethod.HasThis && op.Code != OpCodeREnum.Newobj && p == 0)
-                                    {
-                                        paramType = targetMethod.DeclearingType;
-                                        // ECMA-335 III.3.19: value-type instance methods receive `this`
-                                        // as a managed pointer (T&). The caller's `ldloca`/`ldarga`
-                                        // produces an 8-byte Ref Slot for `this` in that case, so the
-                                        // callee param must be classified as byref to keep the
-                                        // srcInfo.IsRef == dstInfo.IsRef ABI check consistent.
-                                        if (paramType.IsValueType)
-                                            paramType = paramType.MakeByRefType();
-                                    }
-                                    else
-                                        paramType = targetMethod.Parameters[p - ((targetMethod.HasThis && op.Code != OpCodeREnum.Newobj) ? 1 : 0)];
-
-                                    if ((isNewobj && constructedType.IsDelegate && p == 1) ||
-                                        declaringClrType == typeof(System.Reflection.MethodBase) &&
-                                        clrMethod.Name == "GetMethodFromHandle" ||
-                                        declaringClrType == typeof(System.Runtime.CompilerServices.RuntimeHelpers) &&
-                                        clrMethod.Name == "InitializeArray" && p == 1)
-                                        paramType = domain.ObjectType;
-                                    // CLR generic delegates erase interpreted structs to ILTypeInstance.
-                                    // The interpreted target still takes the complete value by copy.
-                                    if (p > 0 && clrMethod.IsDelegateInvoke && paramType.TypeForCLR == typeof(ILTypeInstance) &&
-                                        frame.LocalTypes[srcRegs[p]] is ILType { IsValueType: true, IsByRef: false, IsEnum: false } valueType)
-                                    {
-                                        delegateParameters ??= new IType[totalParams];
-                                        delegateParameters[dstIndex] = paramType = valueType;
-                                    }
-                                    paramInfos[dstIndex] = AllocateNeoCallParamSlot(paramType, ref curPrim, ref curRef, domain);
-                                }
-                                if (isValueNewobj)
-                                    newobjArgumentRefCount = curRef;
+                                var binding = clrTarget.NullableBinding;
+                                var layout = binding.NullableType.NeoNullableLayout;
+                                var slot = CreateNeoTemporarySlot(ref frame, layout.PayloadSize, layout.Alignment, layout.ReferenceCount);
+                                map.RedirectReceiverScratch = slot;
+                                map.RedirectReceiverOffset = binding.ComparerReceiverOffset;
+                                CommitNeoTemporarySlot(ref frame, slot);
+                                if (temporaryValueSlots == null)
+                                    temporaryValueSlots = new List<(StackSlotInfo, IType)>();
+                                temporaryValueSlots.Add((slot, binding.NullableType.NeoNullableUnderlyingType));
                             }
-
-                            if (paramInfos != null)
+                            if (isValueNewobj)
                             {
-                                List<ushort> primSrc = new List<ushort>();
-                                List<ushort> primDst = new List<ushort>();
-                                List<ushort> primSize = new List<ushort>();
-                                List<ushort> refSrc = new List<ushort>();
-                                List<ushort> refDst = new List<ushort>();
-                                List<(NeoValueLayout, StackSlotInfo, int)> valueArguments = null;
-                                bool needsArgumentRoots = false;
-                                int managedArgumentCount = 0;
-
-                                for (int p = 0; p < pCnt; p++)
+                                var targetSlot = localInfos[op.Register1];
+                                map.NewobjLayout = constructedType.NeoValueLayout;
+                                var slot = CreateNeoTemporarySlot(ref frame, targetSlot.Size,
+                                    map.NewobjLayout.Alignment, targetSlot.RefCount);
+                                map.NewobjScratch = slot;
+                                map.NewobjArgumentRefCount = newobjArgumentRefCount;
+                                CommitNeoTemporarySlot(ref frame, slot, newobjArgumentRefCount);
+                                if (targetMethod is CLR.Method.ILMethod)
                                 {
-                                    var srcInfo = localInfos[srcRegs[p]];
-                                    int dstIndex = (op.Code == OpCodeREnum.Newobj) ? p + 1 : p;
-                                    var dstInfo = paramInfos[dstIndex];
-                                    managedArgumentCount = Math.Max(managedArgumentCount, dstInfo.RefOffset + dstInfo.RefCount);
-                                    var argumentType = frame.LocalTypes[srcRegs[p]];
-                                    needsArgumentRoots |= argumentType is CLRType argument && !argument.IsByRef &&
-                                        (argument.IsNeoNullable || dstInfo.RefCount > 0 && argument.IsValueType &&
-                                         argument.StructStorage == StructStorage.Inline);
-
-                                    if (srcInfo.IsRef != dstInfo.IsRef)
-                                        throw new InvalidProgramException(
-                                            $"Argument {p} ({argumentType}) does not match the Ref Slot ABI of {targetMethod}.");
-                                    if (dstInfo.IsRef && (srcInfo.Size != 8 || dstInfo.Size != 8 ||
-                                        srcInfo.RefCount != 0 || dstInfo.RefCount != 0))
-                                        throw new InvalidProgramException(
-                                            "Managed-pointer arguments must use an 8-byte Ref Slot.");
-
-                                    if (dstInfo.Size > 0)
-                                    {
-                                        primSrc.Add((ushort)srcInfo.Offset);
-                                        primDst.Add((ushort)dstInfo.Offset);
-                                        primSize.Add((ushort)dstInfo.Size);
-                                    }
-                                    if (targetMethod is ILMethod && dstInfo.RefCount != 0 && argumentType.IsValueType &&
-                                        !argumentType.IsByRef && !argumentType.IsPrimitive && !argumentType.IsEnum)
-                                    {
-                                        valueArguments ??= new List<(NeoValueLayout, StackSlotInfo, int)>();
-                                        valueArguments.Add((argumentType.NeoValueLayout, dstInfo, srcInfo.RefOffset));
-                                    }
-                                    else
-                                    {
-                                        for (int r = 0; r < dstInfo.RefCount; r++)
-                                        {
-                                            refSrc.Add((ushort)(srcInfo.RefOffset + r));
-                                            refDst.Add((ushort)(dstInfo.RefOffset + r));
-                                        }
-                                    }
-                                }
-
-                                NeoCallParamMap map = new NeoCallParamMap();
-#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
-                                map.SourceRegisters = srcRegs;
-                                map.Destinations = paramInfos;
-#endif
-                                if (op.Code == OpCodeREnum.Callvirt && targetMethod.DeclearingType.IsInterface &&
-                                    (targetMethod is ILMethod || domain.SupportsILInterfaceDispatch(targetMethod.DeclearingType.TypeForCLR)))
-                                {
-                                    map.InterfaceSources = new StackSlotInfo[pCnt];
-                                    for (int p = 0; p < pCnt; p++) map.InterfaceSources[p] = localInfos[srcRegs[p]];
-                                }
-                                if (targetMethod.IsDelegateInvoke && targetMethod.HasThis && !isNewobj)
-                                    map.DelegateLayout = new NeoDelegateLayout(targetMethod, paramInfos, domain, delegateParameters);
-                                map.ValueArguments = valueArguments?.ToArray();
-                                if (targetMethod.IsDelegateInvoke || needsArgumentRoots ||
-                                    targetMethod is CLRMethod bound && (bound.NullableBinding != null ||
-                                        bound.RectangularArrayType != null && managedArgumentCount > 1 && !isNewobj))
-                                    map.ManagedArgumentCount = managedArgumentCount;
-                                if (primSrc.Count > 0)
-                                {
-                                    map.PrimitiveSrc = primSrc.ToArray();
-                                    map.PrimitiveDst = primDst.ToArray();
-                                    map.PrimitiveSize = primSize.ToArray();
-                                }
-                                if (refSrc.Count > 0)
-                                {
-                                    map.RefSrc = refSrc.ToArray();
-                                    map.RefDst = refDst.ToArray();
-                                }
-                                if (targetMethod is CLRMethod clrTarget && clrTarget.NullableBinding?.IlComparer != null)
-                                {
-                                    var binding = clrTarget.NullableBinding;
-                                    var layout = binding.NullableType.NeoNullableLayout;
-                                    var slot = CreateNeoTemporarySlot(ref frame, layout.PayloadSize, layout.Alignment, layout.ReferenceCount);
-                                    map.RedirectReceiverScratch = slot;
-                                    map.RedirectReceiverOffset = binding.ComparerReceiverOffset;
-                                    CommitNeoTemporarySlot(ref frame, slot);
                                     if (temporaryValueSlots == null)
                                         temporaryValueSlots = new List<(StackSlotInfo, IType)>();
-                                    temporaryValueSlots.Add((slot, binding.NullableType.NeoNullableUnderlyingType));
+                                    temporaryValueSlots.Add((slot, constructedType));
                                 }
-                                if (isValueNewobj)
-                                {
-                                    var targetSlot = localInfos[op.Register1];
-                                    map.NewobjLayout = constructedType.NeoValueLayout;
-                                    var slot = CreateNeoTemporarySlot(ref frame, targetSlot.Size,
-                                        map.NewobjLayout.Alignment, targetSlot.RefCount);
-                                    map.NewobjScratch = slot;
-                                    map.NewobjArgumentRefCount = newobjArgumentRefCount;
-                                    CommitNeoTemporarySlot(ref frame, slot, newobjArgumentRefCount);
-                                    if (targetMethod is CLR.Method.ILMethod)
-                                    {
-                                        if (temporaryValueSlots == null)
-                                            temporaryValueSlots = new List<(StackSlotInfo, IType)>();
-                                        temporaryValueSlots.Add((slot, constructedType));
-                                    }
-                                }
+                            }
 
 #if DEBUG
-                                // Arguments are written before the callee can check its own frame.
-                                foreach (var parameter in paramInfos)
-                                    frame.MaxOutgoingBytes = Math.Max(frame.MaxOutgoingBytes, parameter.Offset + parameter.Size);
-                                if (map.RedirectReceiverScratch.Size != 0)
-                                    frame.MaxOutgoingBytes = Math.Max(frame.MaxOutgoingBytes, map.RedirectReceiverOffset + 8);
+                            // Arguments are written before the callee can check its own frame.
+                            foreach (var parameter in paramInfos)
+                                frame.MaxOutgoingBytes = Math.Max(frame.MaxOutgoingBytes, parameter.Offset + parameter.Size);
+                            if (map.RedirectReceiverScratch.Size != 0)
+                                frame.MaxOutgoingBytes = Math.Max(frame.MaxOutgoingBytes, map.RedirectReceiverOffset + 8);
 #endif
-                                op.Operand = callParams.Count;
-                                callParams.Add(map);
-                            }
+                            op.Operand = callParams.Count;
+                            callParams.Add(map);
 
                             if (op.Code == OpCodeREnum.Newobj)
                             {
@@ -1141,6 +1021,172 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
         }
 
+        // CLR delegate signatures erase interpreted structs to ILTypeInstance.
+        // Recover the by-value arguments before allocating the destination slots.
+        static IType[] GetErasedDelegateValues(CLRMethod invoke, short[] sources, IType[] localTypes)
+        {
+            IType[] values = null;
+            for (int i = 1; i < sources.Length; i++)
+            {
+                if (invoke.Parameters[i - 1].TypeForCLR == typeof(ILTypeInstance) &&
+                    localTypes[sources[i]] is ILType { IsValueType: true, IsByRef: false, IsEnum: false } value)
+                {
+                    values ??= new IType[sources.Length];
+                    values[i] = value;
+                }
+            }
+            return values;
+        }
+
+        internal static short[] CallSources(OpCodeR op, IMethod targetMethod, out int pushCnt)
+        {
+            int pCnt = targetMethod.ParameterCount;
+            bool isNewobj = op.Code == OpCodeREnum.Newobj;
+
+            if (targetMethod.HasThis && !isNewobj) pCnt++;
+
+            // 接口 callvirt 已在 InitializeCallvirtDispatch 里把接口内 slot 编入 Operand4 低 16 位。
+            // 若同时被 constrained 判定命中会误吞 slot=1 的接口方法，因此这里显式排除接口目标。
+            bool targetIsInterface = targetMethod.DeclearingType != null && targetMethod.DeclearingType.IsInterface;
+            bool hasConstrained = op.Code != OpCodeREnum.Callvirt_IL &&
+                op.Code != OpCodeREnum.Callvirt_CLR &&
+                !(op.Code == OpCodeREnum.Callvirt && targetIsInterface) &&
+                op.Operand4 == 1;
+            pushCnt = hasConstrained ? pCnt : Math.Max(pCnt - 3, 0);
+            int regCnt = pCnt - pushCnt;
+
+            short[] srcRegs = new short[pCnt];
+            if (regCnt > 0) srcRegs[pCnt - regCnt] = op.Register2;
+            if (regCnt > 1) srcRegs[pCnt - regCnt + 1] = op.Register3;
+            if (regCnt > 2) srcRegs[pCnt - regCnt + 2] = op.Register4;
+            return srcRegs;
+        }
+
+        internal static StackSlotInfo[] GetCallParameters(IMethod target, bool isNewobj, IType[] delegateParameters,
+            Enviorment.AppDomain domain, out int newobjArgumentRefCount)
+        {
+            newobjArgumentRefCount = 0;
+            if (target is ILMethod il) return il.NeoParameters.Slots;
+
+            var clr = (CLRMethod)target;
+            clr.ValidateNeoNullableSignature();
+            var owner = clr.RectangularArrayType == null ? clr.MethodInfo?.DeclaringType : null;
+            var slots = new StackSlotInfo[clr.ParameterCount + (clr.HasThis ? 1 : 0)];
+            int bytes = 0, refs = 0;
+            if (isNewobj)
+            {
+                bytes = clr.DeclearingType is CLRType { IsNeoNullable: true } ? 0 : 4;
+                slots[0] = new StackSlotInfo { Size = bytes, RefCount = 1 };
+                if (!clr.DeclearingType.IsValueType) refs++;
+            }
+            else if (clr.HasThis)
+            {
+                var receiver = clr.DeclearingType;
+                if (receiver.IsValueType) receiver = receiver.MakeByRefType();
+                slots[0] = AllocateNeoCallParamSlot(receiver, ref bytes, ref refs, domain);
+            }
+
+            for (int i = 0; i < clr.ParameterCount; i++)
+            {
+                int dst = i + (clr.HasThis ? 1 : 0);
+                var type = delegateParameters?[dst] ?? clr.Parameters[i];
+                if (isNewobj && clr.DeclearingType.IsDelegate && i == 1 ||
+                    owner == typeof(System.Reflection.MethodBase) && clr.Name == "GetMethodFromHandle" ||
+                    owner == typeof(System.Runtime.CompilerServices.RuntimeHelpers) && clr.Name == "InitializeArray" && i == 1)
+                    type = domain.ObjectType;
+                slots[dst] = AllocateNeoCallParamSlot(type, ref bytes, ref refs, domain);
+            }
+            if (isNewobj && clr.DeclearingType.IsValueType) newobjArgumentRefCount = refs;
+            return slots;
+        }
+
+        internal static NeoCallParamMap BuildCallMap(IMethod targetMethod, bool isNewobj, bool isInterfaceCall,
+            short[] srcRegs, StackSlotInfo[] localInfos, IType[] localTypes, StackSlotInfo[] paramInfos,
+            IType[] delegateParameters, Enviorment.AppDomain domain)
+        {
+            int pCnt = srcRegs.Length;
+            List<ushort> primSrc = new List<ushort>();
+            List<ushort> primDst = new List<ushort>();
+            List<ushort> primSize = new List<ushort>();
+            List<ushort> refSrc = new List<ushort>();
+            List<ushort> refDst = new List<ushort>();
+            List<(NeoValueLayout, StackSlotInfo, int)> valueArguments = null;
+            bool needsArgumentRoots = false;
+            int managedArgumentCount = 0;
+
+            for (int p = 0; p < pCnt; p++)
+            {
+                var srcInfo = localInfos[srcRegs[p]];
+                int dstIndex = isNewobj ? p + 1 : p;
+                var dstInfo = paramInfos[dstIndex];
+                managedArgumentCount = Math.Max(managedArgumentCount, dstInfo.RefOffset + dstInfo.RefCount);
+                var argumentType = localTypes[srcRegs[p]];
+                needsArgumentRoots |= argumentType is CLRType argument && !argument.IsByRef &&
+                    (argument.IsNeoNullable || dstInfo.RefCount > 0 && argument.IsValueType &&
+                     argument.StructStorage == StructStorage.Inline);
+
+                if (srcInfo.IsRef != dstInfo.IsRef)
+                    throw new InvalidProgramException(
+                        $"Argument {p} ({argumentType}) does not match the Ref Slot ABI of {targetMethod}.");
+                if (dstInfo.IsRef && (srcInfo.Size != 8 || dstInfo.Size != 8 ||
+                    srcInfo.RefCount != 0 || dstInfo.RefCount != 0))
+                    throw new InvalidProgramException(
+                        "Managed-pointer arguments must use an 8-byte Ref Slot.");
+
+                if (dstInfo.Size > 0)
+                {
+                    primSrc.Add((ushort)srcInfo.Offset);
+                    primDst.Add((ushort)dstInfo.Offset);
+                    primSize.Add((ushort)dstInfo.Size);
+                }
+                if (targetMethod is ILMethod && dstInfo.RefCount != 0 && argumentType.IsValueType &&
+                    !argumentType.IsByRef && !argumentType.IsPrimitive && !argumentType.IsEnum)
+                {
+                    valueArguments ??= new List<(NeoValueLayout, StackSlotInfo, int)>();
+                    valueArguments.Add((argumentType.NeoValueLayout, dstInfo, srcInfo.RefOffset));
+                }
+                else
+                {
+                    for (int r = 0; r < dstInfo.RefCount; r++)
+                    {
+                        refSrc.Add((ushort)(srcInfo.RefOffset + r));
+                        refDst.Add((ushort)(dstInfo.RefOffset + r));
+                    }
+                }
+            }
+
+            NeoCallParamMap map = new NeoCallParamMap();
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+            map.SourceRegisters = srcRegs;
+            map.Destinations = paramInfos;
+#endif
+            if (isInterfaceCall && targetMethod.DeclearingType.IsInterface &&
+                (targetMethod is ILMethod || domain.SupportsILInterfaceDispatch(targetMethod.DeclearingType.TypeForCLR)))
+            {
+                map.InterfaceSources = new StackSlotInfo[pCnt];
+                for (int p = 0; p < pCnt; p++) map.InterfaceSources[p] = localInfos[srcRegs[p]];
+            }
+            if (targetMethod.IsDelegateInvoke && targetMethod.HasThis && !isNewobj)
+                map.DelegateLayout = new NeoDelegateLayout(targetMethod, paramInfos, domain, delegateParameters);
+            map.ValueArguments = valueArguments?.ToArray();
+            if (targetMethod.IsDelegateInvoke || needsArgumentRoots ||
+                targetMethod is CLRMethod bound && (bound.NullableBinding != null ||
+                    bound.RectangularArrayType != null && managedArgumentCount > 1 && !isNewobj))
+                map.ManagedArgumentCount = managedArgumentCount;
+            if (primSrc.Count > 0)
+            {
+                map.PrimitiveSrc = primSrc.ToArray();
+                map.PrimitiveDst = primDst.ToArray();
+                map.PrimitiveSize = primSize.ToArray();
+            }
+            if (refSrc.Count > 0)
+            {
+                map.RefSrc = refSrc.ToArray();
+                map.RefDst = refDst.ToArray();
+            }
+            return map;
+        }
+
         static StackSlotInfo CreateNeoTemporarySlot(ref CompiledFrame frame, int size, int alignment, int refCount)
         {
             return new StackSlotInfo
@@ -1172,12 +1218,13 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             return layouts.Count - 1;
         }
 
-        static void SelectFrameNullableUnboxes(ref CompiledFrame frame, Enviorment.AppDomain domain, bool hasReturn)
+        static void SelectFrameNullableUnboxes(ref CompiledFrame frame, Enviorment.AppDomain domain, bool hasReturn, int[] work)
         {
             var body = frame.NeoExecuteBody;
             bool hasNullableUnbox = false;
-            foreach (var op in body)
+            for (int n = 0; n < (work?.Length ?? body.Length); n++)
             {
+                var op = body[work == null ? n : work[n]];
                 if (op.Code == OpCodeREnum.Unbox && domain.GetType(op.Operand) is CLRType { IsNeoNullable: true })
                 {
                     hasNullableUnbox = true;

@@ -346,7 +346,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             return res;
         }
 
-        void InitializeCallvirtDispatch(ref OpCodes.OpCodeR op, IMethod targetMethod)
+        static void InitializeCallvirtDispatch(ref OpCodes.OpCodeR op, IMethod targetMethod)
         {
             int slot = -1;
             if (targetMethod is ILMethod ilMethod)

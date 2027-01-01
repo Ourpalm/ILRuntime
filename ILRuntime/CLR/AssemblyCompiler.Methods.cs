@@ -13,7 +13,7 @@ namespace ILRuntime
     using Hybrid;
     internal static partial class AssemblyCompiler
     {
-        internal static void BuildMethods(PrecompiledAssembly output, IEnumerable<TypePatchInfo> owners,
+        internal static JITCompiler.TemplateSet BuildMethods(PrecompiledAssembly output, IEnumerable<TypePatchInfo> owners,
             HashSet<MemberReference> internalRefs, Dictionary<FieldDefinition, int> fieldIndices,
             Func<FieldReference, FieldReferencePatchInfo> patchData, ReferenceTable<MethodReferencePatchInfo> methods,
             Runtime.Enviorment.AppDomain layoutDomain = null)
@@ -131,6 +131,7 @@ namespace ILRuntime
             output.FieldReferences = fields.ToArray();
             output.StringReferences = strings.ToArray();
             output.JumpTables = tables.ToArray();
+            return templates;
         }
     }
 }

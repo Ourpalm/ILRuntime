@@ -37,6 +37,9 @@ static class EmbeddedSymbolTests
                 if (methods.All(m => m.Body.Instructions.Count != 0))
                     throw new Exception("Ordinary execution expanded all embedded symbols");
                 CheckIsolation(path, flags, domain);
+#if ENABLE_NEO_MODE && !ILRUNTIME_HARDENED
+                OfflineTests.CheckSymbols(domain);
+#endif
                 Verify(domain);
                 if (methods.All(m => m.Body.Instructions.Count != 0))
                     throw new Exception("Debugging a few methods expanded all embedded symbols");

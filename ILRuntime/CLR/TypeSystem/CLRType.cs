@@ -999,7 +999,13 @@ namespace ILRuntime.CLR.TypeSystem
                 }
                 lst.Add(new CLRMethod(i, this, appdomain));
             }
-            foreach (var i in clrType.GetConstructors())
+            var constructorFlags = BindingFlags.Instance | BindingFlags.Public;
+#if ENABLE_NEO_MODE
+            // A derived IL constructor can call a protected host base constructor.
+            // Its signature is needed before the host supplies a cross-binding adaptor.
+            if (appdomain.ComputingPrecompiledLayout) constructorFlags |= BindingFlags.NonPublic;
+#endif
+            foreach (var i in clrType.GetConstructors(constructorFlags))
             {
                 constructors.Add(new CLRMethod(i, this, appdomain));
             }

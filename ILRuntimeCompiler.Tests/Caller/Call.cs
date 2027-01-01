@@ -21,6 +21,28 @@ namespace Example
 
         public static string Text() => "caller-literal-351a";
 
+        struct Payload
+        {
+            public object Tag;
+            public int Value;
+        }
+
+        public static int LayoutCaller(int seed)
+        {
+            var payload = new Payload { Tag = "tag", Value = seed };
+            ref int result = ref LayoutTarget(payload, payload.Tag, 2L, ref seed);
+            result++;
+            return seed;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static ref int LayoutTarget(Payload payload, object tag, long ticks, ref int result)
+        {
+            var duration = new System.TimeSpan(ticks);
+            if (payload.Tag == tag) result = payload.Value + (int)duration.Ticks;
+            return ref result;
+        }
+
         public static int AcrossTypes()
         {
             var values = (int[])Child.MakeArray();

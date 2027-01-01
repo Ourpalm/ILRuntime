@@ -20,6 +20,10 @@
   <PropertyGroup Condition="'$(Configuration)'=='Debug_Neo' Or '$(Configuration)'=='Debug_Neo_AOT'">
     <DefineConstants>$(DefineConstants);DEBUG</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Debug_Neo' Or '$(Configuration)'=='Release_Neo'">
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);ENABLE_NEO_MODE</DefineConstants>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)'=='Debug_Neo_AOT' Or '$(Configuration)'=='Release_Neo_AOT'">
     <DefineConstants>$(DefineConstants);ILRUNTIME_PRECOMPILED_ONLY</DefineConstants>
   </PropertyGroup>

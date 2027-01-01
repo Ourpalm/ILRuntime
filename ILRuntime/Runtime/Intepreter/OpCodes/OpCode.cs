@@ -173,7 +173,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                 case OpCodeREnum.Ret when method.ReturnType == method.AppDomain.VoidType:
                     return Mnemonic;
                 default:
-                    return ToString(method, true);
+                    return ToString(method.AppDomain, method, true, in frame);
             }
             var target = method.NeoMethods[Operand2];
             var name = target is CLRMethod ? target.DeclearingType.FullName + "::" + target : target.ToString();
@@ -207,12 +207,9 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
         // scanning LocalInfos for a matching Offset (byte-offset form) then falling back to
         // treating the input as a register index. Returns null when the lookup cannot resolve
         // to a concrete field name.
-        static string TryLookupFieldName(ILMethod method, int receiverIdx, int fieldPrimitiveOffset, bool isNeoLowered)
+        static string TryLookupFieldName(in RegisterVM.CompiledFrame frame, int receiverIdx, int fieldPrimitiveOffset, bool isNeoLowered)
         {
 #if ENABLE_NEO_MODE
-            if (method == null)
-                return null;
-            ref readonly var frame = ref method.CompiledFrame;
             var locals = frame.LocalInfos;
             var types = frame.LocalTypes;
             if (locals == null || types == null)
@@ -250,6 +247,12 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
         }
 
         string ToString(Enviorment.AppDomain domain, ILMethod method, bool isNeoMode)
+        {
+            var frame = isNeoMode && method != null ? method.DiagnosticFrame : default;
+            return ToString(domain, method, isNeoMode, in frame);
+        }
+
+        string ToString(Enviorment.AppDomain domain, ILMethod method, bool isNeoMode, in RegisterVM.CompiledFrame frame)
         {
             string Slot(short value) => isNeoMode ? FrameSlot(unchecked((ushort)value)) : "r" + value;
             string param = null;
@@ -409,7 +412,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                     if (isNeoMode && method != null && Operand4 != 0)
                     {
                         int recv = IsStoreFieldOpcode(Code) ? Register1 : Register2;
-                        string fname = TryLookupFieldName(method, recv, Operand2, isNeoLowered: true);
+                        string fname = TryLookupFieldName(in frame, recv, Operand2, isNeoLowered: true);
                         if (fname != null)
                             param = string.Format("{0}  ; {1}", param, fname);
                     }
@@ -436,7 +439,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                     if (isNeoMode && method != null && Operand4 != 0)
                     {
                         int recv = Code == OpCodeREnum.Stfld_Ref ? Register1 : Register2;
-                        string fname = TryLookupFieldName(method, recv, Operand2, isNeoLowered: true);
+                        string fname = TryLookupFieldName(in frame, recv, Operand2, isNeoLowered: true);
                         if (fname != null)
                             param = string.Format("{0}  ; {1}", param, fname);
                     }
@@ -454,7 +457,7 @@ namespace ILRuntime.Runtime.Intepreter.OpCodes
                     if (isNeoMode && method != null && Operand4 != 0)
                     {
                         int recv = Code == OpCodeREnum.Stfld_Value ? Register1 : Register2;
-                        string fname = TryLookupFieldName(method, recv, Operand2 & 0xFFFF, isNeoLowered: true);
+                        string fname = TryLookupFieldName(in frame, recv, Operand2 & 0xFFFF, isNeoLowered: true);
                         if (fname != null)
                             param = string.Format("{0}  ; {1}", param, fname);
                     }

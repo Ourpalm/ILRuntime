@@ -50,7 +50,7 @@ static class ProtectionTests
         if (domain.IsNeoMode)
         {
             var table = type.Assembly.GetType("ILRuntime.CLR.TypeSystem.NeoModuleIndices", true);
-            var indices = Activator.CreateInstance(table, flags, null, new object[] { null, pool }, null);
+            var indices = Activator.CreateInstance(table, flags, null, new object[] { null, pool, 0, 0, 0 }, null);
             var readString = table.GetMethod("GetString", flags).CreateDelegate<Func<int, string>>(indices);
             bind = (_, index) => index;
             get = index => readString(checked((int)index));

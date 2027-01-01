@@ -16,6 +16,14 @@ static class CodeComparison
         foreach (string name in new[] { "LitJson", "HotfixAOT" })
             Assembly.LoadFrom(Path.Combine(args[1], name + ".dll"));
         var host = Assembly.LoadFrom(Path.Combine(args[1], "ILRuntimeTestBase.dll"));
+#if ENABLE_NEO_MODE && !ILRUNTIME_HARDENED
+        using var resolver = new ILRuntime.Mono.Cecil.DefaultAssemblyResolver();
+        resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(args[2])));
+        resolver.AddSearchDirectory(Path.GetDirectoryName(typeof(object).Assembly.Location));
+        using var module = checkInlining ? ILRuntime.Mono.Cecil.ModuleDefinition.ReadModule(args[2],
+            new ILRuntime.Mono.Cecil.ReaderParameters { AssemblyResolver = resolver }) : null;
+        var offline = module == null ? null : ILRuntime.AssemblyCompiler.Compile(module);
+#endif
         var observer = typeof(Domain).Assembly.GetType("ILRuntime.Runtime.Intepreter.RegisterVM.JITCompiler")
             .GetField("ObserveRegisters", BindingFlags.Static | BindingFlags.NonPublic);
         Dictionary<string,string[]> Read(string path, bool compiled)
@@ -95,6 +103,19 @@ static class CodeComparison
                     }
                     Dump("reg", snapshots[method]);
                     if (frame.GetType().GetField("NeoExecuteBody") != null) Dump("exec", (Array)Field("NeoExecuteBody"));
+#if ENABLE_NEO_MODE && !ILRUNTIME_HARDENED
+                    if (checkInlining && !compiled)
+                    {
+                        var plan = offline.Types.Single(t => t.Definition.FullName == args[4])
+                            .Methods.Single(m => m.Definition.FullName == id).Plan;
+                        var actual = method.DiagnosticFrame;
+                        var final = plan.Frame ?? throw new InvalidOperationException("Missing offline frame for " + id);
+                        if (actual.TotalStructSize != final.TotalStructSize || actual.TotalRefSize != final.TotalRefSize ||
+                            !actual.LocalInfos.SequenceEqual(final.LocalInfos) ||
+                            !actual.NeoExecuteBody.Select(op => op.Code).SequenceEqual(final.NeoExecuteBody.Select(op => op.Code)))
+                            throw new InvalidOperationException("Offline frame or instructions differ for " + id);
+                    }
+#endif
                     if (checkInlining && method.Name == "InstanceCall" &&
                         (callsIncrement || !lines.Any(line => line.StartsWith("exec[") && line.Contains(" Stfld_I4 "))))
                         throw new InvalidOperationException($"{path}: Counter.Increment was not inlined in {id}");

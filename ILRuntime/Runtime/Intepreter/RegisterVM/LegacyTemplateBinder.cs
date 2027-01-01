@@ -86,7 +86,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 }
             }
             if (before != null || omitted != null)
-                code = ExpandTemplate(code, before, null, omitted, switches, handlers, method);
+            {
+                code = ExpandTemplate(code, before, null, omitted, switches, handlers, out var boundaries);
+                method.SetSymbolAddresses(boundaries);
+            }
             ObserveRegisters?.Invoke(method, (Array)code.Clone());
             destination = new CompiledFrame {
                 CodeBody = code, SwitchTargets = switches, TemplateHandlers = handlers,

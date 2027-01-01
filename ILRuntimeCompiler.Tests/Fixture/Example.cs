@@ -17,6 +17,7 @@ namespace Example
     public static class Counter<T>
     {
         static int value;
+        public static int Add(int a, int b) => a + b;
         static Counter() { value = 10; }
         public static int Next() => ++value;
     }
@@ -31,6 +32,34 @@ namespace Example
     [Obsolete("fixture attribute")]
     public static class Data
     {
+        public struct Record
+        {
+            public int Id;
+            public TimeSpan Duration;
+            public int Count;
+        }
+
+        public static int First(ref Record value) => value.Id;
+        public static int Last(ref Record value) => value.Count;
+        public static Record Copy(Record value) => value;
+        public static int Absolute(int x) => Math.Abs(x);
+        public static int Caller(int x) => Duration(x);
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static int Combine(int a, string text, int b, int c) => a + text.Length + b + c;
+        public static int Measured(int x)
+        {
+            var time = new TimeSpan(x);
+            return Combine(Math.Abs((int)time.Ticks), "abc", x, 2);
+        }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static int Virtual(TimeSpan time, Parent value) => (int)time.Ticks + value.Value();
+        public static int InvokeVirtual() => Virtual(new TimeSpan(3), new Child { Number = 7 });
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static int Duration(int x)
+        {
+            var time = new TimeSpan(x);
+            return (int)time.Ticks;
+        }
         public static readonly int[] Values = { 4, 8, 15, 16, 23, 42 };
         public static int Runs;
         public static int Property { get; set; }
@@ -60,6 +89,13 @@ namespace Example
         public override int Value() => Number;
         public class Nested<T> { public T Item; }
         public static T Identity<T>(T value) => value;
+        public static int Mix<T>(T value, int x)
+        {
+            int result = Math.Abs(x);
+            if (x < 0) result += 3;
+            else result += 7;
+            return (object)value == null ? 0 : result;
+        }
         public static int Sum(int a, int b) => a + b;
         public static int DebugLeaf(int number)
         {
@@ -92,6 +128,8 @@ namespace Example
         public static float Single() => -1234.125f;
         public static double NegativeZero() => -0.0;
         public static int[,] Matrix(ref int[,] values) => values;
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static void Marker() { }
         public static int Select(int i)
         {
             try
@@ -100,8 +138,10 @@ namespace Example
                 {
                     case 0: return Identity(5);
                     case 1: return Identity("text").Length;
+#line 741 "DebugFixture.cs"
                     case 2: return 7;
-                    case 3: return 10;
+#line default
+                    case 3: Marker(); return 10;
                     default: throw new ArgumentException();
                 }
             }

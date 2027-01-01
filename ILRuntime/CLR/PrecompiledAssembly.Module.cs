@@ -142,7 +142,11 @@ namespace ILRuntime
             var info = template.Info;
             var body = method.Body;
             TypeReference TypeAt(int i) => builder.Type(TypeReferences[i], method.DeclaringType, method);
+#if ENABLE_NEO_MODE
+            MethodReference MethodAt(int i) => builder.MethodAt(i, method);
+#else
             MethodReference MethodAt(int i) => builder.Method(MethodReferences[i], method.DeclaringType, method);
+#endif
             FieldReference FieldAt(int i) => builder.Field(FieldReferences[i], method);
             var tokens = new object[info.IsRegisterVM ? info.Relocations.Length : info.CodeBody.Length];
             var constraints = new TypeReference[tokens.Length];

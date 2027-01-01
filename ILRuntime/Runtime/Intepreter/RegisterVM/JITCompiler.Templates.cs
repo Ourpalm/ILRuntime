@@ -14,7 +14,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
     {
         // Index all definitions before compiling calls, including forward references.
         // The symbolic producer shares CompileCore with the executable JIT.
-        internal sealed class TemplateSet
+        internal sealed partial class TemplateSet
         {
             readonly Dictionary<MethodDefinition, (TypePatchInfo Owner, int Index)> methods =
                 new Dictionary<MethodDefinition, (TypePatchInfo, int)>();

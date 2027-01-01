@@ -73,7 +73,7 @@
 
 | 来源 | 待验收目标 | 验证时机 |
 | --- | --- | --- |
-| 2.2、3.1 | 调用方生成映射时不初始化被调方法，且被调方法的动态局部变量不影响调用方离线编译。现有互递归用例只覆盖初始化边界。 | 3.1 核对各调用形式，3.2 产出离线方法后检查映射和方法分类 |
+| 2.2、3.1 | `OfflineTests.Run` 已验证含 TimeSpan 局部变量的目标保留布局依赖，调用方独立生成最终体和复制映射。 | 4.1 从新文件解码后复核相同映射 |
 | 2.1 | 当前模板的固定索引和动态追加已验证。新格式的最终执行体仍须检查方法、类型、字段索引与文件一致。 | 4.1 切换文件读写后复核 |
 | 2.2 | 最终 ILC 仅有最终执行体时，先非递归再递归预热，仍能遍历封闭泛型和方法指针目标。 | 4.2 完成初始化和特化后验证，旧模板路径的结果不计入此项 |
 
@@ -86,7 +86,25 @@
 3. 逐项核对接口、委托、newobj、值类型 this、CLR 重定向所需的临时位置。与 `ILIntepreter.Neo.cs` 中 CopyNeoCallArguments、CopyNeoCallRefs 和 InvokeNeoPreparedCall 的消费顺序对应。
 4. 构造 A 调用 B 且 B 含动态局部变量的用例。只要 B 的参数布局确定，A 的映射就能离线完成。再用 A 与 B 相互调用验证生成映射不递归初始化目标执行体。
 
+**当前进度**　`Optimizer.Neo.cs` 先恢复 CLR 委托签名中被擦除的值类型，再由 `GetCallParameters` 计算目标槽位。IL 目标与自身 Frame 共用 `ILMethod.NeoParameters`。只有 `BuildCallMap` 需要将调用方源槽位与目标槽位配对。构造和重定向所需的临时槽仍由调用方分配。
+
+`ILRuntimeCompiler.Tests/Caller/Call.cs` 中的 `LayoutCaller` 向 `LayoutTarget` 传递含引用的结构体、对象、long 和 ref int。目标方法含 TimeSpan 局部变量。`--cross` 先非递归预热调用方，检查目标尚未初始化及映射中的字节和引用复制项。执行后核对按引用返回值的别名关系，并逐项比较复制目标、长度和目标 Frame 的参数槽位。另由 `WarmLeft`、`WarmRight` 覆盖互递归。DLL 与现有 ILC 模板交叉加载验证的是运行时边界，离线分类由下方的编译器侧用例验证。
+
 ### 3.2 按实际依赖产出方法
+
+**编译器侧入口**　`AssemblyCompiler.Compile` 在同模块内联和方法表、虚表生成后调用 `TemplateSet.LowerMethods`。按内联后保留的指令和签名检查布局依赖。目标方法的局部变量不参与调用点判定。以下内容保存在 `MethodPatchInfo.Plan`，阶段 4 再切换文件读写。
+
+| 输入 | 可复用的 JIT 结果 | 实例绑定工作 |
+| --- | --- | --- |
+| 签名和指令均已确定 | `SpecializeRegisters` 和 `BindFrame` 生成的执行指令、槽位、调用映射、跳转表和异常区间 | 解析模块引用、按位置检查 CLR 重定向和待定虚分派 |
+| 寄存器类型已知，CLR 存储布局待定 | `RegisterPlan` 保存寄存器重命名、特化修改、槽位顺序、固定大小和可直接替换的字节偏移操作数 | 通过 IType 求动态槽大小，分别修正后续字节偏移与引用偏移，处理受布局影响的访问和调用 |
+| 泛型实参或元素类型尚未确定 | `TemplateRegisters` 保存单次写入的已知结果、特化指令、分支入口和待处理位置 | 代入实参，只在记录的位置处理类型、重命名及合流，展开时同步重定位 |
+
+模板按展开前的位置记录 CLR 候选和待定虚调用，已知分派只保存指令种类与槽位。签名固定时可复用目标参数槽。源槽形态固定且不包含运行域对象的映射可以共享复制目标和长度，在实例中分别填入变化的字节与引用来源。接口、委托、含运行域布局的值参数等仍由共享的 JIT 逻辑生成实例映射。删除 Push 时同步移动后续索引位置。
+
+`BindFrame` 在 `AsyncTemporaries.Mark` 后筛选候选位置，宿主注册由 `BindClrRedirections` 单独应用。封闭方法引用按模块文件索引复用，避免多维数组和异步构建器在各调用点重复创建目标。依赖实参的引用按实例解析。开放泛型不跨调用点内联，静态可决定的同模块内联沿用 JIT 的预算和限制。
+
+`OfflineTests.Run` 直接读取编译结果，核对 `Caller → Duration`、`Record` 的首字段与后续字段、按值复制、`Counter<T>.Add`、`Next`、`Identity<T>`、`Math.Abs` 与带 switch 的异常区间。测试在两个独立运行域中使用内存模板。现有文件仍按原有符号寄存器格式执行。`--check-inlining` 另将五个方法的离线最终指令种类、帧大小和槽位与 DLL JIT 对照。
 
 1. 在 `ILRuntime/CLR/AssemblyCompiler.Methods.cs` 的 BuildMethods 和 `JITCompiler.Templates.cs` 中追踪签名、局部、异常、调用点及指令依赖。将仅需解析身份的引用与会改变指令形态或布局的依赖分开。
 2. 拆分 FinishRegisters 中的类型特化、寄存器重命名、Frame 布局及指令生成。离线完成所有与泛型实参和动态 CLR 布局无关的步骤。JIT 保持从 DLL 生成相同最终格式的能力。
@@ -96,6 +114,10 @@
 6. 在产出最终执行体前完成同模块内联。对相同配置下可静态确定的调用逐项比较 JIT 和 ILC 的内联决策。检查展开后的字段访问、调用点、符号及 Frame。开放泛型或离线缺少必要布局信息时记录限制，禁止在加载最终体时重跑内联。
 
 ### 3.3 局部展开与地址修正
+
+**验证记录**　`OfflineTests.Run` 在两个运行域中绑定同一份 `Duration` 布局。默认域的 TimeSpan 占 4 字节和 1 个引用，注册 Binder 的域占 8 字节和 0 个引用，两次调用均返回 42。`Identity<T>` 分别传入 int、string、double，`Counter<int>` 和 `Counter<string>` 分别累加。`Measured` 验证四参数调用移除 Push 后的字节和引用来源，两个域共享目标数组。`Mix<T>` 验证分支两侧写入和合流，`InvokeVirtual` 验证模板使用固定虚表槽。
+
+`ExpandTemplate` 写出指令时同时记录分支位置和原始边界。文件索引跟随原指令，跳转和符号指向前缀开头，运行时异常区间的包含式结束地址按 `address[end + 1] - 1` 计算。`OfflineTests.CheckExpansion` 核对等长展开后的条件跳转、leave、switch、filter、文件索引和末端边界。`CheckSymbols` 在独立测试夹具中将空调用移到 try 开头，实际执行 switch 和异常路径，核对中间分支仍定位到 DebugFixture.cs 第 741 行。
 
 1. 调整 `RegisterVM/NeoTemplateBinder.cs`。以实例实参和 IType 缓存布局求值，只更新描述指定的位置。实例结果不可反向修改定义模板。移除对完整 FinishRegisters 的依赖。
 2. 展开时维护原指令边界至最终边界的对应关系，同时收集分支位置。完成后统一处理条件跳转、leave、switch、异常区间、filter 和符号。明确区间结束位置与指令地址的区别，核对现有 HandlerEnd、TryEnd 的转换。

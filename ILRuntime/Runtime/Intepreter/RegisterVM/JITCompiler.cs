@@ -605,15 +605,25 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             FinishRegisters(res, locVarRegStart, baseRegStart, totalRegCnt, ref frame, addr);
         }
 
-        void FinishRegisters(List<OpCodeR> res, short locVarRegStart, short baseRegStart,
-            int totalRegCnt, ref CompiledFrame frame, Dictionary<Instruction, int> addr, int?[] fileIndices = null)
-        {
 #if ENABLE_NEO_MODE
+        IType[] SpecializeRegisters(List<OpCodeR> res, short locVarRegStart, short baseRegStart,
+            int totalRegCnt, ref CompiledFrame frame)
+        {
             var initialTypes = BuildInitialRegisterTypes(locVarRegStart, totalRegCnt);
             int newTotalRegCnt;
             var registerTypes = Optimizer.TypeSpecializeAndRenameNeoRegisters(
                 res, locVarRegStart, baseRegStart, totalRegCnt, initialTypes, appdomain, method, ref frame, out newTotalRegCnt);
             frame.StackRegisterCount = Math.Max(newTotalRegCnt - baseRegStart, 0);
+            frame.CodeBody = res.ToArray();
+            return registerTypes;
+        }
+#endif
+
+        void FinishRegisters(List<OpCodeR> res, short locVarRegStart, short baseRegStart,
+            int totalRegCnt, ref CompiledFrame frame, Dictionary<Instruction, int> addr)
+        {
+#if ENABLE_NEO_MODE
+            var registerTypes = SpecializeRegisters(res, locVarRegStart, baseRegStart, totalRegCnt, ref frame);
 #endif
 #if OUTPUT_JIT_RESULT
             Console.WriteLine($"Final Results for {method}:");
@@ -624,12 +634,13 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
 
 #endif
-            frame.CodeBody = res.ToArray();
 #if !ENABLE_NEO_MODE
+            frame.CodeBody = res.ToArray();
             ObserveRegisters?.Invoke(method, (Array)frame.CodeBody.Clone());
 #endif
 #if ENABLE_NEO_MODE
-            BindFrame(ref frame, registerTypes, addr, fileIndices);
+            var candidates = BindFrame(ref frame, registerTypes, addr, null);
+            BindClrRedirections(frame.NeoExecuteBody, candidates, declaringType.ModuleIndices.Methods);
 #if OUTPUT_JIT_RESULT
             Console.WriteLine($"Neo Lowered Results for {method}:");
             for (int i = 0; i < frame.NeoExecuteBody.Length; i++)
@@ -777,11 +788,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             op.Operand3 = type.GetHashCode();
         }
 
-        void BindFrame(ref CompiledFrame frame, IType[] registerTypes, Dictionary<Instruction,int> addr, int?[] fileIndices)
+        int[] BindFrame(ref CompiledFrame frame, IType[] registerTypes, Dictionary<Instruction,int> addr,
+            int?[] fileIndices, RegisterPlan registers = null)
         {
             ObserveRegisters?.Invoke(method, (Array)frame.CodeBody.Clone());
-            AllocateLocalStackSpaces(ref frame, registerTypes);
-            PropagateByRefReferentOffsets(ref frame);
+            AllocateLocalStackSpaces(ref frame, registerTypes, registers);
+            PropagateByRefReferentOffsets(ref frame, registers?.Lower);
             // Keep frame.CodeBody in register-index form (used by inliner,
             // debugger, optimization passes when this method is later inlined).
             // ExecuteNeo runs against a lowered copy where Register1/2/3 hold
@@ -789,8 +801,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             frame.NeoExecuteBody = (OpCodeR[])frame.CodeBody.Clone();
             if (addr != null) BuildNeoExceptionHandlers(ref frame, addr);
             else if (frame.NeoExceptionHandlers != null) SetHandlerOffsets(ref frame, frame.NeoExceptionHandlers);
-            Optimizer.LowerNeoOffsets(ref frame, appdomain, method, method.ReturnType != appdomain.VoidType, fileIndices);
-            Async.AsyncTemporaries.Mark(method, ref frame);
+            var positions = registers == null ? null : new List<int>(registers.Lower.Length);
+            Optimizer.LowerNeoOffsets(ref frame, appdomain, method, method.ReturnType != appdomain.VoidType, fileIndices, registers, positions);
+            Async.AsyncTemporaries.Mark(method, ref frame, positions);
             // CodeBody exists only to feed Optimizer.InlineMethod when this method is later
             // considered as an inline callee. Methods above the inline threshold will never
             // qualify, so drop the pre-lowered copy to halve the JIT-time memory footprint.
@@ -801,8 +814,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             // Only the executable copy uses indices. Inlining and async analysis use tokens.
             var indices = declaringType.ModuleIndices;
             List<int> dependencies = null;
-            for (int pc = 0; pc < frame.NeoExecuteBody.Length; pc++)
+            List<int> candidates = null;
+            for (int n = 0; n < (positions?.Count ?? frame.NeoExecuteBody.Length); n++)
             {
+                int pc = positions == null ? n : positions[n];
                 ref var op = ref frame.NeoExecuteBody[pc];
                 var fileIndex = fileIndices?[pc];
                 switch (op.Code)
@@ -820,8 +835,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     case OpCodeREnum.Cpobj:
                         op.Operand = indices.AddType(appdomain.GetType(op.Operand), fileIndex);
                         break;
-                    case OpCodeREnum.EnterCatch:
                     case OpCodeREnum.Ldtoken when op.Operand == 1:
+                        if (appdomain.ComputingPrecompiledLayout) break;
+                        goto case OpCodeREnum.EnterCatch;
+                    case OpCodeREnum.EnterCatch:
                         op.Operand2 = indices.AddType(appdomain.GetType(op.Operand2), fileIndex);
                         break;
                     case OpCodeREnum.Ldtoken when op.Operand == 0:
@@ -882,19 +899,34 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             (dependencies ??= new List<int>()).Add(op.Operand2);
                         // Async result ownership is final only after AsyncTemporaries.Mark.
                         if ((op.Code == OpCodeREnum.Call || op.Code == OpCodeREnum.Callvirt_CLR) &&
-                            target is CLRMethod clr &&
-                            !clr.IsDelegateInvoke && clr.RedirectionNeo != null)
+                            target is CLRMethod clr && !clr.IsDelegateInvoke)
                         {
                             ref var map = ref frame.NeoCallParams[op.Operand];
                             if (map.ManagedArgumentCount == 0 && map.RedirectReceiverScratch.Size == 0 &&
                                 !map.TemporaryResult && !map.ForwardResult)
-                                op.Code = op.Code == OpCodeREnum.Call
-                                    ? OpCodeREnum.Call_CLR_Bound : OpCodeREnum.Callvirt_CLR_Bound;
+                                (candidates ??= new List<int>()).Add(pc);
                         }
                         break;
                 }
             }
             frame.NeoDependencies = dependencies == null ? Array.Empty<int>() : dependencies.ToArray();
+            return candidates == null ? Array.Empty<int>() : candidates.ToArray();
+        }
+
+        // Apply host registrations only to the instance's executable copy.
+        internal static void BindClrRedirections(OpCodeR[] body, int[] candidates, IMethod[] methods)
+        {
+            foreach (int pc in candidates)
+            {
+                ref var op = ref body[pc];
+                if (((CLRMethod)methods[op.Operand2]).RedirectionNeo == null) continue;
+                op.Code = op.Code switch
+                {
+                    OpCodeREnum.Call => OpCodeREnum.Call_CLR_Bound,
+                    OpCodeREnum.Callvirt_CLR => OpCodeREnum.Callvirt_CLR_Bound,
+                    _ => throw new InvalidProgramException()
+                };
+            }
         }
 
         void BuildNeoExceptionHandlers(ref CompiledFrame frame, Dictionary<Instruction, int> addr)
@@ -941,7 +973,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             frame.NeoExceptionHandlers = handlers;
         }
 
-        void AllocateLocalStackSpaces(ref CompiledFrame frame, IType[] registerTypes)
+        void AllocateLocalStackSpaces(ref CompiledFrame frame, IType[] registerTypes, RegisterPlan registers)
         {
             var body = def.Body;
             int varCnt = body.Variables.Count;
@@ -987,7 +1019,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 IType regType = (registerTypes != null && reg < registerTypes.Length) ? registerTypes[reg] : null;
                 if (regType != null)
                 {
-                    slot = AllocateSlotForType(regType, ref offset, ref refOffset);
+                    slot = registers == null || reg >= registers.Slots.Length ? AllocateSlotForType(regType, ref offset, ref refOffset)
+                        : registers.Allocate(reg, regType, ref offset, ref refOffset, appdomain);
                     if (!slot.IsRef && !regType.IsPrimitive && !regType.IsValueType)
                     {
                         localIsRef[reg] = true;
@@ -1039,12 +1072,13 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         //   Ldflda:        RefOffset of the receiver + field.ReferenceOffset
         //                  (encoded on the ldflda op at translate time)
         //   Ldsflda:       0 (static storage lives on ILType.StaticInstance heap)
-        void PropagateByRefReferentOffsets(ref CompiledFrame frame)
+        void PropagateByRefReferentOffsets(ref CompiledFrame frame, int[] work)
         {
             var body = frame.CodeBody;
             var locals = frame.LocalInfos;
-            for (int i = 0; i < body.Length; i++)
+            for (int n = 0; n < (work?.Length ?? body.Length); n++)
             {
+                int i = work == null ? n : work[n];
                 var op = body[i];
                 switch (op.Code)
                 {
@@ -1195,14 +1229,14 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             return slot;
         }
 
-        static int AlignNeoOffset(int offset, int alignment)
+        internal static int AlignNeoOffset(int offset, int alignment)
         {
             if (alignment < 1)
                 alignment = 1;
             return (offset + alignment - 1) & ~(alignment - 1);
         }
 
-        static int GetNeoNaturalAlignment(IType type, int slotSize)
+        internal static int GetNeoNaturalAlignment(IType type, int slotSize)
         {
             Type clrType = type.TypeForCLR;
             int alignment;
@@ -2167,40 +2201,52 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
         // Branches and protected regions refer to the original template. Keep conversions
         // inside the call's region and outside any branch to the following instruction.
-        static OpCodeR[] ExpandTemplate(OpCodeR[] code, Dictionary<int, List<OpCodeR>> before,
+        internal static OpCodeR[] ExpandTemplate(OpCodeR[] code, Dictionary<int, List<OpCodeR>> before,
             Dictionary<int, OpCodeR> after, HashSet<int> omitted, Dictionary<int, int[]> switches,
-            CLR.Method.ExceptionHandler[] handlers, ILMethod method
+            CLR.Method.ExceptionHandler[] handlers, out int[] boundaries
 #if ENABLE_NEO_MODE
             , ref int?[] fileIndices
 #endif
             )
         {
-            var result = new List<OpCodeR>(code.Length);
-            var address = new int[code.Length + 1];
-            for (int i = 0; i < code.Length; i++)
-            {
-                address[i] = result.Count;
-                if (omitted != null && omitted.Contains(i)) continue;
-                if (before != null && before.TryGetValue(i, out var prefix)) result.AddRange(prefix);
-                result.Add(code[i]);
-                if (after != null && after.TryGetValue(i, out var suffix)) result.Add(suffix);
-            }
-            address[code.Length] = result.Count;
-            method.SetSymbolAddresses(address);
-            var expanded = result.ToArray();
+            var branches = new List<int>();
+            int count = code.Length - (omitted?.Count ?? 0) + (after?.Count ?? 0);
+            if (before != null)
+                foreach (var prefix in before.Values) count = checked(count + prefix.Count);
+            var expanded = new OpCodeR[count];
 #if ENABLE_NEO_MODE
-            var expandedIndices = new int?[expanded.Length];
+            var expandedIndices = new int?[count];
+#endif
+            var address = new int[code.Length + 1];
+            int next = 0;
             for (int i = 0; i < code.Length; i++)
             {
+                address[i] = next;
                 if (omitted != null && omitted.Contains(i)) continue;
-                int pc = address[i];
-                if (before != null && before.TryGetValue(i, out var prefix)) pc += prefix.Count;
-                expandedIndices[pc] = fileIndices[i];
+                if (before != null && before.TryGetValue(i, out var prefix))
+                {
+                    prefix.CopyTo(expanded, next);
+                    next += prefix.Count;
+                }
+                var kind = code[i].Code;
+                if (Optimizer.IsBranching(kind) || Optimizer.IsIntermediateBranching(kind) ||
+                    kind == OpCodeREnum.Leave || kind == OpCodeREnum.Leave_S || kind == OpCodeREnum.Switch)
+                    branches.Add(next);
+#if ENABLE_NEO_MODE
+                expandedIndices[next] = fileIndices[i];
+#endif
+                expanded[next++] = code[i];
+                if (after != null && after.TryGetValue(i, out var suffix)) expanded[next++] = suffix;
             }
+            if (next != count) throw new InvalidProgramException("Overlapping template edits");
+            address[code.Length] = next;
+            boundaries = address;
+#if ENABLE_NEO_MODE
             fileIndices = expandedIndices;
 #endif
-            foreach (ref var op in expanded.AsSpan())
+            foreach (int pc in branches)
             {
+                ref var op = ref expanded[pc];
                 if (Optimizer.IsBranching(op.Code) || op.Code == OpCodeREnum.Leave || op.Code == OpCodeREnum.Leave_S)
                     op.Operand = address[op.Operand];
                 else if (op.Code == OpCodeREnum.Switch)
@@ -2209,6 +2255,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     op.Operand4 = address[op.Operand4];
             }
             if (handlers == null) return expanded;
+            // Runtime ends are inclusive. Map the boundary after the last instruction,
+            // including its suffix, then convert back to an instruction address.
             foreach (var handler in handlers)
             {
                 handler.TryStart = address[handler.TryStart];

@@ -23,7 +23,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
     {
         // Only these entries have a single, known incoming register map. A switch
         // or a second edge makes the target a join, not a branch-local block.
-        static int[] FindNeoBranchEntries(List<OpCodeR> body, Dictionary<int, int[]> switches)
+        internal static int[] FindNeoBranchEntries(IList<OpCodeR> body, Dictionary<int, int[]> switches)
         {
             int[] targets = null;
             int[] sources = null;
@@ -76,7 +76,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         //
         // Returns: IType[] of length newTotalRegCnt, entry per (possibly-renamed) register.
         internal static IType[] TypeSpecializeAndRenameNeoRegisters(
-            List<OpCodeR> body,
+            IList<OpCodeR> body,
             short paramRegEnd,
             short localRegEnd,
             int totalRegCnt,
@@ -84,8 +84,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             Enviorment.AppDomain appdomain,
             CLR.Method.ILMethod method,
             ref CompiledFrame frame,
-            out int newTotalRegCnt)
+            out int newTotalRegCnt, TemplateRegisters schedule = null)
         {
+            // The DLL path visits the complete body. A definition supplies only the
+            // operations that can change types, aliases or incoming branch state.
+            schedule?.Initialize(initialTypes, appdomain);
             short[] renameMap = new short[totalRegCnt];
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
             bool trackInline = frame.Symbols != null && frame.Symbols.Count > 0 ||
@@ -98,18 +101,22 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             // A forward branch can skip a block that reuses an evaluation slot
             // (e.g. receiver?.Count ?? 0). Keep the incoming values separate from
             // the last allocated destinations so both arms can write the same result.
-            var branchEntries = totalRegCnt > localRegEnd ? FindNeoBranchEntries(body, frame.SwitchTargets) : null;
+            var branchEntries = schedule != null ? schedule.BranchEntries :
+                totalRegCnt > localRegEnd ? FindNeoBranchEntries(body, frame.SwitchTargets) : null;
             Dictionary<int, short[]> incoming = null;
             short[] destinations = null;
             List<(int Target, short[] Slots)> joins = null;
 
-            for (int i = 0; i < body.Count; i++)
+            var work = schedule?.Work;
+            int count = work == null ? body.Count : work.Length;
+            for (int n = 0; n < count; n++)
             {
+                int i = work == null ? n : work[n];
                 OpCodeR op = body[i];
                 if (joins != null)
                 {
                     for (int j = joins.Count - 1; j >= 0; j--)
-                        if (joins[j].Target == i) joins.RemoveAt(j);
+                        if (joins[j].Target <= i) joins.RemoveAt(j);
                 }
                 if (incoming != null && incoming.TryGetValue(i, out var entry))
                 {
@@ -191,7 +198,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     }
                 }
 
-                bool hasResult = BindSlotType(ref op, currentTypes, appdomain, initializesLocal, out var resultType);
+                bool hasResult = schedule == null
+                    ? BindSlotType(ref op, currentTypes, appdomain, initializesLocal, out var resultType)
+                    : TemplateRegisters.Bind(ref op, schedule.Steps[i], currentTypes, appdomain, initializesLocal, out resultType);
                 if (hasResult && op.Register1 >= 0)
                 {
                     short dstOrig = op.Register1;

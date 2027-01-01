@@ -139,6 +139,27 @@ if (args[0] == "--cross")
             Check(owner.TypeForCLR == typeof(System.Runtime.CompilerServices.StrongBox<int>) &&
                 owner.GetField(id).Name == "Value", "ILC field slot");
         }
+        var layoutCaller = (ILRuntime.CLR.Method.ILMethod)call.GetMethod("LayoutCaller", 1);
+        var layoutTarget = (ILRuntime.CLR.Method.ILMethod)call.GetMethod("LayoutTarget", 4);
+        layoutCaller.Prewarm(false);
+        Check(!layoutTarget.IsRegisterBodyReady, "Parameter mapping initialized the target's TimeSpan local");
+        object Field(object value, string name) => value.GetType().GetField(name).GetValue(value);
+        var map = ((Array)Field(Frame(layoutCaller), "NeoCallParams")).Cast<object>().Single();
+        Check(((Array)Field(map, "ValueArguments")).Length == 1 &&
+            ((ushort[])Field(map, "RefDst")).SequenceEqual(new ushort[] { 1 }) &&
+            ((ushort[])Field(map, "PrimitiveSize")).TakeLast(2).SequenceEqual(new ushort[] { 8, 8 }),
+            "Expected a rooted struct, an object, a long and a managed pointer");
+        Check((int)runtime.Invoke("Example.Call", "LayoutCaller", null, 39) == 42,
+            "Byref return must alias the caller's argument");
+        var targetFrame = Frame(layoutTarget);
+        var slots = ((Array)Field(targetFrame, "ParamInfos")).Cast<object>().ToArray();
+        var byteSlots = slots.Where(slot => (int)Field(slot, "Size") > 0).ToArray();
+        Check((bool)Field(targetFrame, "ReturnsByRef") && (bool)Field(slots[3], "IsRef") &&
+            ((ushort[])Field(map, "PrimitiveDst")).Select(x => (int)x)
+                .SequenceEqual(byteSlots.Select(slot => (int)Field(slot, "Offset"))) &&
+            ((ushort[])Field(map, "PrimitiveSize")).Select(x => (int)x)
+                .SequenceEqual(byteSlots.Select(slot => (int)Field(slot, "Size"))),
+            "Caller copy ranges must match the target's parameter slots");
         var root = (ILRuntime.CLR.Method.ILMethod)call.GetMethod("WarmRoot", 1);
         var left = (ILRuntime.CLR.Method.ILMethod)call.GetMethod("WarmLeft", 1);
         var right = (ILRuntime.CLR.Method.ILMethod)call.GetMethod("WarmRight", 1);
@@ -409,6 +430,9 @@ if (args.Length == 4 && args[3] == "--roundtrip")
     return;
 }
 var child = assembly.Types.Single(t => t.Name == "Child");
+#if ENABLE_NEO_MODE && !ILRUNTIME_HARDENED
+OfflineTests.Run(args[0]);
+#endif
 Check(bytes[7] == 2, "Expected compact ILRN");
 int Section(int index) => BitConverter.ToInt32(bytes, 20 + index * 20);
 void Reject(int offset, byte value)
