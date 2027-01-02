@@ -139,6 +139,7 @@ namespace ILRuntime.Runtime.Enviorment
         internal bool SuppressStaticConstructor { get; set; }
 #if ENABLE_NEO_MODE
         internal bool ComputingPrecompiledLayout { get; set; }
+        internal Metadata.OfflineFrame OfflineFrame;
         internal HashSet<Type> PrecompiledBinderTypes { get; set; }
 #endif
 

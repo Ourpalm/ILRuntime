@@ -26,10 +26,64 @@ namespace ILRuntime
             sources = new Dictionary<MethodDefinition, List<RegisterVMSymbol>>();
         }
 
+#if ENABLE_NEO_MODE
+        readonly Stream input;
+        readonly long recordStart, sectionStart;
+        readonly int sectionLength;
+        readonly string[] names;
+
+        internal EmbeddedSymbols(BinaryReader r, int length, PrecompiledAssembly assembly)
+        {
+            input = r.BaseStream;
+            sectionStart = input.Position;
+            sectionLength = length;
+            long end = checked(input.Position + length);
+            if (end > input.Length) throw new EndOfStreamException();
+            names = new string[Count(r)];
+            for (int i = 0; i < names.Length; i++) names[i] = r.ReadString();
+            entries = new Entry[assembly.Types.Sum(t => t.Methods.Length)];
+            int id = 0, source = 0, registers = 0;
+            foreach (var type in assembly.Types)
+            foreach (var method in type.Methods)
+            {
+                ref var entry = ref entries[id++];
+                if (method.BodyLength == 0) continue;
+                entry.Source = source;
+                entry.SourceSize = Get(r);
+                entry.Registers = registers;
+                entry.RegisterSize = Get(r);
+                if (entry.SourceSize < 2 || entry.RegisterSize < 2) throw new InvalidDataException();
+                source = checked(source + entry.SourceSize);
+                registers = checked(registers + entry.RegisterSize);
+            }
+            recordStart = input.Position;
+            if (recordStart + source + registers != end) throw new InvalidDataException();
+            for (int i = 0; i < entries.Length; i++) entries[i].Registers += source;
+            input.Position = end;
+        }
+#else
         internal EmbeddedSymbols(byte[] data, PrecompiledAssembly assembly)
         {
             Data = data;
             BuildIndex(assembly);
+        }
+
+#endif
+        internal void WriteTo(BinaryWriter writer)
+        {
+#if ENABLE_NEO_MODE
+            if (input != null)
+            {
+                lock (input)
+                {
+                    input.Position = sectionStart;
+                    using var section = new SectionStream(input, sectionLength);
+                    section.CopyTo(writer.BaseStream);
+                }
+                return;
+            }
+#endif
+            writer.Write(Data);
         }
 
         internal int SlotCount(MethodDefinition method) => slots[method];
@@ -74,6 +128,10 @@ namespace ILRuntime
                 if (!names.TryGetValue(s, out int i)) names.Add(s, i = names.Count);
                 return i;
             }
+#if ENABLE_NEO_MODE
+            var sizes = new Entry[methods.Length];
+            int previousEnd = 0;
+#endif
             var positions = new Dictionary<Instruction, (int Method, int Point)>();
             using var records = new MemoryStream();
             using var w = new BinaryWriter(records);
@@ -121,6 +179,10 @@ namespace ILRuntime
                     Put(w, scope.Variables.Count);
                     foreach (var v in scope.Variables) { Put(w, v.Index); Put(w, Name(v.Name)); }
                 }
+#if ENABLE_NEO_MODE
+                sizes[id].SourceSize = checked((int)records.Position - previousEnd);
+                previousEnd = (int)records.Position;
+#endif
             }
             if (assembly.Mode != 0)
             for (int id = 0; id < methods.Length; id++)
@@ -165,36 +227,87 @@ namespace ILRuntime
                     last = run.Pc;
                     lastPoint = run.Point;
                 }
+#if ENABLE_NEO_MODE
+                sizes[id].RegisterSize = checked((int)records.Position - previousEnd);
+                previousEnd = (int)records.Position;
+#endif
             }
             using var stream = new MemoryStream();
             using var header = new BinaryWriter(stream);
             Put(header, names.Count);
             foreach (var pair in names.OrderBy(x => x.Value)) header.Write(pair.Key);
+#if ENABLE_NEO_MODE
+            foreach (var size in sizes)
+                if (size.SourceSize != 0) { Put(header, size.SourceSize); Put(header, size.RegisterSize); }
+#endif
             records.WriteTo(stream);
             Data = stream.ToArray();
             sources.Clear();
             slots.Clear();
         }
 
-        // The section is sequential. Index record boundaries and validate references
-        // without creating Cecil objects or decoding the shared strings.
         struct Entry
         {
             internal int Source, Registers;
+#if ENABLE_NEO_MODE
+            internal int SourceSize, RegisterSize;
+#endif
         }
 
         Entry[] entries;
+#if !ENABLE_NEO_MODE
         int[] names;
+#endif
         Dictionary<int, Document> documents;
 
         static int Id(MethodDefinition method) => checked((int)method.MetadataToken.RID - 1);
 
+#if ENABLE_NEO_MODE
+        sealed class RecordReader : BinaryReader
+        {
+            readonly byte[] buffer;
+            internal RecordReader(byte[] buffer, int length) : base(new MemoryStream(buffer, 0, length, false))
+                => this.buffer = buffer;
+            protected override void Dispose(bool disposing)
+            {
+                base.Dispose(disposing);
+                if (disposing) System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
+
+        BinaryReader Open(Entry entry, bool source)
+        {
+            int length = source ? entry.SourceSize : entry.RegisterSize;
+            var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(length);
+            try
+            {
+                lock (input)
+                {
+                    input.Position = recordStart + (source ? entry.Source : entry.Registers);
+                    for (int offset = 0; offset < length;)
+                    {
+                        int n = input.Read(buffer, offset, length - offset);
+                        if (n == 0) throw new EndOfStreamException();
+                        offset += n;
+                    }
+                }
+                return new RecordReader(buffer, length);
+            }
+            catch
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+                throw;
+            }
+        }
+#else
+        BinaryReader Open(Entry entry, bool source) => Open(source ? entry.Source : entry.Registers);
         BinaryReader Open(int offset)
         {
             var stream = new MemoryStream(Data, false) { Position = offset };
             return new BinaryReader(stream);
         }
 
+#endif
         static int Count(BinaryReader r)
         {
             int n = Get(r);
@@ -209,6 +322,9 @@ namespace ILRuntime
             return n;
         }
 
+#if ENABLE_NEO_MODE
+        string ReadName(BinaryReader reader, int id) => names[id];
+#else
         string ReadName(BinaryReader reader, int id)
         {
             long position = reader.BaseStream.Position;
@@ -278,6 +394,7 @@ namespace ILRuntime
             if (r.BaseStream.Position != Data.Length) throw new InvalidDataException();
         }
 
+#endif
         int ReadSource(BinaryReader r, MethodMetadata method, MethodDefinition definition)
         {
             int count = Count(r);
@@ -344,43 +461,62 @@ namespace ILRuntime
             {
                 var definition = method.Definition;
                 if (!definition.HasBody || definition.Body.Instructions.Count != 0) return;
-                using var reader = Open(entries[Id(definition)].Source);
+                using var reader = Open(entries[Id(definition)], true);
                 ReadSource(reader, method.Template.Info, definition);
+#if ENABLE_NEO_MODE
+                if (reader.BaseStream.Position != reader.BaseStream.Length) throw new InvalidDataException();
+#endif
             }
         }
 
         internal bool HasInline(MethodDefinition definition)
         {
+#if ENABLE_NEO_MODE
+            var entry = entries[Id(definition)];
+            if (entry.RegisterSize == 0) return false;
+            using var reader = Open(entry, false);
+            return Get(reader) != 0;
+#else
             int offset = entries[Id(definition)].Registers;
             return offset != 0 && Data[offset] != 0;
+#endif
         }
 
         internal Dictionary<int, RegisterVMSymbol> Bind(ILMethod root, int[] address)
         {
             var definition = root.Definition;
             EnsureSource(root);
-            using var r = Open(entries[Id(definition)].Registers);
-            var frames = new RegisterVMSymbol[Get(r) + 1];
+            using var r = Open(entries[Id(definition)], false);
+            var frames = new RegisterVMSymbol[Count(r) + 1];
             frames[0].Method = root;
             for (int i = 1; i < frames.Length; i++)
             {
-                var caller = frames[Get(r)];
+                var caller = frames[Index(r, i)];
                 caller.Instruction = caller.Method.Definition.Body.Instructions[Get(r)];
-                var target = Definitions[Get(r)];
+                var target = Definitions[Index(r, Definitions.Count)];
                 frames[i].Method = (ILMethod)root.AppDomain.GetMethod(target, (CLR.TypeSystem.ILType)root.DeclearingType, root, out _);
                 frames[i].Method.EnsureSource();
-                frames[i].ParentSymbol = new RegisterVMSymbolLink { Value = caller, BaseRegisterIndex = Get(r) };
+                int start = Get(r);
+                if (start + (long)target.Parameters.Count + (target.HasThis ? 1 : 0) + target.Body.Variables.Count >
+                    root.Template.Info.RegisterCount) throw new InvalidDataException();
+                frames[i].ParentSymbol = new RegisterVMSymbolLink { Value = caller, BaseRegisterIndex = start };
             }
             var symbols = new Dictionary<int, RegisterVMSymbol>();
             int runs = Get(r);
             if (runs == 0) return symbols;
+#if ENABLE_NEO_MODE
+            int length = root.Template.Info.SymbolLength;
+#else
             int length = root.Template.Info.CodeBodyRegister.Length;
+#endif
             int pc = Get(r), point = 0;
             for (int i = 0; i < runs; i++)
             {
                 var symbol = frames[frames.Length == 1 ? 0 : Get(r)];
                 point += Signed(Get(r));
                 int end = i + 1 < runs ? pc + Get(r) : length;
+                if (pc < 0 || end <= pc || end > length || (uint)point >= symbol.Method.Definition.Body.Instructions.Count)
+                    throw new InvalidDataException();
                 int first = address == null ? pc : address[pc];
                 int last = address == null ? end : address[end];
                 for (int j = first; j < last; j++)
@@ -391,6 +527,9 @@ namespace ILRuntime
                 }
                 pc = end;
             }
+#if ENABLE_NEO_MODE
+            if (r.BaseStream.Position != r.BaseStream.Length) throw new InvalidDataException();
+#endif
             return symbols;
         }
     }

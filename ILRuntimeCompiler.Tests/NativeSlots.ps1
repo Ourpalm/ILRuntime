@@ -5,6 +5,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot)
+. "$PSScriptRoot/TestBinders.ps1"
 try {
     $work = Join-Path $PSScriptRoot 'bin/NativeSlots'
     New-Item -ItemType Directory -Path $work -Force | Out-Null
@@ -24,7 +25,7 @@ try {
         if ($LASTEXITCODE -or !($info -match "^\s*[^:]+:\s+$arch\s*$")) {
             throw "Expected a $arch host at $runner"
         }
-        & $runner $compiler "$cases/TestCases.dll" -r $cases -o "$work/$arch.ilc"
+        & $runner $compiler "$cases/TestCases.dll" -r $cases --binder $testBinders -o "$work/$arch.ilc"
         if ($LASTEXITCODE) { throw "Compilation failed for $arch" }
     }
     $baseline = $null

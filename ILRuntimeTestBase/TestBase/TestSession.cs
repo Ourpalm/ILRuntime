@@ -70,11 +70,8 @@ namespace ILRuntimeTest.TestBase
                     _app.AddReferenceAssembly(System.Reflection.Assembly.Load("LitJson"));
                     _app.AddReferenceAssembly(typeof(HotfixClass).Assembly);
                     var key = Environment.GetEnvironmentVariable("ILRUNTIME_TEST_METADATA_KEY");
-                    using (fs)
-                    {
-                        if (key != null) _app.SetAssemblyMetadataKey(File.ReadAllBytes(key));
-                        _app.LoadAssembly(fs, precompiledAsm: true);
-                    }
+                    if (key != null) _app.SetAssemblyMetadataKey(File.ReadAllBytes(key));
+                    _app.LoadAssembly(fs, precompiledAsm: true);
                 }
                 else
                 {
@@ -153,9 +150,9 @@ namespace ILRuntimeTest.TestBase
 
         public void Dispose()
         {
+            _app?.Dispose();
             fs?.Close();
             fs2?.Close();
-            _app?.Dispose();
             _app = null;
             _testUnitList.Clear();
         }

@@ -65,6 +65,16 @@ namespace ILRuntime
 
         void Validate()
         {
+#if ENABLE_NEO_MODE
+            if (Bodies != null && JumpTables.Length != 0)
+            {
+                int maxLength = 0;
+                foreach (var type in Types)
+                foreach (var method in type.Methods)
+                    maxLength = Math.Max(maxLength, method.SymbolLength);
+                for (int i = 0; i < JumpTables.Length; i++) ValidateSwitch(i, maxLength);
+            }
+#endif
             foreach (var type in Types)
             {
                 if (HasDefinitionMetadata && type.Layout != null)
@@ -122,82 +132,90 @@ namespace ILRuntime
 #else
                         throw new InvalidDataException();
 #endif
-                    int n = m.IsRegisterVM ? m.CodeBodyRegister.Length : m.CodeBody.Length;
-                    if (m.IsRegisterVM)
-                    {
-                        if (m.RegisterCount < m.Parameters.Length + m.LocalVariables.Length + (m.IsStatic ? 0 : 1) ||
-                            m.Relocations.Length != n)
-#if DEBUG
-                            throw new InvalidDataException("Invalid template frame");
-#else
-                            throw new InvalidDataException();
-#endif
-                        for (int i = 0; i < n; i++) ValidateOp(m, i);
-                    }
-                    else foreach (var op in m.CodeBody) ValidateOp(op, n);
-                    foreach (var e in m.ExceptionHandlers)
-                    {
-                        if (m.IsRegisterVM)
-                        {
 #if ENABLE_NEO_MODE
-                            var kind = (Mono.Cecil.Cil.ExceptionHandlerType)e.HandlerType;
-                            bool caught = kind == Mono.Cecil.Cil.ExceptionHandlerType.Catch;
-                            bool filter = kind == Mono.Cecil.Cil.ExceptionHandlerType.Filter;
-                            if (!caught && !filter && kind != Mono.Cecil.Cil.ExceptionHandlerType.Finally &&
-                                kind != Mono.Cecil.Cil.ExceptionHandlerType.Fault)
-#if DEBUG
-                                throw new InvalidDataException("Unknown Neo handler");
-#else
-                                throw new InvalidDataException();
+                    if (UsesMetadataPools && m.CodeBodyRegister == null) continue;
 #endif
-                            if (filter && (e.FilterStart < e.TryEnd || e.FilterStart >= e.HandlerStart))
-#if DEBUG
-                                throw new InvalidDataException("Invalid filter interval");
-#else
-                                throw new InvalidDataException();
-#endif
-#else
-                            if (e.HandlerType > (byte)CLR.Method.ExceptionHandlerType.Fault)
-#if DEBUG
-                                throw new InvalidDataException("Unknown Legacy handler");
-#else
-                                throw new InvalidDataException();
-#endif
-                            bool caught = e.HandlerType == (byte)CLR.Method.ExceptionHandlerType.Catch;
-#endif
-                            if (caught != (e.CatchTypeIndex != -1) || e.TryStart >= e.TryEnd || e.HandlerStart >= e.HandlerEnd)
-#if DEBUG
-                                throw new InvalidDataException("Invalid register exception region");
-#else
-                                throw new InvalidDataException();
-#endif
-                        }
-#if DEBUG
-                        if (e.CatchTypeIndex != -1) Index(e.CatchTypeIndex, TypeReferences.Length, "catch");
-                        Index(e.TryStart, n, "try start");
-                        Index(e.HandlerStart, n, "handler start");
-#else
-                        if (e.CatchTypeIndex != -1) Index(e.CatchTypeIndex, TypeReferences.Length);
-                        Index(e.TryStart, n);
-                        Index(e.HandlerStart, n);
-#endif
-                        if (e.TryEnd < e.TryStart || e.HandlerEnd < e.HandlerStart ||
-                            e.TryEnd > n || e.HandlerEnd > n || (!m.IsRegisterVM && (e.TryEnd == n || e.HandlerEnd == n)))
-#if DEBUG
-                            throw new InvalidDataException("Invalid ILRN exception region");
-#else
-                            throw new InvalidDataException();
-#endif
-#if ENABLE_NEO_MODE
-                        if (e.HandlerType == (byte)Mono.Cecil.Cil.ExceptionHandlerType.Filter)
-#if DEBUG
-                            Index(e.FilterStart, n, "filter");
-#else
-                            Index(e.FilterStart, n);
-#endif
-#endif
-                    }
+                    ValidateBody(m);
                 }
+            }
+        }
+
+        internal void ValidateBody(MethodMetadata m)
+        {
+            int n = m.IsRegisterVM ? m.CodeBodyRegister.Length : m.CodeBody.Length;
+            if (m.IsRegisterVM)
+            {
+                if (m.RegisterCount < m.Parameters.Length + m.LocalVariables.Length + (m.IsStatic ? 0 : 1) ||
+                    m.Relocations.Length != n)
+#if DEBUG
+                    throw new InvalidDataException("Invalid template frame");
+#else
+                    throw new InvalidDataException();
+#endif
+                for (int i = 0; i < n; i++) ValidateOp(m, i);
+            }
+            else foreach (var op in m.CodeBody) ValidateOp(op, n);
+            foreach (var e in m.ExceptionHandlers)
+            {
+                if (m.IsRegisterVM)
+                {
+#if ENABLE_NEO_MODE
+                    var kind = (Mono.Cecil.Cil.ExceptionHandlerType)e.HandlerType;
+                    bool caught = kind == Mono.Cecil.Cil.ExceptionHandlerType.Catch;
+                    bool filter = kind == Mono.Cecil.Cil.ExceptionHandlerType.Filter;
+                    if (!caught && !filter && kind != Mono.Cecil.Cil.ExceptionHandlerType.Finally &&
+                        kind != Mono.Cecil.Cil.ExceptionHandlerType.Fault)
+#if DEBUG
+                        throw new InvalidDataException("Unknown Neo handler");
+#else
+                        throw new InvalidDataException();
+#endif
+                    if (filter && (e.FilterStart < e.TryEnd || e.FilterStart >= e.HandlerStart))
+#if DEBUG
+                        throw new InvalidDataException("Invalid filter interval");
+#else
+                        throw new InvalidDataException();
+#endif
+#else
+                    if (e.HandlerType > (byte)CLR.Method.ExceptionHandlerType.Fault)
+#if DEBUG
+                        throw new InvalidDataException("Unknown Legacy handler");
+#else
+                        throw new InvalidDataException();
+#endif
+                    bool caught = e.HandlerType == (byte)CLR.Method.ExceptionHandlerType.Catch;
+#endif
+                    if (caught != (e.CatchTypeIndex != -1) || e.TryStart >= e.TryEnd || e.HandlerStart >= e.HandlerEnd)
+#if DEBUG
+                        throw new InvalidDataException("Invalid register exception region");
+#else
+                        throw new InvalidDataException();
+#endif
+                }
+#if DEBUG
+                if (e.CatchTypeIndex != -1) Index(e.CatchTypeIndex, TypeReferences.Length, "catch");
+                Index(e.TryStart, n, "try start");
+                Index(e.HandlerStart, n, "handler start");
+#else
+                if (e.CatchTypeIndex != -1) Index(e.CatchTypeIndex, TypeReferences.Length);
+                Index(e.TryStart, n);
+                Index(e.HandlerStart, n);
+#endif
+                if (e.TryEnd < e.TryStart || e.HandlerEnd < e.HandlerStart ||
+                    e.TryEnd > n || e.HandlerEnd > n || (!m.IsRegisterVM && (e.TryEnd == n || e.HandlerEnd == n)))
+#if DEBUG
+                    throw new InvalidDataException("Invalid ILRN exception region");
+#else
+                    throw new InvalidDataException();
+#endif
+#if ENABLE_NEO_MODE
+                if (e.HandlerType == (byte)Mono.Cecil.Cil.ExceptionHandlerType.Filter)
+#if DEBUG
+                    Index(e.FilterStart, n, "filter");
+#else
+                    Index(e.FilterStart, n);
+#endif
+#endif
             }
         }
 

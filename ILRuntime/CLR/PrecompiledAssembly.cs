@@ -145,6 +145,9 @@ namespace ILRuntime
             int count = (int)Section.Patch + (patch != null || DebugSymbols != null ? 1 : 0);
             using var data = new MemoryStream();
             using BinaryWriter w = UsesMetadataPools ? new PooledMetadataWriter(data, protection, opcodeIds) : new MetadataWriter(data, protection);
+#if ENABLE_NEO_MODE
+            if (w is PooledMetadataWriter directory) directory.Bodies = Bodies;
+#endif
             w.Write(Magic);
             w.Write(Version);
             w.Write(Mode);
@@ -205,7 +208,7 @@ namespace ILRuntime
                 }
             });
             Emit(Section.Instructions, () => code.WriteTo(data));
-            if (DebugSymbols != null) Emit(Section.Symbols, () => w.Write(DebugSymbols.Data));
+            if (DebugSymbols != null) Emit(Section.Symbols, () => DebugSymbols.WriteTo(w));
             if (patch != null)
                 Emit(Section.Patch, () =>
                 {
@@ -242,15 +245,15 @@ namespace ILRuntime
         {
             if (metadataKey == null) return Parse(input, null);
             var protection = IlcProtection.Create(metadataKey);
-            using var verified = protection.Verify(input);
-            using var reader = new BinaryReader(verified);
-            var result = Parse(reader, protection);
-            if (verified.Position != verified.Length)
+            long end = protection.Verify(input);
+            var result = Parse(input, protection);
+            if (input.BaseStream.Position != end)
 #if DEBUG
                 throw new InvalidDataException("Trailing ILRN data");
 #else
                 throw new InvalidDataException();
 #endif
+            input.BaseStream.Position = end + IlcProtection.TagSize;
             return result;
         }
 
@@ -355,42 +358,33 @@ namespace ILRuntime
                 lengths[i] = length;
                 offset = checked(offset + length);
             }
-            ArraySegment<byte> ReadSection(Section kind)
+            BinaryReader Open(Section kind, bool buffer = false)
             {
                 int length = lengths[(int)kind];
                 if (input.BaseStream.CanSeek && length > input.BaseStream.Length - input.BaseStream.Position)
                     throw new EndOfStreamException();
-                ArraySegment<byte> section;
-                if (Descriptor(kind, protection != null) == 1)
+                var bounded = Descriptor(kind, protection != null) == 1
+                    ? protection.DecryptSection(input.BaseStream, length, decodedLengths[(int)kind])
+                    : new SectionStream(input.BaseStream, length);
+                Stream section = bounded;
+                // Legacy reads method headers and instructions in lockstep.
+                if (buffer)
                 {
-                    // Protected input is the in-memory image returned by Verify.
-                    var image = (MemoryStream)input.BaseStream;
-                    section = protection.DecryptSection(image.GetBuffer(), checked((int)image.Position), length);
-                    image.Position += length;
+                    using (bounded)
+                    {
+                        var bytes = new byte[decodedLengths[(int)kind]];
+                        bounded.Read(bytes, 0, bytes.Length);
+                        bounded.Finish();
+                        section = new MemoryStream(bytes, false);
+                    }
                 }
-                else
-                {
-                    section = new ArraySegment<byte>(input.ReadBytes(length));
-                    if (section.Count != length) throw new EndOfStreamException();
-                }
-                if (section.Count != decodedLengths[(int)kind])
-#if DEBUG
-                    throw new InvalidDataException("Invalid decoded length");
-#else
-                    throw new InvalidDataException();
-#endif
-                return section;
-            }
-            BinaryReader Open(Section kind)
-            {
-                var bytes = ReadSection(kind);
-                var section = new MemoryStream(bytes.Array, bytes.Offset, bytes.Count, false);
                 return pools != null && kind != Section.Instructions
                     ? new PooledMetadataReader(section, pools, protection) : new MetadataReader(section, protection);
             }
             void Finish(BinaryReader reader)
             {
-                if (reader.BaseStream.Position != reader.BaseStream.Length)
+                if (reader.BaseStream is SectionStream section) section.Finish();
+                else if (reader.BaseStream.Position != reader.BaseStream.Length)
 #if DEBUG
                     throw new InvalidDataException("Unexpected ILRN section data");
 #else
@@ -428,9 +422,14 @@ namespace ILRuntime
                 result.literals = protection;
             }
             result.JumpTables = Read(Section.Branches, r => ReadTable(r, x => ReadTable(x, y => y.ReadInt32())));
-            using var defs = Open(Section.Definitions);
-            using var code = Open(Section.Instructions);
-            result.Types = ReadTable(defs, r => TypeMetadata.FromStream(r, code));
+#if ENABLE_NEO_MODE
+            bool deferred = pools != null;
+#else
+            const bool deferred = false;
+#endif
+            using var defs = Open(Section.Definitions, !deferred);
+            using var code = deferred ? null : Open(Section.Instructions);
+            result.Types = ReadTable(defs, r => TypeMetadata.FromStream(r, deferred ? defs : code));
             if (pools != null || (!patch && defs.BaseStream.Position != defs.BaseStream.Length))
             {
                 result.HasDefinitionMetadata = true;
@@ -447,11 +446,35 @@ namespace ILRuntime
                 else result.declarations = defs.ReadBytes(Count(defs));
             }
             Finish(defs);
-            Finish(code);
+#if ENABLE_NEO_MODE
+            if (deferred)
+            {
+                int next = 0;
+                foreach (var type in result.Types)
+                foreach (var method in type.Methods)
+                {
+                    if (method.BodyLength == 0) continue;
+                    if (method.BodyOffset != next) throw new InvalidDataException();
+                    next = checked(next + method.BodyLength);
+                }
+                if (next != lengths[(int)Section.Instructions]) throw new InvalidDataException();
+                using var section = Open(Section.Instructions);
+                result.Bodies = new byte[next];
+                if (section.Read(result.Bodies, 0, next) != next) throw new EndOfStreamException();
+                Finish(section);
+            }
+            else
+#endif
+                Finish(code);
             if (debug)
             {
                 // Symbols are only permitted in plain assemblies.
-                result.DebugSymbols = new EmbeddedSymbols(ReadSection(Section.Symbols).Array, result);
+                int length = lengths[(int)Section.Symbols];
+#if ENABLE_NEO_MODE
+                result.DebugSymbols = new EmbeddedSymbols(input, length, result);
+#else
+                result.DebugSymbols = new EmbeddedSymbols(input.ReadBytes(length), result);
+#endif
             }
             if (result is AssemblyPatchInfo info)
             {
@@ -477,7 +500,7 @@ namespace ILRuntime
                 Finish(extension);
             }
 #if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
-            // Lazy binding must not postpone malformed operand errors until first use.
+            // Validate the directory here and instructions within their bounded records on first use.
             result.Validate();
 #else
             if (!patch) result.CheckBindingIndices();

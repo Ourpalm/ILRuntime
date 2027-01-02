@@ -57,8 +57,12 @@ namespace ILRuntime
             return mac.ComputeHash(data, 0, length);
         }
 
-        internal MemoryStream Verify(BinaryReader input)
+        internal long Verify(BinaryReader input)
         {
+            var stream = input.BaseStream;
+            long start = stream.Position;
+            long end = stream.Length - TagSize;
+            if (end - start < 32) throw new EndOfStreamException();
             var prefix = input.ReadBytes(16);
             if (prefix.Length < 16) throw new EndOfStreamException();
             if (BinaryPrimitives.ReadUInt32LittleEndian(prefix) != 0x4e524c49 ||
@@ -68,21 +72,23 @@ namespace ILRuntime
 #else
                 throw new NotSupportedException();
 #endif
-            var buffer = new MemoryStream();
-            buffer.Write(prefix, 0, prefix.Length);
-            input.BaseStream.CopyTo(buffer);
-            int length = checked((int)buffer.Length) - TagSize;
-            if (length < 32) throw new EndOfStreamException();
-            var data = buffer.GetBuffer();
-            if (!CryptographicOperations.FixedTimeEquals(Authenticate(data, length), data.AsSpan(length, TagSize)))
+            using var mac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, authentication);
+            mac.AppendData(prefix);
+            var buffer = new byte[16384];
+            while (stream.Position < end)
+            {
+                int n = stream.Read(buffer, 0, (int)Math.Min(buffer.Length, end - stream.Position));
+                if (n == 0) throw new EndOfStreamException();
+                mac.AppendData(buffer, 0, n);
+            }
+            if (!CryptographicOperations.FixedTimeEquals(mac.GetHashAndReset(), input.ReadBytes(TagSize)))
 #if DEBUG
                 throw new CryptographicException("ILRN authentication failed");
 #else
                 throw new CryptographicException();
 #endif
-            buffer.SetLength(length);
-            buffer.Position = 0;
-            return buffer;
+            stream.Position = start;
+            return end;
         }
 
         static Aes Cipher(byte[] key)
@@ -110,14 +116,14 @@ namespace ILRuntime
         SpinLock decodeLock = new SpinLock(false);
         byte[] scratch = Array.Empty<byte>();
 
-        // Sections are read by the parser before the pool is published. Their readers
-        // can overlap, so each owns its output instead of retaining a section-sized scratch.
-        internal ArraySegment<byte> DecryptSection(byte[] input, int offset, int length)
+        internal SectionStream DecryptSection(Stream source, int length, int decoded)
         {
-            var output = new byte[length];
-            int size = Decode(input, offset, length, output);
-            CryptographicOperations.ZeroMemory(output.AsSpan(0, 16));
-            return new ArraySegment<byte>(output, 16, size);
+            using var aes = Cipher(encryption);
+            var section = new SectionStream(source, length);
+            var iv = new byte[16];
+            section.Read(iv, 0, iv.Length);
+            var crypto = new CryptoStream(section, aes.CreateDecryptor(encryption, iv), CryptoStreamMode.Read);
+            return new SectionStream(crypto, decoded, true);
         }
 
         int Decode(byte[] input, int offset, int length, byte[] output)
@@ -223,7 +229,10 @@ namespace ILRuntime
         internal ArraySegment<byte> OpenDeclarations(int index)
         {
             var record = records[index];
-            return DecryptSection(data, record.Offset, record.Length);
+            var bytes = new byte[record.Length];
+            int size = Decode(data, record.Offset, record.Length, bytes);
+            CryptographicOperations.ZeroMemory(bytes.AsSpan(0, 16));
+            return new ArraySegment<byte>(bytes, 16, size);
         }
 
         object Resolve(ref Record record, bool text)

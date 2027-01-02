@@ -54,12 +54,17 @@ static class OfflineTests
             Check(measured.Redirections.Length != 0, "Fixed CLR call");
             using var output = new MemoryStream();
             using (var writer = new BinaryWriter(output, System.Text.Encoding.UTF8, true)) assembly.WriteToStream(writer);
+            if (n == 0) CheckImage(output.ToArray());
             var domain = new ILRuntime.Runtime.Enviorment.AppDomain();
             try
             {
                 if (n == 1) domain.RegisterValueTypeBinder(typeof(TimeSpan), new DurationBinder());
                 output.Position = 0;
                 domain.LoadAssembly(output, precompiledAsm: true);
+                Check((int)domain.Invoke("Example.Child", "Select", null, 2) == 7, "Restored switch");
+                var restored = ((ILMethod)domain.GetType("Example.Child").GetMethod("Select", 1)).DiagnosticFrame;
+                Check(restored.NeoExceptionHandlers.Single().HandlerStart == select.NeoExceptionHandlers.Single().HandlerStart &&
+                    restored.SwitchTargets.Single().Value.SequenceEqual(select.SwitchTargets.Single().Value), "Restored exception or switch");
                 var data = domain.GetType("Example.Data");
                 var target = (ILMethod)data.GetMethod("Duration", 1);
                 Check((int)domain.Invoke("Example.Data", "Caller", null, 42) == 42, "Fixed layout execution");
@@ -94,6 +99,66 @@ static class OfflineTests
         Console.WriteLine("Offline frames and instruction boundaries passed");
     }
 
+    static unsafe void CheckImage(byte[] image)
+    {
+        using var stream = new MemoryStream(image, writable: false);
+        using var input = new BinaryReader(stream, System.Text.Encoding.UTF8, true);
+        var file = PrecompiledAssembly.FromStream(input);
+        var methods = file.Types.SelectMany(t => t.Methods).ToArray();
+        Check(methods.All(m => m.CodeBodyRegister == null && m.Relocations == null && !m.Frame.HasValue),
+            "Loading expanded a cold method");
+        Check(methods.Any(m => m.BodyLength == 0) && methods.Any(m => m.RequiresBinding) &&
+            methods.Any(m => m.BodyLength > 0 && !m.RequiresBinding), "Missing directory kind");
+        int end = 0;
+        foreach (var m in methods.Where(m => m.BodyLength != 0))
+        {
+            Check(m.BodyOffset == end, "Overlapping method records");
+            end += m.BodyLength;
+        }
+        Check(file.Bodies.Length == end && end < image.Length, "Unexpected retained image");
+        var abs = typeof(Math).GetMethod(nameof(Math.Abs), new[] { typeof(int) });
+        var first = new ILRuntime.Runtime.Enviorment.AppDomain();
+        var second = new ILRuntime.Runtime.Enviorment.AppDomain();
+        try
+        {
+            stream.Position = 0;
+            first.LoadAssembly(stream, precompiledAsm: true);
+            stream.Position = 0;
+            second.LoadAssembly(stream, precompiledAsm: true);
+            Array.Clear(image);
+            var a = (ILMethod)first.GetType("Example.Data").GetMethod("Absolute", 1);
+            var b = (ILMethod)second.GetType("Example.Data").GetMethod("Absolute", 1);
+            Check(!a.IsRegisterBodyReady && !b.IsRegisterBodyReady, "Frame published during load");
+            int calls = 0;
+            CLRRedirectionDelegateNeo redirect = (_, args, _, _, _, result, _) => {
+                calls++;
+                *(int*)result = Math.Abs(*(int*)args);
+            };
+            second.RegisterCLRMethodRedirectionNeo(abs, redirect);
+            a.Prewarm(false);
+            first.RegisterCLRMethodRedirectionNeo(abs, redirect);
+            b.Prewarm(true);
+            var plain = a.DiagnosticFrame;
+            var bound = b.DiagnosticFrame;
+            int pc = plain.Redirections.Single();
+            Check(plain.NeoExecuteBody[pc].Code == OpCodeREnum.Call &&
+                bound.NeoExecuteBody[pc].Code == OpCodeREnum.Call_CLR_Bound &&
+                plain.NeoExecuteBody.Length == bound.NeoExecuteBody.Length &&
+                plain.LocalInfos.SequenceEqual(bound.LocalInfos) && plain.TotalStructSize == bound.TotalStructSize &&
+                plain.TotalRefSize == bound.TotalRefSize &&
+                plain.NeoCallParams.Single().PrimitiveSrc.SequenceEqual(bound.NeoCallParams.Single().PrimitiveSrc) &&
+                plain.NeoCallParams.Single().PrimitiveDst.SequenceEqual(bound.NeoCallParams.Single().PrimitiveDst),
+                "Redirection changed the frame or the wrong executable copy");
+            // A normal Call can still observe a late registration via InvokeNeoClrMethod.
+            // Only the opcode specialization is fixed at prewarm.
+            Check((int)first.Invoke(a, null, new object[] { -7 }) == 7 && calls == 1 &&
+                a.DiagnosticFrame.NeoExecuteBody[pc].Code == OpCodeREnum.Call &&
+                (int)second.Invoke(b, null, new object[] { -7 }) == 7 && calls == 2 &&
+                b.DiagnosticFrame.NeoExecuteBody[pc].Code == OpCodeREnum.Call_CLR_Bound, "Binding registration timing");
+        }
+        finally { second.Dispose(); first.Dispose(); }
+    }
+
     internal static void CheckSymbols(ILRuntime.Runtime.Enviorment.AppDomain domain)
     {
         var method = (ILMethod)domain.GetType("Example.Child").GetMethod("Select", 1);
@@ -104,7 +169,7 @@ static class OfflineTests
         int marker = Array.FindIndex(code, op => op.Code == OpCodeREnum.Call &&
             method.NeoMethods[op.Operand2].Name == "Marker");
         int target = frame.SwitchTargets.Single().Value[2];
-        Check(first < target && target < marker && code.Length == method.Template.Info.CodeBodyRegister.Length,
+        Check(first < target && target < marker && code.Length == method.Template.Info.SymbolLength,
             "Fixture must place the switch arm between insertion and removal");
         // Move an empty, non-inlined call to the front of the protected region.
         var prefix = new Dictionary<int, List<OpCodeR>> { [first] = new() { code[marker] } };

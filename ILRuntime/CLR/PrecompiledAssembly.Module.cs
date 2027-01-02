@@ -12,6 +12,11 @@ namespace ILRuntime
 {
     internal partial class PrecompiledAssembly
     {
+#if ENABLE_NEO_MODE
+        internal byte[] Bodies;
+        internal MemoryStream OpenBody(MethodMetadata info) =>
+            new MemoryStream(Bodies, info.BodyOffset, info.BodyLength, false);
+#endif
         internal byte[] declarations;
         IlcProtection declarationPool;
         int declarationId;
@@ -82,35 +87,42 @@ namespace ILRuntime
         }
 
 #if ILRUNTIME_HARDENED && ILRUNTIME_PRECOMPILED_ONLY
-        // AOT omits the compiler's full validator. Check the indices that would
-        // otherwise only be dereferenced when a cold method is first invoked.
+        // Hardened AOT checks deferred template references when decoding the method.
         void CheckBindingIndices()
         {
             foreach (var t in Types)
             foreach (var m in t.Methods)
             {
                 if (!m.IsRegisterVM) throw new InvalidDataException();
-                foreach (var h in m.ExceptionHandlers)
-                    if (h.CatchTypeIndex < -1 || h.CatchTypeIndex >= TypeReferences.Length) throw new InvalidDataException();
-                for (int i = 0; i < m.Relocations.Length; i++)
-                {
-                    var fix = m.Relocations[i];
-                    if (fix.Kind == RelocationKind.Registers) continue;
-                    int count = fix.Kind switch {
-                        RelocationKind.Local => m.LocalVariables.Length,
-                        RelocationKind.Catch => m.ExceptionHandlers.Length,
-                        RelocationKind.Switch => JumpTables.Length,
-                        RelocationKind.String => StringCount,
-                        RelocationKind.Method => MethodReferences.Length,
-                        RelocationKind.Type => TypeReferences.Length,
-                        RelocationKind.Field => FieldReferences.Length,
-                        _ => throw new InvalidDataException()
-                    };
-                    if ((uint)fix.Index >= count) throw new InvalidDataException();
-                    var op = m.CodeBodyRegister[i];
-                    if (op.Code == OpCodeREnum.Callvirt && (uint)op.Operand4 > TypeReferences.Length)
-                        throw new InvalidDataException();
-                }
+#if ENABLE_NEO_MODE
+                if (UsesMetadataPools && m.CodeBodyRegister == null) continue;
+#endif
+                CheckBindingIndices(m);
+            }
+        }
+
+        void CheckBindingIndices(MethodMetadata m)
+        {
+            foreach (var h in m.ExceptionHandlers)
+                if (h.CatchTypeIndex < -1 || h.CatchTypeIndex >= TypeReferences.Length) throw new InvalidDataException();
+            for (int i = 0; i < m.Relocations.Length; i++)
+            {
+                var fix = m.Relocations[i];
+                if (fix.Kind == RelocationKind.Registers) continue;
+                int count = fix.Kind switch {
+                    RelocationKind.Local => m.LocalVariables.Length,
+                    RelocationKind.Catch => m.ExceptionHandlers.Length,
+                    RelocationKind.Switch => JumpTables.Length,
+                    RelocationKind.String => StringCount,
+                    RelocationKind.Method => MethodReferences.Length,
+                    RelocationKind.Type => TypeReferences.Length,
+                    RelocationKind.Field => FieldReferences.Length,
+                    _ => throw new InvalidDataException()
+                };
+                if ((uint)fix.Index >= count) throw new InvalidDataException();
+                var op = m.CodeBodyRegister[i];
+                if (op.Code == OpCodeREnum.Callvirt && (uint)op.Operand4 > TypeReferences.Length)
+                    throw new InvalidDataException();
             }
         }
 #endif
@@ -119,7 +131,11 @@ namespace ILRuntime
         {
             if (method.Name != info.Name || method.Attributes != info.Attributes || method.IsStatic != info.IsStatic ||
                 method.Parameters.Count != info.Parameters.Length || method.GenericParameters.Count != info.GenericParameters.Length ||
+#if ENABLE_NEO_MODE
+                method.HasBody != (info.BodyLength != 0))
+#else
                 method.HasBody != ((info.IsRegisterVM ? info.CodeBodyRegister.Length : info.CodeBody.Length) != 0))
+#endif
 #if DEBUG
                 throw new InvalidDataException(method.FullName);
 #else
@@ -140,6 +156,15 @@ namespace ILRuntime
         {
             var method = template.Owner;
             var info = template.Info;
+#if ENABLE_NEO_MODE
+            using (var reader = new BinaryReader(OpenBody(info))) info.DecodeTemplate(reader);
+#if ILRUNTIME_HARDENED && ILRUNTIME_PRECOMPILED_ONLY
+            CheckBindingIndices(info);
+#else
+            ValidateBody(info);
+#endif
+            template.Info = info;
+#endif
             var body = method.Body;
             TypeReference TypeAt(int i) => builder.Type(TypeReferences[i], method.DeclaringType, method);
 #if ENABLE_NEO_MODE

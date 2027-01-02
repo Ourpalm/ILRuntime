@@ -130,7 +130,28 @@ namespace ILRuntime
 #if ENABLE_NEO_MODE
             if (layoutDomain != null)
             {
-                templates.TypeIndex = type => types.Add(TypeReferenceMetadata.Create(type, module, internalRefs));
+                // Frame layouts may refer to a CLR implementation behind the input's
+                // framework facade. Preserve the input scope for forwarded types.
+                var scopes = module.GetTypeReferences()
+                    .Where(t => t.Scope is AssemblyNameReference && t.Scope.Name == "netstandard")
+                    .Select(t => t.Scope).OfType<AssemblyNameReference>().Distinct().ToArray();
+                var facade = scopes.SingleOrDefault();
+                void UseInputScope(TypeReferenceMetadata signature)
+                {
+                    if (signature.ElementType != null) UseInputScope(signature.ElementType);
+                    if (signature.GenericArguments != null)
+                        foreach (var argument in signature.GenericArguments) UseInputScope(argument.Value);
+                    if (signature.AssemblyIdentity == null || signature.AssemblyIdentity == output.Name ||
+                        signature.AssemblyIdentity == facade.FullName) return;
+                    var forwarded = Type.GetType(signature.Name + ", " + facade.FullName, false);
+                    if (forwarded != null && forwarded.Assembly.FullName == signature.AssemblyIdentity)
+                        signature.AssemblyIdentity = facade.FullName;
+                }
+                templates.TypeIndex = type => {
+                    var signature = TypeReferenceMetadata.Create(type, module, internalRefs);
+                    if (facade != null) UseInputScope(signature);
+                    return types.Add(signature);
+                };
                 templates.MethodIndex = method => methods.Add(MethodReferenceMetadata.Create(method, module, internalRefs));
                 templates.LowerMethods(methods.Count);
             }

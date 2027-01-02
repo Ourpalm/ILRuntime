@@ -47,6 +47,9 @@ namespace ILRuntime
         readonly ReferenceTable<TypeReferenceMetadata> signatures =
             new ReferenceTable<TypeReferenceMetadata>(true, (w, type) => type.WriteToStream(w));
 
+#if ENABLE_NEO_MODE
+        internal byte[] Bodies;
+#endif
         internal readonly int[] OpcodeIds;
         internal PooledMetadataWriter(Stream stream, IlcProtection protection, int[] opcodeIds = null) : base(stream, protection)
             => OpcodeIds = opcodeIds;

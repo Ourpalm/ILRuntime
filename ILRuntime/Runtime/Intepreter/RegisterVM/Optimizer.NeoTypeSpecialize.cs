@@ -151,6 +151,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         slot = checked((short)nextVirtualReg++);
                         renameMap[op.Register2] = slot;
                         if (destinations != null) destinations[op.Register2] = slot;
+                        if (op.Register2 < localRegEnd) appdomain.OfflineFrame?.Moves?.Add((i, op.Register2, slot));
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
                         if (op.Register2 < localRegEnd)
                             (frame.DebugLocalMoves ??= new List<(int, int, int)>()).Add((i, op.Register2, slot));
@@ -233,6 +234,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             currentTypes.Add(resultType);
                             renameMap[dstOrig] = newReg;
                             if (destinations != null) destinations[dstOrig] = newReg;
+                            appdomain.OfflineFrame?.Moves?.Add((i, dstOrig, newReg));
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
                             // Inlined parameters and locals occupy caller temporaries.
                             if (dstOrig < localRegEnd || trackInline)
@@ -1020,6 +1022,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 return NeoPrimitiveTypeTag.R4;
             if (clr == typeof(double))
                 return NeoPrimitiveTypeTag.R8;
+            if ((clr == typeof(UIntPtr) || clr == typeof(IntPtr)) && appdomain.OfflineFrame != null)
+                appdomain.OfflineFrame.UsesNativeWidth = true;
             if (clr == typeof(UIntPtr))
                 return IntPtr.Size == 8 ? NeoPrimitiveTypeTag.U8 : NeoPrimitiveTypeTag.U4;
             if (clr == typeof(IntPtr))

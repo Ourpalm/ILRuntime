@@ -61,18 +61,20 @@ public static class SmokeRunner
 
     static void Verify(string root)
     {
+        var path = Path.Combine(root, "fixture.ilc");
+        using var input = File.OpenRead(path);
         var domain = new ILRuntime.Runtime.Enviorment.AppDomain();
         try
         {
             byte[] key = File.ReadAllBytes(Path.Combine(root, "test.bytes"));
-            var path = Path.Combine(root, "fixture.ilc");
             var wrong = (byte[])key.Clone();
             wrong[0] ^= 1;
+            using var rejected = File.OpenRead(path);
             var invalid = new ILRuntime.Runtime.Enviorment.AppDomain();
             try
             {
                 invalid.SetAssemblyMetadataKey(wrong);
-                using (var stream = File.OpenRead(path)) invalid.LoadAssembly(stream, precompiledAsm: true);
+                invalid.LoadAssembly(rejected, precompiledAsm: true);
                 throw new Exception("Wrong key accepted");
             }
             catch (CryptographicException)
@@ -81,7 +83,7 @@ public static class SmokeRunner
             }
             finally { invalid.Dispose(); }
             domain.SetAssemblyMetadataKey(key);
-            using (var stream = File.OpenRead(path)) domain.LoadAssembly(stream, precompiledAsm: true);
+            domain.LoadAssembly(input, precompiledAsm: true);
             object Call(string method, params object[] args) => domain.Invoke("Example.Data", method, null, args);
             if ((int)Call("Read", 2) != 29 || (int)Call("Read", 3) != 34) throw new Exception("FieldRVA");
             var reflected = domain.GetType("Example.Data").ReflectionType;

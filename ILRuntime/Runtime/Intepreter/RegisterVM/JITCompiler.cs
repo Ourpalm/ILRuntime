@@ -54,6 +54,18 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
         internal readonly bool HasErasedValues;
 
+        internal NeoDelegateLayout(StackSlotInfo[] slots, bool[] references, int bytes, int packed,
+            bool marshal, bool erased, NeoNativeInvoker native)
+        {
+            Slots = slots;
+            References = references;
+            ArgumentBytes = bytes;
+            PackedBytes = packed;
+            RequiresMarshalling = marshal;
+            HasErasedValues = erased;
+            Native = native;
+        }
+
         internal NeoDelegateLayout(IMethod signature, StackSlotInfo[] slots, Enviorment.AppDomain domain, IType[] delegateParameters)
         {
             Slots = slots;
@@ -937,6 +949,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             foreach (int pc in candidates)
             {
                 ref var op = ref body[pc];
+                // An external declaration can resolve to an already loaded IL module.
+                if (methods[op.Operand2] is ILMethod) continue;
                 if (((CLRMethod)methods[op.Operand2]).RedirectionNeo == null) continue;
                 op.Code = op.Code switch
                 {
@@ -1625,7 +1639,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #if ENABLE_NEO_MODE && DEBUG && !DISABLE_ILRUNTIME_DEBUG
                         // Inlined temporaries have no stable parameter/local layout after SSA.
                         needInline = false;
-#else
+#endif
                         if (symbolic != null && ins.Previous?.OpCode.Code != Code.Constrained &&
                             symbolic.Set.TryInline(def, ins, (MethodReference)token, block, checked((short)(baseRegIdx - pCnt)),
                                 hasRet, ref jumptables, symbolic.References))
@@ -1633,7 +1647,6 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             baseRegIdx = checked((short)(baseRegIdx - pCnt + (hasRet ? 1 : 0)));
                             return;
                         }
-#endif
                         OpCodeR[] inlineBody = null;
                         if (needInline)
                         {
@@ -2201,7 +2214,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             op.Operand4 |= Math.Min(count, CallRegisterParamCount) << 16;
         }
 
-        IMethod ResolveCallTarget(OpCodeR op, object token, out bool invalidToken)
+        internal IMethod ResolveCallTarget(OpCodeR op, object token, out bool invalidToken)
         {
             // A newobj requires a result even though the resolver elides object::.ctor on an existing receiver.
             if (op.Code == OpCodeREnum.Newobj && token is MethodReference constructor && constructor.Name == ".ctor" &&

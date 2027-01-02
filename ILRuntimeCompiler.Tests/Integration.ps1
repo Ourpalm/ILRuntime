@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot)
+. "$PSScriptRoot/TestBinders.ps1"
 function Invoke-CheckedProgram([string]$binaryPath) {
     & $binaryPath @args
     if ($LASTEXITCODE) { throw "$binaryPath failed with $LASTEXITCODE" }
@@ -98,7 +99,7 @@ try {
                 Invoke-CheckedProgram $mixed --cross "$callerDir/Minimal.dll" "$callerDir/Caller.dll" $key
                 Invoke-CheckedProgram $mixed --cross "$callerDir/Minimal.dll" "$work/Caller.ilc" $key
                 Invoke-CheckedProgram $mixed --cross "$work/Minimal.ilc" "$callerDir/Caller.dll" $key
-                Invoke-CheckedProgram $compiler $cases @options -o "$work/TestCases.ilc"
+                Invoke-CheckedProgram $compiler $cases --binder $testBinders @options -o "$work/TestCases.ilc"
                 if (!$hardened) {
                     Invoke-CheckedProgram $mixed --check-inlining $hosts $cases "$work/TestCases.ilc" TestCases.HotfixPerformance
                 }

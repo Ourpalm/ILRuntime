@@ -146,14 +146,20 @@ namespace ILRuntime.CLR.Method
 
         // Lowering changes PCs separately for each closed method. Only retain the
         // boundaries until the first lookup has built the final register map.
+        bool TrackSymbolAddresses => DebugSymbols != null
+#if ENABLE_NEO_MODE
+            || appdomain.OfflineFrame?.Calls != null
+#endif
+            ;
+        internal int[] SymbolAddresses => symbolAddresses;
         internal void SetSymbolAddresses(int[] address)
         {
-            if (DebugSymbols != null) symbolAddresses = address;
+            if (TrackSymbolAddresses) symbolAddresses = address;
         }
 
         internal void RemoveSymbolAddress(int pc, int oldLength)
         {
-            if (DebugSymbols == null) return;
+            if (!TrackSymbolAddresses) return;
             symbolAddresses ??= Enumerable.Range(0, oldLength + 1).ToArray();
             for (int i = 0; i < symbolAddresses.Length; i++)
                 if (symbolAddresses[i] > pc) symbolAddresses[i]--;
@@ -880,14 +886,26 @@ namespace ILRuntime.CLR.Method
                 localVarCnt = def.Body.Variables.Count;
                 if (Template is MethodBodyData template)
                 {
-                    template.EnsureBound();
-                    if (!template.Info.IsRegisterVM)
+#if ENABLE_NEO_MODE
+                    if (template.Info.BodyLength != 0 && !template.Info.RequiresBinding)
                     {
-                        BindStackTemplate(template);
-                        return;
+                        var builder = template.Pending;
+                        using var reader = new FrameReader(builder.Assembly.OpenBody(template.Info), this, builder);
+                        compiledFrame = reader.Restore(template.Info);
+                        Compiling = false;
                     }
-                    if (!register) throw new InvalidOperationException("Precompiled template requires the register VM");
-                    new JITCompiler(appdomain, declaringType, this).BindTemplate(template, ref compiledFrame);
+                    else
+#endif
+                    {
+                        template.EnsureBound();
+                        if (!template.Info.IsRegisterVM)
+                        {
+                            BindStackTemplate(template);
+                            return;
+                        }
+                        if (!register) throw new InvalidOperationException("Precompiled template requires the register VM");
+                        new JITCompiler(appdomain, declaringType, this).BindTemplate(template, ref compiledFrame);
+                    }
                     symbolFixed = DebugSymbols != null;
                     stackRegisterCnt = compiledFrame.StackRegisterCount;
                     jumptablesR = compiledFrame.SwitchTargets;

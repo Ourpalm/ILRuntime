@@ -36,6 +36,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
             int address = load ? op.Register2 : op.Register1;
             var type = frame.LocalTypes[address];
+            if (domain.OfflineFrame != null && (type == domain.LongType || type == domain.ULongType ||
+                (type == domain.IntPtrType || type == domain.UIntPtrType) &&
+                (code == OpCodeREnum.Ldind_I || code == OpCodeREnum.Stind_I)))
+                domain.OfflineFrame.UsesNativeWidth = true;
             if (type != domain.IntPtrType && type != domain.UIntPtrType &&
                 (IntPtr.Size != 8 || type != domain.LongType && type != domain.ULongType))
                 return false;

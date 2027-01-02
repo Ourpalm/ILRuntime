@@ -126,7 +126,6 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             }
                             if (prefix != null) (before ??= new Dictionary<int, List<OpCodeR>>()).Add(i - pushes, prefix);
                         }
-                        BindRedirection(ref op, target, false);
                         break;
                     case RelocationKind.Field:
                         if (token is FieldReference field && !field.DeclaringType.ContainsGenericParameter)
@@ -253,7 +252,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 {
                     var implementation = receiver is ILType il
                         ? il.GetDelegateVirtualMethod(target) : receiver.GetVirtualMethod(target);
-                    if (implementation?.DeclearingType == receiver)
+                    if (implementation?.DeclearingType == receiver && !receiver.IsEnum)
                     {
                         target = implementation;
                         appdomain.CacheMethod(target);
@@ -275,15 +274,20 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             return null;
         }
 
-        static void SetDispatch(ref OpCodeR op, IMethod target)
+        void SetDispatch(ref OpCodeR op, IMethod target)
         {
             if (op.Code == OpCodeREnum.Callvirt && target is ILMethod il && !il.Definition.IsAbstract &&
                 !il.Definition.IsVirtual && !il.DeclearingType.IsInterface)
                 op.Code = OpCodeREnum.Call;
-#if !DEBUG
+#if DEBUG
+            if (offline == null)
+            {
+                if (op.Code == OpCodeREnum.Callvirt) InitializeCallvirtDispatch(ref op, target);
+                return;
+            }
+#endif
             if (op.Code == OpCodeREnum.Callvirt && target is ILMethod fixedTarget && HasFixedVirtualTarget(fixedTarget))
                 op.Code = OpCodeREnum.Call;
-#endif
             if (op.Code == OpCodeREnum.Callvirt) InitializeCallvirtDispatch(ref op, target);
         }
     }

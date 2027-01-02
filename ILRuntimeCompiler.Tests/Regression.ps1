@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot)
+. "$PSScriptRoot/TestBinders.ps1"
 $previousCompiler = $env:ILRUNTIME_TEST_COMPILER
 $previousKey = $env:ILRUNTIME_TEST_METADATA_KEY
 $previousPsk = $env:ILRUNTIME_TEST_OPCODE_PSK
@@ -54,6 +55,7 @@ try {
             $options = @()
             $env:ILRUNTIME_TEST_METADATA_KEY = $null
             if ($config -eq 'Release') { $options += '--register' }
+            else { $options += @('--binder', $testBinders) }
             if ($hardened) {
                 $build = @('-p:ILRuntimeHardened=true', "-p:ILRuntimeOpcodeSource=$source")
                 $options += @('--metadata-key', $key, '--opcode-psk', $psk)

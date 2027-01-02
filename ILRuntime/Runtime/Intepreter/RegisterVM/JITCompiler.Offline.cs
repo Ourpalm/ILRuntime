@@ -42,10 +42,19 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         var method = definition.IsConstructor && definition.IsStatic
                             ? (ILMethod)owner.GetStaticConstroctor() : (ILMethod)owner.GetMethod(definition);
                         var compiler = new JITCompiler(layoutDomain, owner, method) { offline = this };
+                        var diagnostics = layoutDomain.OfflineFrame = new OfflineFrame(assembly.DebugSymbols != null);
                         var redirections = compiler.LowerTemplate(template, out var frame);
+                        // Pointer arithmetic and raw memory accesses use the consumer's
+                        // native width, even though their VM slots are always eight bytes.
+                        if (diagnostics.UsesNativeWidth)
+                        {
+                            info.RequiresBinding = true;
+                            continue;
+                        }
                         frame.Redirections = redirections;
                         frame.CodeBody = null;
                         info.Frame = frame;
+                        info.FrameData = FrameWriter.Encode(frame, TypeIndex, diagnostics, method.SymbolAddresses);
                     }
                     catch (Exception error)
                     {

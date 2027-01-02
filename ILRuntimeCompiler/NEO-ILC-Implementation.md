@@ -113,6 +113,8 @@
 
 ## 阶段 4　同时切换 NEO 文件生产端和消费端
 
+本阶段的文件规模、内存归属和回归结果见[第四阶段验证记录](../ILRuntimeCompiler.Tests/Baselines/PrecompiledFrames.md)。
+
 ### 4.1 按数据逐项联调
 
 程序集和 HybridPatch 共用 `TypeMetadata`、`MethodMetadata` 等元信息。方法目录沿用现有方法结构，区分无方法体声明和有方法体的方法，后者用 `RequiresBinding` 区分静态与动态。编解码可用独立读写类，避免额外的方法体包装和大量 partial。

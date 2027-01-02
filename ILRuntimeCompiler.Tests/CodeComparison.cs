@@ -29,12 +29,12 @@ static class CodeComparison
         Dictionary<string,string[]> Read(string path, bool compiled)
         {
             var result = new Dictionary<string,string[]>();
+            using var stream = File.OpenRead(path);
             var domain = new Domain(ILRuntimeJITFlags.JITImmediately);
             var snapshots = new Dictionary<ILMethod,Array>();
             observer.SetValue(null, (Action<ILMethod,Array>)((m, code) => snapshots[m] = code));
             try
             {
-                using var stream = File.OpenRead(path);
                 domain.LoadAssembly(stream, precompiledAsm: compiled);
                 host.GetType("ILRuntimeTest.TestFramework.ILRuntimeHelper").GetMethod("Init").Invoke(null, new[] { domain });
                 host.GetType("ILRuntime.Runtime.Generated.CLRBindings").GetMethod("Initialize").Invoke(null, new[] { domain });
@@ -101,7 +101,7 @@ static class CodeComparison
                             lines.Add($"{stage}[{pc++}] {name} {Get("Register1")} {Get("Register2")} {operand} {data} {extra}");
                         }
                     }
-                    Dump("reg", snapshots[method]);
+                    if (indices == null) Dump("reg", snapshots[method]);
                     if (frame.GetType().GetField("NeoExecuteBody") != null) Dump("exec", (Array)Field("NeoExecuteBody"));
 #if ENABLE_NEO_MODE && !ILRUNTIME_HARDENED
                     if (checkInlining && !compiled)

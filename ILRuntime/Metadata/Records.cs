@@ -497,6 +497,66 @@ namespace ILRuntime.Metadata
 #if ENABLE_NEO_MODE
         internal bool RequiresBinding;
         internal Runtime.Intepreter.RegisterVM.CompiledFrame? Frame;
+        internal byte[] FrameData;
+        internal int BodyOffset, BodyLength, InstructionCount, SymbolLength;
+
+        void WriteBody(PooledMetadataWriter directory, BinaryWriter bodies)
+        {
+            if (directory.Bodies != null)
+            {
+                if (BodyLength == 0) { directory.Write((byte)0); return; }
+                directory.Write((byte)(RequiresBinding ? 1 : 2));
+                directory.Write(BodyOffset);
+                directory.Write(RegisterCount);
+                directory.Write(SymbolLength);
+                directory.Write(InstructionCount);
+                directory.Write(BodyLength);
+                bodies.Write(directory.Bodies, BodyOffset, BodyLength);
+                return;
+            }
+            if (!Definition.HasBody) { directory.Write((byte)0); return; }
+            directory.Write((byte)(RequiresBinding ? 1 : 2));
+            int start = checked((int)bodies.BaseStream.Position);
+            directory.Write(start);
+            directory.Write(RegisterCount);
+            directory.Write(CodeBodyRegister.Length);
+            var code = RequiresBinding ? CodeBodyRegister : Frame.Value.NeoExecuteBody;
+            directory.Write(code.Length);
+            foreach (var op in code) CompactInstructions.Write(bodies, op, directory.OpcodeIds);
+            if (RequiresBinding)
+            {
+                bodies.Write(Relocations.Count(r => r.Kind != RelocationKind.Registers));
+                for (int i = 0; i < Relocations.Length; i++)
+                {
+                    if (Relocations[i].Kind == RelocationKind.Registers) continue;
+                    bodies.Write(i);
+                    Relocations[i].Write(bodies);
+                }
+                bodies.Write(ExceptionHandlers.Length);
+                foreach (var handler in ExceptionHandlers) handler.WriteToStream(bodies);
+            }
+            else bodies.Write(FrameData);
+            directory.Write(checked((int)bodies.BaseStream.Position - start));
+        }
+
+        internal OpCodeR[] ReadInstructions(BinaryReader reader)
+        {
+            var code = new OpCodeR[InstructionCount];
+            for (int i = 0; i < code.Length; i++)
+            {
+                code[i] = CompactInstructions.ReadRegister(reader);
+                if (!RegisterOpcodes.IsDefined(code[i].Code)) throw new InvalidDataException();
+            }
+            return code;
+        }
+
+        internal void DecodeTemplate(BinaryReader reader)
+        {
+            CodeBodyRegister = ReadInstructions(reader);
+            ReadRelocations(reader, InstructionCount);
+            ReadHandlers(reader);
+            if (reader.BaseStream.Position != reader.BaseStream.Length) throw new InvalidDataException();
+        }
 #endif
         public void WriteToStream(BinaryWriter bw, BinaryWriter bodies)
         {
@@ -521,6 +581,13 @@ namespace ILRuntime.Metadata
             {
                 LocalVariables[i].WriteToStream(bw);
             }
+#if ENABLE_NEO_MODE
+            if (bw is PooledMetadataWriter directory)
+            {
+                WriteBody(directory, bodies);
+                return;
+            }
+#endif
             if (IsRegisterVM)
             {
                 bodies.Write(RegisterCount);
@@ -606,12 +673,30 @@ namespace ILRuntime.Metadata
             {
                 info.LocalVariables[i] = TypeReferenceMetadata.FromStream(br);
             }
+#if ENABLE_NEO_MODE
+            if (br is PooledMetadataReader)
+            {
+                byte kind = br.ReadByte();
+                if (kind == 0) return info;
+                if (kind > 2) throw new InvalidDataException();
+                info.RequiresBinding = kind == 1;
+                info.BodyOffset = br.ReadInt32();
+                info.RegisterCount = br.ReadInt16();
+                info.SymbolLength = br.ReadInt32();
+                info.InstructionCount = br.ReadInt32();
+                info.BodyLength = br.ReadInt32();
+                if (info.RegisterCount < info.Parameters.Length + cnt + (info.IsStatic ? 0 : 1) ||
+                    info.SymbolLength <= 0 || info.InstructionCount <= 0 || info.InstructionCount > info.BodyLength / 2 ||
+                    info.RequiresBinding && info.SymbolLength != info.InstructionCount)
+                    throw new InvalidDataException();
+                return info;
+            }
+#endif
             if (info.IsRegisterVM) info.RegisterCount = bodies.ReadInt16();
             cnt = PrecompiledAssembly.Count(bodies);
             if (info.IsRegisterVM)
             {
                 info.CodeBodyRegister = new OpCodeR[cnt];
-                info.Relocations = new Relocation[cnt];
                 for (int i = 0; i < cnt; i++)
                 {
                     info.CodeBodyRegister[i] = br is PooledMetadataReader ? CompactInstructions.ReadRegister(bodies) : new OpCodeR
@@ -621,27 +706,7 @@ namespace ILRuntime.Metadata
                         Operand = bodies.ReadInt32(), OperandLong = bodies.ReadInt64(), Operand4 = bodies.ReadInt32()
                     };
                 }
-                int fixCount = PrecompiledAssembly.Count(br);
-                int previous = -1;
-                for (int i = 0; i < fixCount; i++)
-                {
-                    int pc = br.ReadInt32();
-                    if (pc <= previous || pc >= cnt)
-#if DEBUG
-                        throw new InvalidDataException("Invalid template fixup index");
-#else
-                        throw new InvalidDataException();
-#endif
-                    var fix = new Relocation(br);
-                    if (fix.Kind == RelocationKind.Registers)
-#if DEBUG
-                        throw new InvalidDataException("Empty fixup");
-#else
-                        throw new InvalidDataException();
-#endif
-                    info.Relocations[pc] = fix;
-                    previous = pc;
-                }
+                info.ReadRelocations(br, cnt);
             }
             else
             {
@@ -657,13 +722,42 @@ namespace ILRuntime.Metadata
                     info.CodeBody[i] = opcode;
                 }
             }
-            cnt = PrecompiledAssembly.Count(br);
-            info.ExceptionHandlers = new ExceptionHandlerMetadata[cnt];
-            for (int i = 0; i < cnt; i++)
-            {
-                info.ExceptionHandlers[i] = ExceptionHandlerMetadata.FromStream(br);
-            }
+            info.ReadHandlers(br);
             return info;
+        }
+
+        void ReadRelocations(BinaryReader br, int cnt)
+        {
+            Relocations = new Relocation[cnt];
+            int fixCount = PrecompiledAssembly.Count(br);
+            int previous = -1;
+            for (int i = 0; i < fixCount; i++)
+            {
+                int pc = br.ReadInt32();
+                if (pc <= previous || pc >= cnt)
+#if DEBUG
+                    throw new InvalidDataException("Invalid template fixup index");
+#else
+                    throw new InvalidDataException();
+#endif
+                var fix = new Relocation(br);
+                if (fix.Kind == RelocationKind.Registers)
+#if DEBUG
+                    throw new InvalidDataException("Empty fixup");
+#else
+                    throw new InvalidDataException();
+#endif
+                Relocations[pc] = fix;
+                previous = pc;
+            }
+        }
+
+        void ReadHandlers(BinaryReader br)
+        {
+            int cnt = PrecompiledAssembly.Count(br);
+            ExceptionHandlers = new ExceptionHandlerMetadata[cnt];
+            for (int i = 0; i < cnt; i++)
+                ExceptionHandlers[i] = ExceptionHandlerMetadata.FromStream(br);
         }
     }
 
@@ -691,6 +785,19 @@ namespace ILRuntime.Metadata
 
         public static TypeReferenceMetadata Create(IType type, ModuleDefinition module, HashSet<MemberReference> internalRefs)
         {
+#if ENABLE_NEO_MODE
+            if (type is CLRType { IsNeoNullable: true } nullable)
+            {
+                if (nullable.IsByRef)
+                    return new TypeReferenceMetadata { IsByReference = true, ElementType = Create(nullable.ElementType, module, internalRefs) };
+                return new TypeReferenceMetadata {
+                    IsGenericInstance = true,
+                    ElementType = Create(module.ImportReference(typeof(Nullable<>)), internalRefs),
+                    GenericArguments = new[] { new KeyValuePair<string, TypeReferenceMetadata>("T",
+                        Create(nullable.NeoNullableUnderlyingType, module, internalRefs)) }
+                };
+            }
+#endif
             if(type is ILType iltype)
             {
                 return Create(iltype.TypeReference, internalRefs);

@@ -13,13 +13,13 @@ static class EmbeddedSymbolTests
         var flags = new[] {
             ILRuntimeJITFlags.NoJIT, ILRuntimeJITFlags.JITImmediately, ILRuntimeJITFlags.JITNeo
         }[mode];
+        using var input = File.OpenRead(path);
+        using var pdb = path.EndsWith(".dll") ? File.OpenRead(Path.ChangeExtension(path, ".pdb")) : null;
         var domain = new ILRuntime.Runtime.Enviorment.AppDomain(flags);
         try
         {
-            using var input = File.OpenRead(path);
             if (path.EndsWith(".dll"))
             {
-                using var pdb = File.OpenRead(Path.ChangeExtension(path, ".pdb"));
                 domain.LoadAssembly(input, pdb, new PdbReaderProvider());
                 Verify(domain);
             }
@@ -27,7 +27,6 @@ static class EmbeddedSymbolTests
             {
                 CheckCorruption(path);
                 domain.LoadAssembly(input, precompiledAsm: true);
-                input.Close();
                 // Bind and execute before attaching. Allow related methods to share
                 // debug data, but a normal call must not expand the entire module.
                 if ((int)domain.Invoke("Example.Child", "DebugCaller", null, 4) != 29)
@@ -50,10 +49,11 @@ static class EmbeddedSymbolTests
 
     static void CheckIsolation(string path, int flags, ILRuntime.Runtime.Enviorment.AppDomain first)
     {
+        using var input = File.OpenRead(path);
         var second = new ILRuntime.Runtime.Enviorment.AppDomain(flags);
         try
         {
-            using (var input = File.OpenRead(path)) second.LoadAssembly(input, precompiledAsm: true);
+            second.LoadAssembly(input, precompiledAsm: true);
             var a = (ILRuntime.CLR.Method.ILMethod)first.GetType("Example.Child").GetMethod("DebugThrow", 1);
             var b = (ILRuntime.CLR.Method.ILMethod)second.GetType("Example.Child").GetMethod("DebugThrow", 1);
             int before = a.Definition.Body.Instructions.Count;

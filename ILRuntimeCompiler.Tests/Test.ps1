@@ -38,6 +38,18 @@ try {
             if ($LASTEXITCODE) { throw 'Minimal execution failed' }
             & $compiler "$fixture/Fixture.dll" @flags -r $fixture -o "$fixture/$mode.ilc"
             if ($LASTEXITCODE) { throw "Compilation failed for mode $mode" }
+            if ($mode -eq 2) {
+                $plainHash = (Get-FileHash "$fixture/2.ilc").Hash
+                & $compiler "$fixture/Fixture.dll" -r $fixture --debug -o "$fixture/symbols.ilc"
+                if ($LASTEXITCODE) { throw 'Debug symbol compilation failed' }
+                $symbolHash = (Get-FileHash "$fixture/symbols.ilc").Hash
+                if ($config -eq 'Debug_Neo') {
+                    $debugPlain = $plainHash
+                    $debugSymbols = $symbolHash
+                } elseif ($plainHash -ne $debugPlain -or $symbolHash -ne $debugSymbols) {
+                    throw 'Compiler configuration changed the NEO image'
+                }
+            }
             & "ILRuntimeCompiler.Tests/bin/$config/net8.0/ILRuntimeCompiler.Tests.exe" "$fixture/Fixture.dll" "$fixture/$mode.ilc" $mode
             if ($LASTEXITCODE) { throw "Verification failed for mode $mode" }
             & "ILRuntimeCompiler.Tests/bin/$config/net8.0/ILRuntimeCompiler.Tests.exe" --execute "$fixture/$mode.ilc"

@@ -847,6 +847,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                     Array.Resize(ref body, body.Length - 1);
                                     FixBranchTargetsAfterRemove(body, scanIdx, frame.SwitchTargets, frame.Symbols);
                                     method.RemoveSymbolAddress(scanIdx, body.Length + 1);
+                                    domain.OfflineFrame?.RemoveInstruction(scanIdx);
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
                                     if (frame.DebugLocalMoves != null)
                                         for (int k = 0; k < frame.DebugLocalMoves.Count; k++)
@@ -927,13 +928,23 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                 }
                             }
 
-#if DEBUG
-                            // Arguments are written before the callee can check its own frame.
-                            foreach (var parameter in paramInfos)
-                                frame.MaxOutgoingBytes = Math.Max(frame.MaxOutgoingBytes, parameter.Offset + parameter.Size);
-                            if (map.RedirectReceiverScratch.Size != 0)
-                                frame.MaxOutgoingBytes = Math.Max(frame.MaxOutgoingBytes, map.RedirectReceiverOffset + 8);
+                            var diagnostics = domain.OfflineFrame;
+                            diagnostics?.Calls?.Add((srcRegs, paramInfos));
+#if !DEBUG
+                            if (diagnostics != null)
 #endif
+                            {
+                                // Arguments are written before the callee can check its own frame.
+                                int outgoing = 0;
+                                foreach (var parameter in paramInfos)
+                                    outgoing = Math.Max(outgoing, parameter.Offset + parameter.Size);
+                                if (map.RedirectReceiverScratch.Size != 0)
+                                    outgoing = Math.Max(outgoing, map.RedirectReceiverOffset + 8);
+                                if (diagnostics != null) diagnostics.Outgoing = Math.Max(diagnostics.Outgoing, outgoing);
+#if DEBUG
+                                frame.MaxOutgoingBytes = Math.Max(frame.MaxOutgoingBytes, outgoing);
+#endif
+                            }
                             op.Operand = callParams.Count;
                             callParams.Add(map);
 
@@ -1138,7 +1149,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             map.Destinations = paramInfos;
 #endif
             if (isInterfaceCall && targetMethod.DeclearingType.IsInterface &&
-                (targetMethod is ILMethod || domain.SupportsILInterfaceDispatch(targetMethod.DeclearingType.TypeForCLR)))
+                (domain.ComputingPrecompiledLayout || targetMethod is ILMethod || domain.SupportsILInterfaceDispatch(targetMethod.DeclearingType.TypeForCLR)))
             {
                 map.InterfaceSources = new StackSlotInfo[pCnt];
                 for (int p = 0; p < pCnt; p++) map.InterfaceSources[p] = localInfos[srcRegs[p]];

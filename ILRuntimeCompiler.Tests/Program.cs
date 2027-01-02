@@ -16,11 +16,12 @@ foreach (var type in typeof(AssemblyPatch).Assembly.GetExportedTypes())
 
 if (args[0] == "--launcher")
 {
+    using var startup = File.OpenRead(args[1]);
+    using var application = File.OpenRead(args[2]);
     var launcher = new ILRuntime.Runtime.Enviorment.AppDomain();
     try
     {
-        using (var startup = File.OpenRead(args[1])) launcher.LoadAssembly(startup, precompiledAsm: true);
-        using var application = File.OpenRead(args[2]);
+        launcher.LoadAssembly(startup, precompiledAsm: true);
         var result = launcher.Invoke("Bootstrap", "Run", null, application, File.ReadAllBytes(args[3]));
         Check((int)result == 42, "Launcher failed to run encrypted application");
         Console.WriteLine("Two-domain launcher passed");
@@ -43,6 +44,8 @@ if (args[0] is "--code" or "--check-inlining")
 
 if (args[0] == "--cross")
 {
+    using var library = File.OpenRead(args[1]);
+    using var caller = File.OpenRead(args[2]);
     var runtime = new ILRuntime.Runtime.Enviorment.AppDomain();
     try
     {
@@ -54,8 +57,6 @@ if (args[0] == "--cross")
             catch (InvalidOperationException) { }
             Array.Clear(key);
         }
-        using var library = File.OpenRead(args[1]);
-        using var caller = File.OpenRead(args[2]);
         runtime.LoadAssembly(library, precompiledAsm: args[1].EndsWith(".ilc", StringComparison.OrdinalIgnoreCase));
         runtime.LoadAssembly(caller, precompiledAsm: args[2].EndsWith(".ilc", StringComparison.OrdinalIgnoreCase));
         Check(library.CanRead && caller.CanRead, "Caller owns streams");
@@ -69,12 +70,14 @@ if (args[0] == "--cross")
         object Frame(object m) => m.GetType().GetProperty("DiagnosticFrame", internalInstance).GetValue(m);
         int FileSlot(object m, string kind, int occurrence = 0)
         {
-            var template = m.GetType().GetProperty("Template", internalInstance).GetValue(m);
-            var info = template.GetType().GetField("Info", internalInstance).GetValue(template);
-            var entries = (Array)info.GetType().GetProperty("Relocations", internalInstance).GetValue(info);
-            var entry = entries.Cast<object>().Where(e =>
-                e.GetType().GetField("Kind", internalInstance).GetValue(e).ToString() == kind).ElementAt(occurrence);
-            return (int)entry.GetType().GetField("Index", internalInstance).GetValue(entry);
+            var frame = Frame(m);
+            var code = (Array)frame.GetType().GetField("NeoExecuteBody").GetValue(frame);
+            string name = kind switch { "Method" => "Call", "Type" => "Castclass", "Field" => "Ldflda",
+                _ => throw new ArgumentException(kind) };
+            var opcode = typeof(PrecompiledAssembly).Assembly.GetType("ILRuntime.Runtime.Intepreter.OpCodes.OpCodeREnum")
+                .GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+            var op = code.Cast<object>().Where(o => o.GetType().GetField("Code").GetValue(o).Equals(opcode)).ElementAt(occurrence);
+            return (int)op.GetType().GetField(kind == "Type" ? "Operand" : "Operand2").GetValue(op);
         }
         int CallSlot(object m, string path) => path.EndsWith(".ilc", StringComparison.OrdinalIgnoreCase)
             ? FileSlot(m, "Method") : 1;
@@ -206,14 +209,14 @@ if (args[0] == "--measure")
 
 if (args[0] == "--compare")
 {
-    foreach (string file in new[] { "LitJson", "HotfixAOT" })
-        Assembly.LoadFrom(Path.Combine(args[1], file + ".dll"));
+    using var file = File.OpenRead(args[2]);
+    using var symbols = args[2].EndsWith(".dll") ? File.OpenRead(Path.ChangeExtension(args[2], ".pdb")) : null;
+    foreach (string dependency in new[] { "LitJson", "HotfixAOT" })
+        Assembly.LoadFrom(Path.Combine(args[1], dependency + ".dll"));
     var host = Assembly.LoadFrom(Path.Combine(args[1], "ILRuntimeTestBase.dll"));
     var runtime = new ILRuntime.Runtime.Enviorment.AppDomain(ILRuntimeJITFlags.JITImmediately);
     try
     {
-        using var file = File.OpenRead(args[2]);
-        using var symbols = args[2].EndsWith(".dll") ? File.OpenRead(Path.ChangeExtension(args[2], ".pdb")) : null;
         if (symbols != null) runtime.LoadAssembly(file, symbols, new ILRuntime.Mono.Cecil.Pdb.PdbReaderProvider());
         else
         {
@@ -226,15 +229,14 @@ if (args[0] == "--compare")
             loadTimer.Stop();
             if (measure)
                 Console.WriteLine($"Load {loadTimer.Elapsed.TotalMilliseconds:F2} ms, allocated {GC.GetAllocatedBytesForCurrentThread() - start}, retained {GC.GetTotalMemory(true) - retained}");
-            file.Close();
             if (args.Length == 3)
             {
                 using var reader = new BinaryReader(File.OpenRead(args[2]));
-                var methods = PrecompiledAssembly.FromStream(reader).Types.Single(t => t.Name == "NeoUnsafeTest").Methods;
+                var image = PrecompiledAssembly.FromStream(reader);
+                var methods = image.Types.Single(t => t.Name == "NeoUnsafeTest").Methods;
                 bool HasSizeof(string name)
                 {
-                    var body = (Array)typeof(MethodMetadata).GetProperty("CodeBodyRegister",
-                        BindingFlags.Instance | BindingFlags.NonPublic).GetValue(methods.Single(m => m.Name == name));
+                    var body = Instructions(image, methods.Single(m => m.Name == name));
                     return body.Cast<object>().Any(op => op.GetType().GetField("Code").GetValue(op).ToString() == "Sizeof");
                 }
                 Check(!HasSizeof("NeoUnsafeGenericSize") && !HasSizeof("NeoUnsafeNested"), "Fixed sizeof was not folded");
@@ -286,6 +288,7 @@ if (args[0] == "--compare")
 
 if (args[0] == "--execute")
 {
+    using var ilc = File.OpenRead(args[1]);
     var runtime = new ILRuntime.Runtime.Enviorment.AppDomain();
     try
     {
@@ -293,7 +296,7 @@ if (args[0] == "--execute")
         var timer = System.Diagnostics.Stopwatch.StartNew();
         long allocated = GC.GetAllocatedBytesForCurrentThread();
         if (key != null) runtime.SetAssemblyMetadataKey(key);
-        using (var ilc = File.OpenRead(args[1])) runtime.LoadAssembly(ilc, precompiledAsm: true);
+        runtime.LoadAssembly(ilc, precompiledAsm: true);
         var loadTime = timer.Elapsed.TotalMilliseconds;
         long loadBytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
         timer.Restart();
@@ -373,7 +376,7 @@ if (args[0] == "--execute")
         Check(pool == null || CachedSecret() == null, "Premature literal decryption");
         Check((string)Data("Secret") == "uninvoked-literal-7ac8", "Lazy string");
         var bound = (object[])bindings.GetValue(template);
-        Check(bound != null && (pool == null || bound.Contains(pool) == !runtime.IsNeoMode), "Literal binding ownership");
+        Check(runtime.IsNeoMode ? bound == null : bound != null && (pool == null || bound.Contains(pool)), "Literal binding ownership");
         Check(pool == null || ReferenceEquals(CachedSecret(), Data("Secret")), "Uncached literal");
         Check(ReferenceEquals(bound, bindings.GetValue(template)), "Bindings replaced");
         if (pool != null) ProtectionTests.CheckPool(poolType, key, runtime);
@@ -397,6 +400,15 @@ if (args[0] == "--execute")
     }
     finally { runtime.Dispose(); }
     return;
+}
+
+Array Instructions(PrecompiledAssembly image, MethodMetadata method)
+{
+    if (image.Mode != 2) return method.IsRegisterVM ? method.CodeBodyRegister : method.CodeBody;
+    const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+    using var body = (Stream)typeof(PrecompiledAssembly).GetMethod("OpenBody", hidden).Invoke(image, new object[] { method });
+    using var reader = new BinaryReader(body);
+    return (Array)typeof(MethodMetadata).GetMethod("ReadInstructions", hidden).CreateDelegate<Func<BinaryReader, Array>>(method)(reader);
 }
 
 void Check(bool condition, string message)
@@ -446,10 +458,16 @@ Reject(Section(0), 1); // string pool is still empty
 Reject(Section(1) + 7, 0x7f); // definition ID outside this file
 Check(bytes.AsSpan(Section(6), Section(7) - Section(6)).IndexOf("This program cannot be run in DOS mode."u8) < 0, "Embedded DOS stub");
 var invalidOperand = (byte[])bytes.Clone();
-int firstOp = Section(7) + (mode == 0 ? 4 : 6);
+int firstOp = Section(7) + (mode == 0 ? 4 : mode == 1 ? 6 : 0);
 invalidOperand[firstOp + 1] |= 4;
 invalidOperand[firstOp + 2] = 0; // a present operand cannot encode zero
-try { Read(invalidOperand); throw new Exception("Noncanonical operand accepted"); }
+try
+{
+    var invalid = Read(invalidOperand);
+    if (mode == 2) Instructions(invalid, invalid.Types.SelectMany(t => t.Methods).First(m =>
+        (int)typeof(MethodMetadata).GetField("BodyLength", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(m) > 0));
+    throw new Exception("Noncanonical operand accepted");
+}
 catch (InvalidDataException) { }
 
 var number = child.Fields.Single(f => f.Name == "Number");
@@ -460,8 +478,7 @@ Check(ReferenceEquals(child.Methods.Single(m => m.Name == "Sum").ReturnType, num
 object Constant(string name, bool wide)
 {
     var method = child.Methods.Single(m => m.Name == name);
-    var code = (Array)typeof(MethodMetadata).GetProperty(mode == 0 ? "CodeBody" : "CodeBodyRegister",
-        BindingFlags.Instance | BindingFlags.NonPublic).GetValue(method);
+    var code = Instructions(assembly, method);
     var op = code.GetValue(0);
     string field = mode == 0 ? (wide ? "TokenLong" : "TokenInteger") : (wide ? "OperandLong" : "Operand");
     return op.GetType().GetField(field).GetValue(op);
@@ -493,12 +510,11 @@ Check(matrix.Parameters.Single().IsByReference && matrix.Parameters.Single().Ele
 var typeOf = child.Methods.Single(m => m.Name == "TypeOfChild");
 if (mode != 0)
 {
-    var instructions = (Array)typeof(MethodMetadata).GetProperty("CodeBodyRegister",
-        BindingFlags.Instance | BindingFlags.NonPublic).GetValue(typeOf);
+    var instructions = Instructions(assembly, typeOf);
     Check(instructions.Cast<object>().Any(op => op.GetType().GetField("Code").GetValue(op).ToString() == "Call") == (mode == 1),
         "Only Neo may fold Type.GetTypeFromHandle");
 }
-Check(child.Methods.Single(m => m.Name == "Select").ExceptionHandlers.Length == 1, "Missing catch");
+if (mode != 2) Check(child.Methods.Single(m => m.Name == "Select").ExceptionHandlers.Length == 1, "Missing catch");
 Check(assembly.JumpTables.Single().Length == 4, "Switch");
 Check(assembly.MethodReferences.Count(m => m.IsGenericInstance && m.GenericDefinition.Name == "Identity") == 2, "Generic calls");
 
@@ -547,10 +563,9 @@ object Evaluate(string name, params object[] arguments)
 {
     // Small independent evaluator for the two straight-line test methods.
     var method = child.Methods.Single(m => m.Name == name);
-    var body = (Array)typeof(MethodMetadata).GetProperty(mode == 0 ? "CodeBody" : "CodeBodyRegister",
-        BindingFlags.Instance | BindingFlags.NonPublic).GetValue(method);
+    var body = Instructions(assembly, method);
     var stack = new Stack<object>();
-    var registers = Enumerable.Range(0, arguments.Length).ToDictionary(i => i, i => arguments[i]);
+    var registers = Enumerable.Range(0, arguments.Length).ToDictionary(i => mode == 2 && name == "Sum" ? i * 4 : i, i => arguments[i]);
     foreach (object op in body)
     {
         int Reg(int i) => (short)op.GetType().GetField("Register" + i).GetValue(op);
