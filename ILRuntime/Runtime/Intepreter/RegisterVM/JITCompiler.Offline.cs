@@ -34,6 +34,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     ref var info = ref entry.Owner.Methods[entry.Index];
                     try
                     {
+                        info.SymbolLength = info.CodeBodyRegister.Length;
                         var template = CreateTemplate(info, pair.Value, targets);
                         info.RequiresBinding = RequiresBinding(template);
                         if (info.RequiresBinding) continue;
@@ -53,14 +54,41 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         }
                         frame.Redirections = redirections;
                         frame.CodeBody = null;
-                        info.Frame = frame;
+                        info.Frame = new System.Runtime.CompilerServices.StrongBox<CompiledFrame>(frame);
                         info.FrameData = FrameWriter.Encode(frame, TypeIndex, diagnostics, method.SymbolAddresses);
+                        info.CodeBodyRegister = null;
+                        info.Relocations = null;
+                        info.ExceptionHandlers = null;
                     }
                     catch (Exception error)
                     {
                         throw new InvalidProgramException("Cannot lower " + definition.FullName, error);
                     }
                 }
+                layoutDomain.OfflineFrame = null;
+                RetainTemplateSwitches();
+            }
+
+            void RetainTemplateSwitches()
+            {
+                // Final frames carry their own expanded targets. Only templates
+                // still refer to the module table using pre-expansion addresses.
+                var retained = new List<int[]>();
+                foreach (var owner in assembly.Types)
+                foreach (ref var info in owner.Methods.AsSpan())
+                {
+                    if (!info.RequiresBinding) continue;
+                    for (int pc = 0; pc < info.Relocations.Length; pc++)
+                    {
+                        ref var fix = ref info.Relocations[pc];
+                        if (fix.Kind != RelocationKind.Switch) continue;
+                        var targets = switches[fix.Index];
+                        fix.Index = info.CodeBodyRegister[pc].Operand = retained.Count;
+                        retained.Add(targets);
+                    }
+                }
+                switches.Clear();
+                switches.AddRange(retained);
             }
 
             MethodBodyData CreateTemplate(MethodMetadata info, SymbolicBody body, MethodReference[] targets)

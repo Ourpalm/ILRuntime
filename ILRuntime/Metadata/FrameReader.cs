@@ -1,6 +1,8 @@
 #if ENABLE_NEO_MODE
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Collections.Generic;
 using ILRuntime.CLR.Method;
 using ILRuntime.CLR.TypeSystem;
@@ -18,7 +20,34 @@ namespace ILRuntime.Metadata
         readonly JITCompiler resolver;
         Dictionary<int, IMethod> delegates;
 
-        internal FrameReader(Stream stream, ILMethod method, ModuleBuilder builder) : base(stream)
+        // ILType.MakeGenericInstance and ILMethod.MakeGenericMethod keep the
+        // module's definition entry. Only fixed bodies can use this cache.
+        internal static CompiledFrame Restore(MethodBodyData body, ILMethod method)
+        {
+            var shared = Volatile.Read(ref body.Info.Frame);
+            if (shared == null)
+            {
+                var builder = body.Pending;
+                using var reader = new FrameReader(builder.Assembly.OpenBody(body.Info), method, builder);
+                var frame = reader.Decode(body.Info);
+                if (!method.Definition.HasGenericParameters && !method.Definition.DeclaringType.HasGenericParameters)
+                    return frame;
+
+                // Publish only after resolving all slots and specializing calls.
+                // The struct copy shares arrays. Each ILMethod binds its own Symbols.
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+                body.SymbolAddresses = method.SymbolAddresses;
+#endif
+                var candidate = new StrongBox<CompiledFrame>(frame);
+                shared = Interlocked.CompareExchange(ref body.Info.Frame, candidate, null) ?? candidate;
+            }
+#if DEBUG && !DISABLE_ILRUNTIME_DEBUG
+            method.SetSymbolAddresses(body.SymbolAddresses);
+#endif
+            return shared.Value;
+        }
+
+        FrameReader(Stream stream, ILMethod method, ModuleBuilder builder) : base(stream)
         {
             this.method = method;
             this.builder = builder;
@@ -44,6 +73,7 @@ namespace ILRuntime.Metadata
             int count = Number();
             if (count == 0) return null;
             if (--count > BaseStream.Length - BaseStream.Position) throw new InvalidDataException();
+            if (count == 0) return Array.Empty<T>();
             var items = new T[count];
             for (int i = 0; i < count; i++) items[i] = read();
             return items;
@@ -156,7 +186,7 @@ namespace ILRuntime.Metadata
             return m;
         }
 
-        internal CompiledFrame Restore(MethodMetadata info)
+        CompiledFrame Decode(MethodMetadata info)
         {
             var code = info.ReadInstructions(this);
             lock (builder)
@@ -180,8 +210,9 @@ namespace ILRuntime.Metadata
             f.NeoValueLayouts = Items(() => TypeId()?.NeoValueLayout);
             f.NeoCallParams = Items(Map);
             f.NeoDependencies = Items(Number);
-            f.Redirections = Items(Number);
-            f.VirtualCalls = Items(Number);
+            // Call-site lists have no role once the final opcodes are published.
+            var redirections = Items(Number);
+            var virtualCalls = Items(Number);
             f.SwitchTargets = new Dictionary<int,int[]>();
             f.NeoExceptionHandlers = Items(() => {
                 var h = new ExceptionHandler {
@@ -242,11 +273,11 @@ namespace ILRuntime.Metadata
             foreach (int id in f.NeoDependencies)
                 if (id >= builder.Assembly.MethodReferences.Length || !(indices.Methods[id] is ILMethod))
                     throw new InvalidDataException();
-            foreach (int pc in f.Redirections)
+            foreach (int pc in redirections)
                 if (pc >= code.Length || code[pc].Code != OpCodeREnum.Call && code[pc].Code != OpCodeREnum.Callvirt_CLR)
                     throw new InvalidDataException();
-            if (f.VirtualCalls != null)
-                foreach (int pc in f.VirtualCalls)
+            if (virtualCalls != null)
+                foreach (int pc in virtualCalls)
                 {
                     if (pc >= code.Length || code[pc].Code != OpCodeREnum.Callvirt &&
                         code[pc].Code != OpCodeREnum.Callvirt_IL && code[pc].Code != OpCodeREnum.Callvirt_CLR)
@@ -256,7 +287,7 @@ namespace ILRuntime.Metadata
                     JITCompiler.InitializeCallvirtDispatch(ref op, indices.Methods[op.Operand2]);
                     op.Operand4 |= receiver;
                 }
-            JITCompiler.BindClrRedirections(code, f.Redirections, indices.Methods);
+            JITCompiler.BindClrRedirections(code, redirections, indices.Methods);
             return f;
         }
     }

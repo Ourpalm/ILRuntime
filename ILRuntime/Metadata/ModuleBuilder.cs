@@ -72,8 +72,8 @@ namespace ILRuntime.Metadata
                 var t = Types[i];
                 var info = assembly.Types[i];
                 if (info.BaseType != null) t.BaseType = Type(info.BaseType, t);
-                t.PackingSize = reader.ReadInt16();
-                t.ClassSize = reader.ReadInt32();
+                t.PackingSize = checked((short)reader.ReadOptionalIndex());
+                t.ClassSize = reader.ReadOptionalIndex();
                 Attributes(t);
                 Generics(t, null);
                 foreach (var signature in info.Interfaces)
@@ -90,7 +90,7 @@ namespace ILRuntime.Metadata
                     t.Fields.Add(field);
                     fields.Add(field);
                     if (f.InitialValues != null) field.InitialValue = f.InitialValues;
-                    int offset = reader.ReadInt32();
+                    int offset = reader.ReadOptionalIndex();
                     if (offset >= 0) field.Offset = offset;
                     Constant(field);
                     Attributes(field);
@@ -124,7 +124,7 @@ namespace ILRuntime.Metadata
 
         MethodDefinition Accessor(TypeDefinition owner, MethodSemanticsAttributes semantics)
         {
-            int index = reader.ReadInt32();
+            int index = reader.ReadOptionalIndex();
             if (index == -1) return null;
             var method = methods[index];
             if (method.DeclaringType != owner) throw new InvalidDataException();
@@ -135,16 +135,17 @@ namespace ILRuntime.Metadata
         void Populate(MethodDefinition m, MethodMetadata info)
         {
             var t = m.DeclaringType;
-            m.ImplAttributes = (MethodImplAttributes)reader.ReadUInt16();
-            m.CallingConvention = (MethodCallingConvention)reader.ReadByte();
-            m.ExplicitThis = reader.ReadBoolean();
-            bool init = reader.ReadBoolean();
+            byte flags = reader.ReadByte();
+            m.ExplicitThis = (flags & 1) != 0;
+            bool init = (flags & 2) != 0;
+            m.ImplAttributes = (flags & 64) != 0 ? (MethodImplAttributes)reader.ReadUInt16() : 0;
+            m.CallingConvention = (flags & 128) != 0 ? (MethodCallingConvention)reader.ReadByte() : 0;
             m.ReturnType = Type(info.ReturnType, t, m);
-            Attributes(m);
+            if ((flags & 4) != 0) Attributes(m);
             Generics(t, m);
-            m.MethodReturnType.Attributes = (ParameterAttributes)reader.ReadUInt16();
-            Constant(m.MethodReturnType);
-            Attributes(m.MethodReturnType);
+            if ((flags & 32) != 0) m.MethodReturnType.Attributes = (ParameterAttributes)reader.ReadUInt16();
+            if ((flags & 16) != 0) m.MethodReturnType.Constant = Value();
+            if ((flags & 8) != 0) Attributes(m.MethodReturnType);
             foreach (var sig in info.Parameters)
             {
                 var p = new ParameterDefinition(reader.ReadString(), (ParameterAttributes)reader.ReadUInt16(), Type(sig,t,m));

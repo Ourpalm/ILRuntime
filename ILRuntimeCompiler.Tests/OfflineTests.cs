@@ -39,8 +39,8 @@ static class OfflineTests
                 caller.NeoExecuteBody.Single(op => op.Code == OpCodeREnum.Call).Operand2 ==
                     Array.FindIndex(assembly.MethodReferences, m => m.Name == "Duration"), "Caller file slot or mapping");
             foreach (var name in new[] { "First", "Last", "Copy", "Duration", "Measured", "Virtual", "Independent" })
-                Check(Method("Data", name).Frame.HasValue && !Method("Data", name).RequiresBinding, name);
-            Check(Method("Counter`1", "Add").Frame.HasValue && Method("Counter`1", "Next").RequiresBinding &&
+                Check(Method("Data", name).Frame != null && !Method("Data", name).RequiresBinding, name);
+            Check(Method("Counter`1", "Add").Frame != null && Method("Counter`1", "Next").RequiresBinding &&
                 Method("Child", "Identity").RequiresBinding && Method("Child", "Mix").RequiresBinding, "Generic sharing");
             var absolute = Method("Data", "Absolute").Frame.Value;
             Check(absolute.NeoExecuteBody[absolute.Redirections.Single()].Code == OpCodeREnum.Call,
@@ -48,6 +48,13 @@ static class OfflineTests
             var select = Method("Child", "Select").Frame.Value;
             Check(select.SwitchTargets.Count == 1 && select.NeoExceptionHandlers.Single().TryEnd <
                 select.NeoExceptionHandlers.Single().HandlerStart, "Offline exception or switch data");
+            var selectInfo = Method("Child", "Select");
+            var dynamicSelect = Method("Child", "SelectGeneric");
+            Check(selectInfo.CodeBodyRegister == null && selectInfo.Relocations == null &&
+                selectInfo.ExceptionHandlers == null && assembly.JumpTables.Single().Length == 5 &&
+                dynamicSelect.Relocations.Single(r => r.Kind == RelocationKind.Switch).Index == 0 &&
+                dynamicSelect.CodeBodyRegister.Single(op => op.Code == OpCodeREnum.Switch).Operand == 0,
+                "Only a dynamic switch should need the module table");
             var duration = Method("Data", "Duration").Frame.Value;
             var measured = Method("Data", "Measured").Frame.Value;
             var saved = measured.NeoCallParams.Single(m => m.PrimitiveSize?.Length == 4);
@@ -65,6 +72,13 @@ static class OfflineTests
                 var restored = ((ILMethod)domain.GetType("Example.Child").GetMethod("Select", 1)).DiagnosticFrame;
                 Check(restored.NeoExceptionHandlers.Single().HandlerStart == select.NeoExceptionHandlers.Single().HandlerStart &&
                     restored.SwitchTargets.Single().Value.SequenceEqual(select.SwitchTargets.Single().Value), "Restored exception or switch");
+                foreach (object value in new object[] { 42, "value" })
+                {
+                    var arguments = new[] { domain.GetType(value.GetType()) };
+                    int Select(int index) => (int)domain.InvokeGenericMethod("Example.Child", "SelectGeneric",
+                        arguments, null, value, index);
+                    Check(Select(0) == 1 && Select(4) == 44 && Select(6) == -1, "Template switch targets");
+                }
                 var data = domain.GetType("Example.Data");
                 var target = (ILMethod)data.GetMethod("Duration", 1);
                 Check((int)domain.Invoke("Example.Data", "Caller", null, 42) == 42, "Fixed layout execution");
@@ -105,7 +119,7 @@ static class OfflineTests
         using var input = new BinaryReader(stream, System.Text.Encoding.UTF8, true);
         var file = PrecompiledAssembly.FromStream(input);
         var methods = file.Types.SelectMany(t => t.Methods).ToArray();
-        Check(methods.All(m => m.CodeBodyRegister == null && m.Relocations == null && !m.Frame.HasValue),
+        Check(methods.All(m => m.CodeBodyRegister == null && m.Relocations == null && m.Frame == null),
             "Loading expanded a cold method");
         Check(methods.Any(m => m.BodyLength == 0) && methods.Any(m => m.RequiresBinding) &&
             methods.Any(m => m.BodyLength > 0 && !m.RequiresBinding), "Missing directory kind");
@@ -126,6 +140,10 @@ static class OfflineTests
             stream.Position = 0;
             second.LoadAssembly(stream, precompiledAsm: true);
             Array.Clear(image);
+            var left = CheckSharing(first);
+            var right = CheckSharing(second);
+            Check(!ReferenceEquals(left.NeoExecuteBody, right.NeoExecuteBody) &&
+                !ReferenceEquals(left.LocalTypes, right.LocalTypes), "Shared frames escaped their domain");
             var a = (ILMethod)first.GetType("Example.Data").GetMethod("Absolute", 1);
             var b = (ILMethod)second.GetType("Example.Data").GetMethod("Absolute", 1);
             Check(!a.IsRegisterBodyReady && !b.IsRegisterBodyReady, "Frame published during load");
@@ -140,7 +158,8 @@ static class OfflineTests
             b.Prewarm(true);
             var plain = a.DiagnosticFrame;
             var bound = b.DiagnosticFrame;
-            int pc = plain.Redirections.Single();
+            int pc = Array.FindIndex(plain.NeoExecuteBody, op => op.Code == OpCodeREnum.Call);
+            Check(plain.Redirections == null && bound.Redirections == null, "Retained specialization records");
             Check(plain.NeoExecuteBody[pc].Code == OpCodeREnum.Call &&
                 bound.NeoExecuteBody[pc].Code == OpCodeREnum.Call_CLR_Bound &&
                 plain.NeoExecuteBody.Length == bound.NeoExecuteBody.Length &&
@@ -159,8 +178,58 @@ static class OfflineTests
         finally { second.Dispose(); first.Dispose(); }
     }
 
+    static CompiledFrame CheckSharing(ILRuntime.Runtime.Enviorment.AppDomain domain)
+    {
+        var counter = domain.GetType("Example.Counter`1");
+        var data = domain.GetType("Example.Data");
+        var independent = data.GetMethod("IndependentCall", 1);
+        var child = domain.GetType("Example.Child");
+        var identity = child.GetMethod("Identity", 1);
+        (ILMethod Add, ILMethod Next, ILMethod Call, ILMethod Identity) Close(Type argument)
+        {
+            var type = domain.GetType(argument);
+            var owner = counter.MakeGenericInstance(new[] { new KeyValuePair<string, IType>("T", type) });
+            return ((ILMethod)owner.GetMethod("Add", 2), (ILMethod)owner.GetMethod("Next", 0),
+                (ILMethod)independent.MakeGenericMethod(new[] { type }),
+                (ILMethod)identity.MakeGenericMethod(new[] { type }));
+        }
+        var a = Close(typeof(int));
+        var b = Close(typeof(float));
+        a.Add.Prewarm(false);
+        Check(!b.Add.IsRegisterBodyReady, "Sharing eagerly initialized another method");
+        b.Add.Prewarm(true);
+        Check(!ReferenceEquals(a.Add, b.Add) && !ReferenceEquals(a.Add.DeclearingType, b.Add.DeclearingType) &&
+            ReferenceEquals(a.Add.DiagnosticFrame.NeoExecuteBody, b.Add.DiagnosticFrame.NeoExecuteBody) &&
+            ReferenceEquals(a.Add.DiagnosticFrame.LocalInfos, b.Add.DiagnosticFrame.LocalInfos) &&
+            (int)domain.Invoke(b.Add, null, new object[] { 20, 22 }) == 42, "Generic owner sharing");
+        Check((int)domain.Invoke(a.Next, null, Array.Empty<object>()) == 11 &&
+            (int)domain.Invoke(a.Next, null, Array.Empty<object>()) == 12 &&
+            (int)domain.Invoke(b.Next, null, Array.Empty<object>()) == 11 &&
+            !ReferenceEquals(a.Next.DiagnosticFrame.NeoExecuteBody, b.Next.DiagnosticFrame.NeoExecuteBody),
+            "Shared generic static storage");
+        Check((int)domain.Invoke(a.Call, null, new object[] { -6 }) == 6 &&
+            (int)domain.Invoke(b.Call, null, new object[] { -7 }) == 7 &&
+            !ReferenceEquals(a.Call, b.Call) &&
+            ReferenceEquals(a.Call.DiagnosticFrame.NeoExecuteBody, b.Call.DiagnosticFrame.NeoExecuteBody) &&
+            a.Call.DiagnosticFrame.NeoCallParams.Length == 1 &&
+            ReferenceEquals(a.Call.DiagnosticFrame.NeoCallParams, b.Call.DiagnosticFrame.NeoCallParams),
+            "Generic method sharing");
+        Check((int)domain.Invoke(a.Identity, null, new object[] { 7 }) == 7 &&
+            (float)domain.Invoke(b.Identity, null, new object[] { 1.5f }) == 1.5f &&
+            !ReferenceEquals(a.Identity.DiagnosticFrame.NeoExecuteBody, b.Identity.DiagnosticFrame.NeoExecuteBody),
+            "Context-dependent methods shared a frame");
+        if (a.Add.DebugSymbols != null)
+        {
+            foreach (var instance in new[] { a.Add, b.Add, a.Call, b.Call })
+                Check(instance.RegisterVMSymbols.Values.Any(symbol => ReferenceEquals(symbol.Method, instance)),
+                    "Shared execution data lost the closed method's debug identity");
+        }
+        return a.Call.DiagnosticFrame;
+    }
+
     internal static void CheckSymbols(ILRuntime.Runtime.Enviorment.AppDomain domain)
     {
+        CheckSharing(domain);
         var method = (ILMethod)domain.GetType("Example.Child").GetMethod("Select", 1);
         method.Prewarm(false);
         var frame = method.DiagnosticFrame;

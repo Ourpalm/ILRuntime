@@ -171,29 +171,32 @@ namespace ILRuntime
             string key = Convert.ToBase64String(bytes);
             if (written.TryGetValue(key, out var index))
             {
-                writer.Write(~index);
+                writer.WriteNumber(checked(index * 2 + 1));
                 return;
             }
             written.Add(key, written.Count);
             var cipher = Encrypt(bytes, 0, bytes.Length);
-            writer.Write(cipher.Length);
+            // Even tags encode the ciphertext length in 16-byte blocks.
+            writer.WriteNumber(cipher.Length / 8);
             writer.Write(cipher);
         }
 
         internal int ReadRecord(BinaryReader reader)
         {
-            int size = reader.ReadInt32();
-            if (size < 0)
+            int tag = reader.ReadNumber();
+            if ((tag & 1) != 0)
             {
-                if (~size >= count)
+                if ((tag >> 1) >= count)
 #if DEBUG
                     throw new InvalidDataException("Unknown encrypted record");
 #else
                     throw new InvalidDataException();
 #endif
-                return ~size;
+                return tag >> 1;
             }
-            if (size < 32 || size % 16 != 0 || size > reader.BaseStream.Length - reader.BaseStream.Position)
+            if (tag > int.MaxValue / 8) throw new InvalidDataException();
+            int size = tag * 8;
+            if (size < 32 || size > reader.BaseStream.Length - reader.BaseStream.Position)
 #if DEBUG
                 throw new InvalidDataException("Invalid encrypted record");
 #else

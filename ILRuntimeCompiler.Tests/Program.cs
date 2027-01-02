@@ -431,7 +431,7 @@ foreach (var invalid in new byte[] { 1, 255 })
 {
     var corrupt = (byte[])bytes.Clone();
     corrupt[6] = invalid;
-    corrupt[8] = 0;
+    corrupt[8] = 4;
     try { Read(corrupt); throw new Exception("Invalid mode accepted"); }
     catch (NotSupportedException) { }
 }
@@ -445,7 +445,11 @@ var child = assembly.Types.Single(t => t.Name == "Child");
 #if ENABLE_NEO_MODE && !ILRUNTIME_HARDENED
 OfflineTests.Run(args[0]);
 #endif
-Check(bytes[7] == 2, "Expected compact ILRN");
+Check(bytes[7] == 2 && (bytes[8] & 4) != 0, "Expected compact ILRN");
+var oldFormat = (byte[])bytes.Clone();
+oldFormat[8] &= 0xfb;
+try { Read(oldFormat); throw new Exception("Old metadata layout accepted"); }
+catch (NotSupportedException) { }
 int Section(int index) => BitConverter.ToInt32(bytes, 20 + index * 20);
 void Reject(int offset, byte value)
 {
@@ -455,10 +459,24 @@ void Reject(int offset, byte value)
     catch (InvalidDataException) { }
 }
 Reject(Section(0), 1); // string pool is still empty
-Reject(Section(1) + 7, 0x7f); // definition ID outside this file
+using var encoded = new BinaryReader(new MemoryStream(bytes));
+int AfterNumbers(int offset, int count)
+{
+    encoded.BaseStream.Position = offset;
+    for (int i = 0; i < count; i++) encoded.Read7BitEncodedInt();
+    return checked((int)encoded.BaseStream.Position);
+}
+Reject(AfterNumbers(Section(1), 1), 0x7f); // definition ID outside this file
+foreach (var badCount in new byte[][] { new byte[] { 0x80, 0 }, new byte[] { 255, 255, 255, 255, 8 } })
+{
+    var damaged = (byte[])bytes.Clone();
+    badCount.CopyTo(damaged, Section(1));
+    try { Read(damaged); throw new Exception("Invalid metadata count accepted"); }
+    catch (InvalidDataException) { }
+}
 Check(bytes.AsSpan(Section(6), Section(7) - Section(6)).IndexOf("This program cannot be run in DOS mode."u8) < 0, "Embedded DOS stub");
 var invalidOperand = (byte[])bytes.Clone();
-int firstOp = Section(7) + (mode == 0 ? 4 : mode == 1 ? 6 : 0);
+int firstOp = AfterNumbers(Section(7), mode == 0 ? 1 : mode == 1 ? 2 : 0);
 invalidOperand[firstOp + 1] |= 4;
 invalidOperand[firstOp + 2] = 0; // a present operand cannot encode zero
 try
@@ -489,8 +507,9 @@ Check((int)Constant("Single", false) == BitConverter.SingleToInt32Bits(-1234.125
 Check((long)Constant("NegativeZero", true) == BitConverter.DoubleToInt64Bits(-0.0), "Signed zero bits");
 var invalidSwitch = (byte[])bytes.Clone();
 // Directory entry 5 points at the jump table count, length, then target PCs.
-int jumpTables = BitConverter.ToInt32(bytes, 16 + 5 * 20 + 4);
-BitConverter.GetBytes(int.MaxValue).CopyTo(invalidSwitch, jumpTables + 8);
+int firstTarget = AfterNumbers(Section(5), 2);
+Check(bytes[firstTarget] < 128, "Expected a short switch target");
+invalidSwitch[firstTarget] = 127;
 try { Read(invalidSwitch); throw new Exception("Invalid switch target accepted"); }
 catch (InvalidDataException error) { ProtectionTests.CheckDiagnostic(error, "switch target"); }
 // Corrupt an independent in-memory copy to exercise the writer after read validation.
@@ -515,7 +534,8 @@ if (mode != 0)
         "Only Neo may fold Type.GetTypeFromHandle");
 }
 if (mode != 2) Check(child.Methods.Single(m => m.Name == "Select").ExceptionHandlers.Length == 1, "Missing catch");
-Check(assembly.JumpTables.Single().Length == 4, "Switch");
+Check(assembly.JumpTables.Select(t => t.Length).OrderBy(n => n)
+    .SequenceEqual(mode == 2 ? new[] { 5 } : new[] { 4, 5 }), "Module switch ownership");
 Check(assembly.MethodReferences.Count(m => m.IsGenericInstance && m.GenericDefinition.Name == "Identity") == 2, "Generic calls");
 
 var domain = new ILRuntime.Runtime.Enviorment.AppDomain(mode switch {

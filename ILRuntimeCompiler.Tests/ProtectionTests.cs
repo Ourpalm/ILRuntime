@@ -16,11 +16,11 @@ static class ProtectionTests
         using var writer = new BinaryWriter(stream);
         void WriteRecord(byte[] cipher)
         {
-            writer.Write(cipher.Length);
+            writer.Write7BitEncodedInt(cipher.Length / 8);
             writer.Write(cipher);
         }
         WriteRecord(encrypt(bytes, 0, bytes.Length));
-        writer.Write(~0);
+        writer.Write7BitEncodedInt(1);
         var samples = Enumerable.Range(0, 65).Select(i => new string('x', i)).Append("名字😀").Append(new string('y', 8192)).ToArray();
         foreach (string sample in samples)
         {

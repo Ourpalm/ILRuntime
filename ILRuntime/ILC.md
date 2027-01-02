@@ -47,7 +47,7 @@ finally { domain.Dispose(); }
 
 所有整数以小端写入。文件头偏移 8 的指令集字段中，`0x80000000` 表示操作码混淆及元数据加密，`0x40000000` 表示仅操作码混淆，两者互斥。偏移 12 为段数。普通目录从偏移 16 开始，两种加固目录前均多 16 字节编号表标识。每项 20 字节，依次为段号、偏移、存储长度、解码长度和保护方式。0 表示原始数据，1 表示结构密文，2 表示逐记录密文。寄存器指令直接使用生成编号，补丁指令也使用相同编号。
 
-按 [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) 使用 HKDF-SHA256，盐为 ASCII `ILRN-v2`，两个 info 分别为 `AES-256-CBC`、`HMAC-SHA256`，各派生 32 字节。文件尾是前面全部字节的 32 字节 HMAC。遵循 [Microsoft CBC 认证建议](https://learn.microsoft.com/en-us/dotnet/standard/security/vulnerabilities-cbc-mode)，先验证标签，再解密。每条密文前置独立随机 16 字节 IV，使用 PKCS7 填充。字符串采用 UTF-8，名称和字面量按原始字节去重，正长度引入密文，负数是已写记录索引的按位取反。补充声明块整体加密，加载时解密并构建特性和约束，随后清零临时明文。
+按 [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869) 使用 HKDF-SHA256，盐为 ASCII `ILRN-v2`，两个 info 分别为 `AES-256-CBC`、`HMAC-SHA256`，各派生 32 字节。文件尾是前面全部字节的 32 字节 HMAC。遵循 [Microsoft CBC 认证建议](https://learn.microsoft.com/en-us/dotnet/standard/security/vulnerabilities-cbc-mode)，先验证标签，再解密。每条密文前置独立随机 16 字节 IV，使用 PKCS7 填充。字符串采用 UTF-8，名称和字面量按原始字节去重，记录头使用 7 位变长整数。偶数表示含 IV 的密文块数乘 2（每块 16 字节），奇数表示已有记录索引乘 2 加 1。补充声明块整体加密，加载时解密并构建特性和约束，随后清零临时明文。
 
 每个加密文件共用一个记录池，解析期间将密文连续存放，记录表保存偏移、长度及独立的字符串和 Blob 缓存。两种表示共享同一条记录时，通过严格 UTF-8 编解码复用已缓存的结果。只读取字符串时不会缓存解密后的字节数组。注册和绑定使用的名称可能在加载时解密，与名称共享记录的字面量也会复用该字符串。
 

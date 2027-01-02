@@ -43,6 +43,7 @@ namespace Example
         public static int Last(ref Record value) => value.Count;
         public static Record Copy(Record value) => value;
         public static int Independent<T>(int x) => x + 1;
+        public static int IndependentCall<T>(int x) => Math.Abs(x);
         public static int Absolute(int x) => Math.Abs(x);
         public static int Caller(int x) => Duration(x);
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -147,6 +148,19 @@ namespace Example
                 }
             }
             catch (ArgumentException) { return -1; }
+        }
+
+        public static int SelectGeneric<T>(T value, int index)
+        {
+            switch (index)
+            {
+                case 0: return value == null ? 0 : 1;
+                case 1: return 11;
+                case 2: return 22;
+                case 3: return 33;
+                case 4: return 44;
+                default: return -1;
+            }
         }
     }
 }

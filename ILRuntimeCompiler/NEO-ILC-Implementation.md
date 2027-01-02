@@ -119,7 +119,7 @@
 
 程序集和 HybridPatch 共用 `TypeMetadata`、`MethodMetadata` 等元信息。方法目录沿用现有方法结构，区分无方法体声明和有方法体的方法，后者用 `RequiresBinding` 区分静态与动态。编解码可用独立读写类，避免额外的方法体包装和大量 partial。
 
-先在 `ILRuntime/CLR/PrecompiledAssembly.cs` 核对文件头、模式、段目录和保护标志。沿 `PrecompiledAssembly.Validation.cs`、`PrecompiledAssembly.Module.cs` 查找假定所有方法都已展开或都有 relocation 的逻辑，逐项迁移。NEO 维持 ILRN v2，旧 NEO ILC 和补丁必须重建。Legacy 分支按原约定读写。
+先在 `ILRuntime/CLR/PrecompiledAssembly.cs` 核对文件头、模式、段目录和保护标志。沿 `PrecompiledAssembly.Validation.cs`、`PrecompiledAssembly.Module.cs` 查找假定所有方法都已展开或都有 relocation 的逻辑，逐项迁移。ILRN v2 的 Legacy、NEO 和 HybridPatch 共用紧凑元数据编码。文件头必须带 `CompactMetadataFlag`，旧 ILC 和补丁全部重建。
 
 | 数据 | 写入端 | 加载及首次使用 | 验证重点 |
 | --- | --- | --- | --- |
@@ -270,11 +270,11 @@ pwsh -NoProfile -File ILRuntimeCompiler.Tests/NativeSlots.ps1
 
 ### Legacy 与多程序集
 
-- 完整预编译仅针对 NEO。Legacy RegisterVM 和 StackVM 保留独立 ILC 编译和运行能力，维持现有方法体格式和模板绑定流程，仅适配公共代码变化。
+- 完整预编译仅针对 NEO。Legacy RegisterVM 和 StackVM 保留独立 ILC 编译和运行能力，保留各自的指令集和模板绑定流程，数量、索引及可选字段与 NEO 共用编码。
 - 编译命令中列出的 DLL 构成本次热更程序集集合，每个输入都生成独立 ILC。同一 AppDomain 内相互引用的热更 DLL 一次传齐。未列出的依赖按宿主 CLR 处理，搜索目录只负责定位依赖。取消 --il-reference，不设仅参与解析的热更输入。
 - 运行时保留逐个 LoadAssembly 的接口。调用方保证依赖程序集先加载，不增加批量加载接口，不支持循环引用。
 - 使用者保证相互依赖的热更产物一致。沿用程序集身份解析，不新增依赖 MVID 或布局与签名兼容性校验。
-- 直接替换 NEO 文件格式，版本号保持 ILRN v2，不保留旧格式读取逻辑。旧 ILC 和相关补丁须重新生成，版本号无法区分新旧产物。
+- 版本号保持 ILRN v2，按文件标志拒绝旧格式。旧 Legacy 和 NEO 的 ILC 及补丁须重新生成，宿主 Hash 格式保持不变。
 
 ### 调试、并发与预热
 

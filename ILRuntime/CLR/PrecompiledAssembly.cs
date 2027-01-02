@@ -15,6 +15,7 @@ namespace ILRuntime
         const ushort Version = 2;
         internal EmbeddedSymbols DebugSymbols;
         const uint SymbolFlag = 2;
+        const uint CompactMetadataFlag = 4;
 #if ENABLE_NEO_MODE
         public byte Mode { get; private set; } = 2;
 #else
@@ -79,20 +80,20 @@ namespace ILRuntime
         static bool WriteInline(BinaryWriter writer, int definitionId)
         {
             if (!(writer is PooledMetadataWriter)) return true;
-            writer.Write(definitionId);
+            writer.WriteNumber(definitionId);
             return definitionId == 0;
         }
 
         static void WriteTable<T>(BinaryWriter writer, T[] items, Action<T> write)
         {
-            writer.Write(items.Length);
+            writer.WriteNumber(items.Length);
             foreach (var item in items) write(item);
         }
 #endif
 
         internal static int Count(BinaryReader reader)
         {
-            int n = reader.ReadInt32();
+            int n = reader.ReadNumber();
             if (n < 0 || n > reader.BaseStream.Length - reader.BaseStream.Position)
 #if DEBUG
                 throw new InvalidDataException("Invalid ILRN count");
@@ -153,6 +154,7 @@ namespace ILRuntime
             w.Write(Mode);
             w.Write((byte)(patch != null ? FileKind.Patch : UsesMetadataPools ? FileKind.PooledAssembly : FileKind.Assembly));
             uint flags = protection != null ? EncryptedFlag : tableId != null ? OpcodeOnlyFlag : 0u;
+            flags |= CompactMetadataFlag;
             w.Write(flags | (Mode == 1 ? 1u : 0u) | (DebugSymbols != null ? SymbolFlag : 0));
             w.Write(count);
             if (tableId != null) w.Write(tableId);
@@ -193,7 +195,7 @@ namespace ILRuntime
                 if (protection == null) WriteTable(w, StringReferences, w.Write);
                 else WriteTable(w, StringReferences, value => protection.WriteString(w, value));
             });
-            Emit(Section.Branches, () => WriteTable(w, JumpTables, x => WriteTable(w, x, w.Write)));
+            Emit(Section.Branches, () => WriteTable(w, JumpTables, x => WriteTable(w, x, w.WriteNumber)));
             using var code = new MemoryStream();
             using var bodies = new BinaryWriter(code);
             Emit(Section.Definitions, () =>
@@ -204,7 +206,7 @@ namespace ILRuntime
                 if (UsesMetadataPools)
                 {
                     if (protection != null) protection.WriteRecord(w, Declarations);
-                    else { w.Write(Declarations.Length); w.Write(Declarations); }
+                    else { w.WriteNumber(Declarations.Length); w.Write(Declarations); }
                 }
             });
             Emit(Section.Instructions, () => code.WriteTo(data));
@@ -222,11 +224,11 @@ namespace ILRuntime
                     w.Write(hash);
                     foreach (var type in Types)
                     {
-                        w.Write(type.Index);
+                        w.WriteOptionalIndex(type.Index);
                         w.Write(type.IsNew);
                         foreach (var method in type.Methods)
                         {
-                            w.Write(method.Index);
+                            w.WriteOptionalIndex(method.Index);
                             w.Write(method.IsNew);
                         }
                     }
@@ -300,7 +302,8 @@ namespace ILRuntime
             const uint expectedFlags = 0;
             if (debug && pools == null) throw new InvalidDataException();
 #endif
-            if ((flags & ~SymbolFlag) != (expectedFlags | (mode == 1 ? 1u : 0u)))
+            uint format = CompactMetadataFlag | (mode == 1 ? 1u : 0u);
+            if ((flags & ~SymbolFlag) != (expectedFlags | format))
 #if DEBUG
                 throw new NotSupportedException("Unknown instruction set");
 #else
@@ -402,7 +405,7 @@ namespace ILRuntime
             result.UsesMetadataPools = pools != null;
             result.Mode = mode;
             result.Name = Read(Section.Identity, r => r.ReadString());
-            int DefinitionId(BinaryReader r) => pools == null ? 0 : r.ReadInt32();
+            int DefinitionId(BinaryReader r) => pools == null ? 0 : r.ReadNumber();
             result.TypeReferences = Read(Section.Types, r => ReadTable(r, input => {
                 int id = DefinitionId(input);
                 return id == 0 ? TypeReferenceMetadata.FromStream(input) : new TypeReferenceMetadata { DefinitionId = id };
@@ -421,7 +424,7 @@ namespace ILRuntime
                 protection.Literals = Read(Section.Strings, r => ReadTable(r, protection.ReadRecord));
                 result.literals = protection;
             }
-            result.JumpTables = Read(Section.Branches, r => ReadTable(r, x => ReadTable(x, y => y.ReadInt32())));
+            result.JumpTables = Read(Section.Branches, r => ReadTable(r, x => ReadTable(x, y => y.ReadNumber())));
 #if ENABLE_NEO_MODE
             bool deferred = pools != null;
 #else
@@ -451,10 +454,10 @@ namespace ILRuntime
             {
                 int next = 0;
                 foreach (var type in result.Types)
-                foreach (var method in type.Methods)
+                foreach (ref var method in type.Methods.AsSpan())
                 {
                     if (method.BodyLength == 0) continue;
-                    if (method.BodyOffset != next) throw new InvalidDataException();
+                    method.BodyOffset = next;
                     next = checked(next + method.BodyLength);
                 }
                 if (next != lengths[(int)Section.Instructions]) throw new InvalidDataException();
@@ -489,11 +492,11 @@ namespace ILRuntime
                 info.BaseHash = Convert.ToBase64String(hash);
                 foreach (var type in result.Types)
                 {
-                    type.Index = extension.ReadInt32();
+                    type.Index = extension.ReadOptionalIndex();
                     type.IsNew = extension.ReadBoolean();
                     for (int i = 0; i < type.Methods.Length; i++)
                     {
-                        type.Methods[i].Index = extension.ReadInt32();
+                        type.Methods[i].Index = extension.ReadOptionalIndex();
                         type.Methods[i].IsNew = extension.ReadBoolean();
                     }
                 }

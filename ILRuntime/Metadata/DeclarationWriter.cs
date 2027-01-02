@@ -28,7 +28,7 @@ namespace ILRuntime.Metadata
             var encoder = new DeclarationWriter(w, types, members);
             w.Write(module.Name);
             w.Write(module.Mvid.ToByteArray());
-            w.Write(module.AssemblyReferences.Count);
+            w.WriteNumber(module.AssemblyReferences.Count);
             foreach (var reference in module.AssemblyReferences) w.Write(reference.FullName);
             encoder.Attributes(module.Assembly);
             encoder.Attributes(module);
@@ -37,33 +37,36 @@ namespace ILRuntime.Metadata
         }
 
         void Signature(TypeReference type) => TypeReferenceMetadata.CreateRuntimeSignature(type).WriteToStream(writer);
-        void Accessor(MethodDefinition method) => writer.Write(method == null ? -1 : methods[method]);
+        void Accessor(MethodDefinition method) => writer.WriteOptionalIndex(method == null ? -1 : methods[method]);
 
         void Type(TypeDefinition t)
         {
-            writer.Write(t.PackingSize);
-            writer.Write(t.ClassSize);
+            writer.WriteOptionalIndex(t.PackingSize);
+            writer.WriteOptionalIndex(t.ClassSize);
             Attributes(t);
             Generics(t);
             foreach (var item in t.Interfaces) Attributes(item);
             foreach (var field in t.Fields)
             {
-                writer.Write(field.Offset);
+                writer.WriteOptionalIndex(field.Offset);
                 Constant(field);
                 Attributes(field);
             }
             foreach (var m in t.Methods)
             {
                 if (m.IsPInvokeImpl) throw new NotSupportedException(m.FullName);
-                writer.Write((ushort)m.ImplAttributes);
-                writer.Write((byte)m.CallingConvention);
-                writer.Write(m.ExplicitThis);
-                writer.Write(m.HasBody && m.Body.InitLocals);
-                Attributes(m);
+                var result = m.MethodReturnType;
+                writer.Write((byte)((m.ExplicitThis ? 1 : 0) | (m.HasBody && m.Body.InitLocals ? 2 : 0) |
+                    (m.HasCustomAttributes ? 4 : 0) | (result.HasCustomAttributes ? 8 : 0) |
+                    (result.HasConstant ? 16 : 0) | (result.Attributes != 0 ? 32 : 0) |
+                    (m.ImplAttributes != 0 ? 64 : 0) | (m.CallingConvention != 0 ? 128 : 0)));
+                if (m.ImplAttributes != 0) writer.Write((ushort)m.ImplAttributes);
+                if (m.CallingConvention != 0) writer.Write((byte)m.CallingConvention);
+                if (m.HasCustomAttributes) Attributes(m);
                 Generics(m);
-                writer.Write((ushort)m.MethodReturnType.Attributes);
-                Constant(m.MethodReturnType);
-                Attributes(m.MethodReturnType);
+                if (result.Attributes != 0) writer.Write((ushort)result.Attributes);
+                if (result.HasConstant) Value(result.Constant);
+                if (result.HasCustomAttributes) Attributes(result);
                 foreach (var p in m.Parameters)
                 {
                     writer.Write(p.Name);
@@ -72,7 +75,7 @@ namespace ILRuntime.Metadata
                     Attributes(p);
                 }
             }
-            writer.Write(t.Properties.Count);
+            writer.WriteNumber(t.Properties.Count);
             foreach (var p in t.Properties)
             {
                 writer.Write(p.Name);
@@ -83,7 +86,7 @@ namespace ILRuntime.Metadata
                 Constant(p);
                 Attributes(p);
             }
-            writer.Write(t.Events.Count);
+            writer.WriteNumber(t.Events.Count);
             foreach (var e in t.Events)
             {
                 writer.Write(e.Name);
@@ -102,7 +105,7 @@ namespace ILRuntime.Metadata
             {
                 writer.Write((ushort)p.Attributes);
                 Attributes(p);
-                writer.Write(p.Constraints.Count);
+                writer.WriteNumber(p.Constraints.Count);
                 foreach (var c in p.Constraints)
                 {
                     Signature(c.ConstraintType);
@@ -113,15 +116,15 @@ namespace ILRuntime.Metadata
 
         void Attributes(ICustomAttributeProvider owner)
         {
-            writer.Write(owner.CustomAttributes.Count);
+            writer.WriteNumber(owner.CustomAttributes.Count);
             foreach (var a in owner.CustomAttributes)
             {
                 MethodReferenceMetadata.Create(a.Constructor, members).WriteToStream(writer);
-                writer.Write(a.ConstructorArguments.Count);
+                writer.WriteNumber(a.ConstructorArguments.Count);
                 foreach (var arg in a.ConstructorArguments) Argument(arg);
-                writer.Write(a.Fields.Count);
+                writer.WriteNumber(a.Fields.Count);
                 foreach (var f in a.Fields) { writer.Write(f.Name); Argument(f.Argument); }
-                writer.Write(a.Properties.Count);
+                writer.WriteNumber(a.Properties.Count);
                 foreach (var p in a.Properties) { writer.Write(p.Name); Argument(p.Argument); }
             }
         }
@@ -141,7 +144,7 @@ namespace ILRuntime.Metadata
                 case CustomAttributeArgument a: writer.Write((byte)33); Argument(a); return;
                 case CustomAttributeArgument[] items:
                     writer.Write((byte)34);
-                    writer.Write(items.Length);
+                    writer.WriteNumber(items.Length);
                     foreach (var item in items) Argument(item);
                     return;
             }

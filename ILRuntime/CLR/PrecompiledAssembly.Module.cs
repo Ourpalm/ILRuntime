@@ -149,6 +149,19 @@ namespace ILRuntime
 #else
                 throw new InvalidDataException();
 #endif
+#if ENABLE_NEO_MODE
+            // Cecil now owns the signatures. Template validation still needs
+            // the return type and slot counts. Source scopes need the locals.
+            info.Overrides = null;
+            info.GenericParameters = null;
+            if (!info.RequiresBinding)
+            {
+                info.ReturnType = null;
+                info.Parameters = null;
+                if (DebugSymbols == null) info.LocalVariables = null;
+                return new MethodBodyData { Info = info, Pending = builder };
+            }
+#endif
             return new MethodBodyData { Info = info, Pending = builder, Owner = method };
         }
 
@@ -163,7 +176,6 @@ namespace ILRuntime
 #else
             ValidateBody(info);
 #endif
-            template.Info = info;
 #endif
             var body = method.Body;
             TypeReference TypeAt(int i) => builder.Type(TypeReferences[i], method.DeclaringType, method);
@@ -235,6 +247,12 @@ namespace ILRuntime
                 }
             }
             var catches = info.ExceptionHandlers.Select(h => h.CatchTypeIndex < 0 ? null : TypeAt(h.CatchTypeIndex)).ToArray();
+#if ENABLE_NEO_MODE
+            info.ReturnType = null;
+            info.Parameters = null;
+            if (DebugSymbols == null) info.LocalVariables = null;
+            template.Info = info;
+#endif
             template.Bindings = tokens;
             template.Constraints = constraints;
             template.CatchTypes = catches;

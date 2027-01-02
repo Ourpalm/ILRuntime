@@ -49,28 +49,28 @@ namespace ILRuntime.Metadata
         {
             writer.Write((uint)Attributes);
             writer.Write(RequiresVirtualBinding);
-            writer.Write(Interfaces.Length);
+            writer.WriteNumber(Interfaces.Length);
             foreach (var item in Interfaces) item.WriteToStream(writer);
             foreach (var method in Methods)
             {
                 writer.Write((ushort)method.Attributes);
-                writer.Write(method.Overrides.Length);
-                foreach (var index in method.Overrides) writer.Write(index);
+                writer.WriteNumber(method.Overrides.Length);
+                foreach (var index in method.Overrides) writer.WriteNumber(index);
             }
             foreach (var field in Fields) writer.Write((ushort)field.Attributes);
             if (Layout == null) return;
-            writer.Write(StaticPrimitiveBytes);
-            writer.Write(StaticReferenceCount);
+            writer.WriteNumber(StaticPrimitiveBytes);
+            writer.WriteNumber(StaticReferenceCount);
             foreach (var field in Fields)
             {
-                writer.Write(field.PrimitiveOffset);
-                writer.Write(field.ReferenceOffset);
+                writer.WriteNumber(field.PrimitiveOffset);
+                writer.WriteNumber(field.ReferenceOffset);
             }
-            writer.Write(InterfaceOffsets.Length);
+            writer.WriteNumber(InterfaceOffsets.Length);
             foreach (var item in InterfaceOffsets)
             {
                 writer.Write(item.Name);
-                writer.Write(item.Slot);
+                writer.WriteNumber(item.Slot);
             }
         }
 
@@ -84,21 +84,21 @@ namespace ILRuntime.Metadata
             {
                 Methods[i].Attributes = (MethodAttributes)reader.ReadUInt16();
                 var overrides = new int[PrecompiledAssembly.Count(reader)];
-                for (int j = 0; j < overrides.Length; j++) overrides[j] = reader.ReadInt32();
+                for (int j = 0; j < overrides.Length; j++) overrides[j] = reader.ReadNumber();
                 Methods[i].Overrides = overrides;
             }
             for (int i = 0; i < Fields.Length; i++) Fields[i].Attributes = (FieldAttributes)reader.ReadUInt16();
             if (Layout == null) return;
-            StaticPrimitiveBytes = reader.ReadInt32();
-            StaticReferenceCount = reader.ReadInt32();
+            StaticPrimitiveBytes = reader.ReadNumber();
+            StaticReferenceCount = reader.ReadNumber();
             for (int i = 0; i < Fields.Length; i++)
             {
-                Fields[i].PrimitiveOffset = reader.ReadInt32();
-                Fields[i].ReferenceOffset = reader.ReadInt32();
+                Fields[i].PrimitiveOffset = reader.ReadNumber();
+                Fields[i].ReferenceOffset = reader.ReadNumber();
             }
             InterfaceOffsets = new (string, int)[PrecompiledAssembly.Count(reader)];
             for (int i = 0; i < InterfaceOffsets.Length; i++)
-                InterfaceOffsets[i] = (reader.ReadString(), reader.ReadInt32());
+                InterfaceOffsets[i] = (reader.ReadString(), reader.ReadNumber());
         }
 
         public TypeMetadata() { }
@@ -117,28 +117,26 @@ namespace ILRuntime.Metadata
         {
             bw.Write(Name);
             bw.Write(Namespace);
-            bw.Write(Layout != null);
+            bw.Write((byte)((Layout != null ? 1 : 0) | (IsGenericDefinition ? 2 : 0) | (BaseType != null ? 4 : 0)));
             Layout?.Write(bw);
-            bw.Write(IsGenericDefinition);
-            bw.Write(Fields.Length);
+            bw.WriteNumber(Fields.Length);
             for (int i = 0; i < Fields.Length; i++)
             {
                 Fields[i].WriteToStream(bw);
             }
-            bw.Write(Methods.Length);
+            bw.WriteNumber(Methods.Length);
             for (int i = 0; i < Methods.Length; i++)
             {
                 Methods[i].WriteToStream(bw, bodies);
             }
             if (IsGenericDefinition)
             {
-                bw.Write(GenericParameters.Length);
+                bw.WriteNumber(GenericParameters.Length);
                 for (int i = 0; i < GenericParameters.Length; i++)
                 {
                     bw.Write(GenericParameters[i]);
                 }
             }
-            bw.Write(BaseType != null);
             if (BaseType != null)
             {
                 BaseType.WriteToStream(bw);
@@ -150,8 +148,9 @@ namespace ILRuntime.Metadata
             TypeMetadata info = new TypeMetadata();
             info.Name = br.ReadString();
             info.Namespace = br.ReadString();
-            if (br.ReadBoolean()) info.Layout = PrecompiledTypeLayout.Read(br);
-            info.IsGenericDefinition = br.ReadBoolean();
+            int flags = br.ReadFlags(7);
+            if ((flags & 1) != 0) info.Layout = PrecompiledTypeLayout.Read(br);
+            info.IsGenericDefinition = (flags & 2) != 0;
             int cnt = PrecompiledAssembly.Count(br);
             info.Fields = new FieldMetadata[cnt];
             for (int i = 0; i < cnt; i++)
@@ -173,7 +172,7 @@ namespace ILRuntime.Metadata
                     info.GenericParameters[i] = br.ReadString();
                 }
             }
-            if(br.ReadBoolean())
+            if ((flags & 4) != 0)
             {
                 info.BaseType = TypeReferenceMetadata.FromStream(br);
             }
@@ -195,11 +194,11 @@ namespace ILRuntime.Metadata
         public void WriteToStream(BinaryWriter bw)
         {
             bw.Write(Name);
-            bw.Write(IsStatic);
+            bw.Write((byte)((IsStatic ? 1 : 0) | (InitialValues?.Length > 0 ? 2 : 0)));
             FieldType.WriteToStream(bw);
-            bw.Write(InitialValues != null ? InitialValues.Length : 0);
-            if (InitialValues != null)
+            if (InitialValues?.Length > 0)
             {
+                bw.WriteNumber(InitialValues.Length);
                 bw.Write(InitialValues);
             }
         }
@@ -208,12 +207,14 @@ namespace ILRuntime.Metadata
         {
             FieldMetadata info = new FieldMetadata();
             info.Name = br.ReadString();
-            info.IsStatic= br.ReadBoolean();
+            int flags = br.ReadFlags(3);
+            info.IsStatic = (flags & 1) != 0;
             info.FieldType = TypeReferenceMetadata.FromStream(br);
-            int cnt = PrecompiledAssembly.Count(br);
-            if(cnt >0)
+            if ((flags & 2) != 0)
             {
-                info.InitialValues = br.ReadBytes(cnt);
+                int count = PrecompiledAssembly.Count(br);
+                if (count == 0) throw new InvalidDataException();
+                info.InitialValues = br.ReadBytes(count);
             }
             return info;
         }
@@ -246,9 +247,8 @@ namespace ILRuntime.Metadata
         public void WriteToStream(BinaryWriter bw)
         {
             bw.Write(Name);
-            bw.Write(IsStatic);
-            bw.Write(IsInternal);
-            bw.Write(FieldIndex);
+            bw.Write((byte)((IsStatic ? 1 : 0) | (IsInternal ? 2 : 0)));
+            bw.WriteNumber(FieldIndex);
             FieldType.WriteToStream(bw);
             DeclaringType.WriteToStream(bw);
         }
@@ -257,9 +257,10 @@ namespace ILRuntime.Metadata
         {
             FieldReferenceMetadata info = new FieldReferenceMetadata();
             info.name = MetadataName.Read(br);
-            info.IsStatic = br.ReadBoolean();
-            info.IsInternal = br.ReadBoolean();
-            info.FieldIndex = br.ReadInt32();
+            int flags = br.ReadFlags(3);
+            info.IsStatic = (flags & 1) != 0;
+            info.IsInternal = (flags & 2) != 0;
+            info.FieldIndex = br.ReadNumber();
             info.FieldType = TypeReferenceMetadata.FromStream(br);
             info.DeclaringType = TypeReferenceMetadata.FromStream(br);
             return info;
@@ -352,13 +353,11 @@ namespace ILRuntime.Metadata
 
         public void WriteToStream(BinaryWriter bw)
         {
-            bw.Write(IsGenericInstance);
-            bw.Write(IsInternal);
-            bw.Write(IsStatic);
+            bw.Write((byte)((IsGenericInstance ? 1 : 0) | (IsInternal ? 2 : 0) | (IsStatic ? 4 : 0)));
             if (IsGenericInstance)
             {
                 GenericDefinition.WriteToStream(bw);
-                bw.Write(GenericArguments.Length);
+                bw.WriteNumber(GenericArguments.Length);
                 for (int i = 0; i < GenericArguments.Length; i++)
                 {
                     var arg = GenericArguments[i];
@@ -370,9 +369,9 @@ namespace ILRuntime.Metadata
             {
                 DeclaringType.WriteToStream(bw);
                 ReturnType.WriteToStream(bw);
-                bw.Write(GenericArity);
+                bw.WriteNumber(GenericArity);
                 bw.Write(Name);
-                bw.Write(Parameters.Length);
+                bw.WriteNumber(Parameters.Length);
                 for (int i = 0; i < Parameters.Length; i++)
                 {
                     Parameters[i].WriteToStream(bw);
@@ -383,9 +382,10 @@ namespace ILRuntime.Metadata
         public static MethodReferenceMetadata FromStream(BinaryReader br)
         {
             MethodReferenceMetadata info = new MethodReferenceMetadata();
-            info.IsGenericInstance = br.ReadBoolean();
-            info.IsInternal = br.ReadBoolean();
-            info.IsStatic = br.ReadBoolean();
+            int flags = br.ReadFlags(7);
+            info.IsGenericInstance = (flags & 1) != 0;
+            info.IsInternal = (flags & 2) != 0;
+            info.IsStatic = (flags & 4) != 0;
             if (info.IsGenericInstance)
             {
                 info.GenericDefinition = FromStream(br);
@@ -406,7 +406,7 @@ namespace ILRuntime.Metadata
             {
                 info.DeclaringType = TypeReferenceMetadata.FromStream(br);
                 info.ReturnType = TypeReferenceMetadata.FromStream(br);
-                info.GenericArity = br.ReadInt32();
+                info.GenericArity = br.ReadNumber();
                 if ((uint)info.GenericArity > ushort.MaxValue)
 #if DEBUG
                     throw new InvalidDataException("Invalid generic arity");
@@ -439,14 +439,14 @@ namespace ILRuntime.Metadata
         public void WriteToStream(BinaryWriter bw)
         {
             bw.Write(HandlerType);
-            bw.Write(TryStart);
-            bw.Write(TryEnd);
-            bw.Write(HandlerStart);
-            bw.Write(HandlerEnd);
-            bw.Write(CatchTypeIndex);
+            bw.WriteNumber(TryStart);
+            bw.WriteNumber(TryEnd);
+            bw.WriteNumber(HandlerStart);
+            bw.WriteNumber(HandlerEnd);
+            bw.WriteOptionalIndex(CatchTypeIndex);
 #if ENABLE_NEO_MODE
             if (HandlerType == (byte)Mono.Cecil.Cil.ExceptionHandlerType.Filter)
-                bw.Write(FilterStart);
+                bw.WriteNumber(FilterStart);
 #endif
         }
 
@@ -455,15 +455,15 @@ namespace ILRuntime.Metadata
             var handler = new ExceptionHandlerMetadata
             {
                 HandlerType = br.ReadByte(),
-                TryStart = br.ReadInt32(),
-                TryEnd = br.ReadInt32(),
-                HandlerStart = br.ReadInt32(),
-                HandlerEnd = br.ReadInt32(),
-                CatchTypeIndex = br.ReadInt32(),
+                TryStart = br.ReadNumber(),
+                TryEnd = br.ReadNumber(),
+                HandlerStart = br.ReadNumber(),
+                HandlerEnd = br.ReadNumber(),
+                CatchTypeIndex = br.ReadOptionalIndex(),
             };
 #if ENABLE_NEO_MODE
             if (handler.HandlerType == (byte)Mono.Cecil.Cil.ExceptionHandlerType.Filter)
-                handler.FilterStart = br.ReadInt32();
+                handler.FilterStart = br.ReadNumber();
             else handler.FilterStart = -1;
 #endif
             return handler;
@@ -496,47 +496,53 @@ namespace ILRuntime.Metadata
         internal Relocation[] Relocations { get; set; }
 #if ENABLE_NEO_MODE
         internal bool RequiresBinding;
-        internal Runtime.Intepreter.RegisterVM.CompiledFrame? Frame;
+        // The frame is a large value type. Cold directory entries need only a
+        // reference, populated by the compiler or a shared generic definition.
+        internal System.Runtime.CompilerServices.StrongBox<Runtime.Intepreter.RegisterVM.CompiledFrame> Frame;
         internal byte[] FrameData;
         internal int BodyOffset, BodyLength, InstructionCount, SymbolLength;
 
+        // Records are contiguous. The loader reconstructs offsets from lengths.
+        const byte TemplateBody = 1, FixedBody = 2, SeparateSymbolLength = 4;
+
         void WriteBody(PooledMetadataWriter directory, BinaryWriter bodies)
         {
-            if (directory.Bodies != null)
+            bool copying = directory.Bodies != null;
+            if (copying ? BodyLength == 0 : !Definition.HasBody)
             {
-                if (BodyLength == 0) { directory.Write((byte)0); return; }
-                directory.Write((byte)(RequiresBinding ? 1 : 2));
-                directory.Write(BodyOffset);
-                directory.Write(RegisterCount);
-                directory.Write(SymbolLength);
-                directory.Write(InstructionCount);
-                directory.Write(BodyLength);
+                directory.Write((byte)0);
+                return;
+            }
+            var code = copying ? null : RequiresBinding ? CodeBodyRegister : Frame.Value.NeoExecuteBody;
+            int count = copying ? InstructionCount : code.Length;
+            byte kind = RequiresBinding ? TemplateBody : FixedBody;
+            if (count != SymbolLength) kind |= SeparateSymbolLength;
+            directory.Write(kind);
+            directory.WriteNumber(RegisterCount);
+            directory.WriteNumber(count);
+            if (count != SymbolLength) directory.WriteNumber(SymbolLength);
+            if (copying)
+            {
+                directory.WriteNumber(BodyLength);
                 bodies.Write(directory.Bodies, BodyOffset, BodyLength);
                 return;
             }
-            if (!Definition.HasBody) { directory.Write((byte)0); return; }
-            directory.Write((byte)(RequiresBinding ? 1 : 2));
             int start = checked((int)bodies.BaseStream.Position);
-            directory.Write(start);
-            directory.Write(RegisterCount);
-            directory.Write(CodeBodyRegister.Length);
-            var code = RequiresBinding ? CodeBodyRegister : Frame.Value.NeoExecuteBody;
-            directory.Write(code.Length);
             foreach (var op in code) CompactInstructions.Write(bodies, op, directory.OpcodeIds);
             if (RequiresBinding)
             {
-                bodies.Write(Relocations.Count(r => r.Kind != RelocationKind.Registers));
+                bodies.WriteNumber(Relocations.Count(r => r.Kind != RelocationKind.Registers));
                 for (int i = 0; i < Relocations.Length; i++)
                 {
                     if (Relocations[i].Kind == RelocationKind.Registers) continue;
-                    bodies.Write(i);
+                    bodies.WriteNumber(i);
                     Relocations[i].Write(bodies);
                 }
-                bodies.Write(ExceptionHandlers.Length);
+                bodies.WriteNumber(ExceptionHandlers.Length);
                 foreach (var handler in ExceptionHandlers) handler.WriteToStream(bodies);
             }
             else bodies.Write(FrameData);
-            directory.Write(checked((int)bodies.BaseStream.Position - start));
+            directory.WriteNumber(checked((int)bodies.BaseStream.Position - start));
         }
 
         internal OpCodeR[] ReadInstructions(BinaryReader reader)
@@ -561,22 +567,23 @@ namespace ILRuntime.Metadata
         public void WriteToStream(BinaryWriter bw, BinaryWriter bodies)
         {
             bw.Write(Name);
-            bw.Write(IsStatic);
-            bw.Write(IsRegisterVM);
+            bool locals = bodies != null && LocalVariables.Length != 0;
+            bw.Write((byte)((IsStatic ? 1 : 0) | (IsRegisterVM ? 2 : 0) |
+                (GenericParameters.Length != 0 ? 4 : 0) | (Parameters.Length != 0 ? 8 : 0) | (locals ? 16 : 0)));
             ReturnType.WriteToStream(bw);
-            bw.Write(GenericParameters.Length);
+            if (GenericParameters.Length != 0) bw.WriteNumber(GenericParameters.Length);
             for (int i = 0; i < GenericParameters.Length; i++)
             {
                 if (bw is PooledMetadataWriter) bw.Write(GenericParameters[i].Name);
                 else GenericParameters[i].WriteToStream(bw);
             }
-            bw.Write(Parameters.Length);
+            if (Parameters.Length != 0) bw.WriteNumber(Parameters.Length);
             for (int i = 0; i < Parameters.Length; i++)
             {
                 Parameters[i].WriteToStream(bw);
             }
             if (bodies == null) return;
-            bw.Write(LocalVariables.Length);
+            if (locals) bw.WriteNumber(LocalVariables.Length);
             for (int i = 0; i < LocalVariables.Length; i++)
             {
                 LocalVariables[i].WriteToStream(bw);
@@ -590,8 +597,8 @@ namespace ILRuntime.Metadata
 #endif
             if (IsRegisterVM)
             {
-                bodies.Write(RegisterCount);
-                bodies.Write(CodeBodyRegister.Length);
+                bodies.WriteNumber(RegisterCount);
+                bodies.WriteNumber(CodeBodyRegister.Length);
                 for (int i = 0; i < CodeBodyRegister.Length; i++)
                 {
                     var op = CodeBodyRegister[i];
@@ -611,17 +618,17 @@ namespace ILRuntime.Metadata
                 int fixCount = 0;
                 foreach (var fix in Relocations)
                     if (fix.Kind != RelocationKind.Registers) fixCount++;
-                bw.Write(fixCount);
+                bw.WriteNumber(fixCount);
                 for (int i = 0; i < Relocations.Length; i++)
                 {
                     if (Relocations[i].Kind == RelocationKind.Registers) continue;
-                    bw.Write(i);
+                    bw.WriteNumber(i);
                     Relocations[i].Write(bw);
                 }
             }
             else
             {
-                bodies.Write(CodeBody.Length);
+                bodies.WriteNumber(CodeBody.Length);
                 for (int i = 0; i < CodeBody.Length; i++)
                 {
                     var opcode = CodeBody[i];
@@ -635,7 +642,7 @@ namespace ILRuntime.Metadata
                     bodies.Write(opcode.TokenLong);
                 }
             }
-            bw.Write(ExceptionHandlers != null ? ExceptionHandlers.Length : 0);
+            bw.WriteNumber(ExceptionHandlers != null ? ExceptionHandlers.Length : 0);
             if (ExceptionHandlers != null)
             {
                 for (int i = 0; i < ExceptionHandlers.Length; i++)
@@ -649,10 +656,11 @@ namespace ILRuntime.Metadata
         {
             MethodMetadata info = new MethodMetadata();
             info.Name = br.ReadString();
-            info.IsStatic = br.ReadBoolean();
-            info.IsRegisterVM = br.ReadBoolean();
+            int flags = br.ReadFlags(bodies == null ? 15 : 31);
+            info.IsStatic = (flags & 1) != 0;
+            info.IsRegisterVM = (flags & 2) != 0;
             info.ReturnType = TypeReferenceMetadata.FromStream(br);
-            int cnt = PrecompiledAssembly.Count(br);
+            int cnt = (flags & 4) != 0 ? PrecompiledAssembly.Count(br) : 0;
             info.GenericParameters = new TypeReferenceMetadata[cnt];
             for (int i = 0; i < cnt; i++)
             {
@@ -660,14 +668,14 @@ namespace ILRuntime.Metadata
                     ? new TypeReferenceMetadata { IsGenericParameter = true, MethodParameter = true, GenericPosition = i, Name = br.ReadString() }
                     : TypeReferenceMetadata.FromStream(br);
             }
-            cnt = PrecompiledAssembly.Count(br);
+            cnt = (flags & 8) != 0 ? PrecompiledAssembly.Count(br) : 0;
             info.Parameters = new TypeReferenceMetadata[cnt];
             for (int i = 0; i < cnt; i++)
             {
                 info.Parameters[i] = TypeReferenceMetadata.FromStream(br);
             }
             if (bodies == null) return info;
-            cnt = PrecompiledAssembly.Count(br);
+            cnt = (flags & 16) != 0 ? PrecompiledAssembly.Count(br) : 0;
             info.LocalVariables = new TypeReferenceMetadata[cnt];
             for (int i = 0; i < cnt; i++)
             {
@@ -678,13 +686,15 @@ namespace ILRuntime.Metadata
             {
                 byte kind = br.ReadByte();
                 if (kind == 0) return info;
-                if (kind > 2) throw new InvalidDataException();
-                info.RequiresBinding = kind == 1;
-                info.BodyOffset = br.ReadInt32();
-                info.RegisterCount = br.ReadInt16();
-                info.SymbolLength = br.ReadInt32();
-                info.InstructionCount = br.ReadInt32();
-                info.BodyLength = br.ReadInt32();
+                if (kind != TemplateBody && kind != FixedBody && kind != (FixedBody | SeparateSymbolLength))
+                    throw new InvalidDataException();
+                info.RequiresBinding = kind == TemplateBody;
+                int registers = br.ReadNumber();
+                if (registers > short.MaxValue) throw new InvalidDataException();
+                info.RegisterCount = (short)registers;
+                info.InstructionCount = br.ReadNumber();
+                info.SymbolLength = (kind & SeparateSymbolLength) != 0 ? br.ReadNumber() : info.InstructionCount;
+                info.BodyLength = br.ReadNumber();
                 if (info.RegisterCount < info.Parameters.Length + cnt + (info.IsStatic ? 0 : 1) ||
                     info.SymbolLength <= 0 || info.InstructionCount <= 0 || info.InstructionCount > info.BodyLength / 2 ||
                     info.RequiresBinding && info.SymbolLength != info.InstructionCount)
@@ -692,7 +702,7 @@ namespace ILRuntime.Metadata
                 return info;
             }
 #endif
-            if (info.IsRegisterVM) info.RegisterCount = bodies.ReadInt16();
+            if (info.IsRegisterVM) info.RegisterCount = checked((short)bodies.ReadNumber());
             cnt = PrecompiledAssembly.Count(bodies);
             if (info.IsRegisterVM)
             {
@@ -733,7 +743,7 @@ namespace ILRuntime.Metadata
             int previous = -1;
             for (int i = 0; i < fixCount; i++)
             {
-                int pc = br.ReadInt32();
+                int pc = br.ReadNumber();
                 if (pc <= previous || pc >= cnt)
 #if DEBUG
                     throw new InvalidDataException("Invalid template fixup index");
@@ -908,13 +918,11 @@ namespace ILRuntime.Metadata
             if (bw is PooledMetadataWriter pool && !pool.BeginSignature(this)) return;
             bw.Write(Wrapper);
             if (Wrapper == 1 || Wrapper == 2) Modifier.WriteToStream(bw);
-            bw.Write((byte)(IsPointer ? 2 : IsByReference ? 1 : 0));
-            bw.Write(AssemblyIdentity != null);
+            bw.Write((byte)((IsPointer ? 2 : IsByReference ? 1 : 0) | (AssemblyIdentity != null ? 4 : 0) |
+                (IsGenericParameter ? 8 : 0) | (IsGenericInstance ? 16 : 0) | (IsInternal ? 32 : 0) |
+                (IsArray ? 64 : 0)));
             if (AssemblyIdentity != null) bw.Write(AssemblyIdentity);
-            bw.Write(ArrayRank);
-            bw.Write(IsGenericParameter);
-            bw.Write(IsGenericInstance);
-            bw.Write(IsInternal);
+            if (IsArray) bw.Write(ArrayRank);
             if (IsByReference || IsPointer || IsArray)
             {
                 ElementType.WriteToStream(bw);
@@ -922,13 +930,13 @@ namespace ILRuntime.Metadata
             else if (IsGenericParameter)
             {
                 bw.Write(MethodParameter);
-                bw.Write(GenericPosition);
+                bw.WriteNumber(GenericPosition);
                 if (!(bw is ReferenceKeyWriter)) bw.Write(Name);
             }
             else if (IsGenericInstance)
             {
                 ElementType.WriteToStream(bw);
-                bw.Write(GenericArguments.Length);
+                bw.WriteNumber(GenericArguments.Length);
                 for(int i = 0;i< GenericArguments.Length;i++)
                 {
                     var arg = GenericArguments[i];
@@ -939,7 +947,7 @@ namespace ILRuntime.Metadata
             else
             {
                 bw.Write(ValueType);
-                bw.Write(Arity);
+                bw.WriteNumber(Arity);
                 bw.Write(Name);
             }
         }
@@ -953,20 +961,21 @@ namespace ILRuntime.Metadata
             info.Wrapper = br.ReadByte();
             if (info.Wrapper > 4) throw new InvalidDataException();
             if (info.Wrapper == 1 || info.Wrapper == 2) info.Modifier = FromStream(br);
-            byte indirection = br.ReadByte();
+            int flags = br.ReadFlags(127);
+            int indirection = flags & 3;
             info.IsByReference = indirection == 1;
             info.IsPointer = indirection == 2;
-            if (br.ReadBoolean()) info.AssemblyIdentity = br.ReadString();
-            info.ArrayRank = br.ReadByte();
+            if ((flags & 4) != 0) info.AssemblyIdentity = br.ReadString();
+            if ((flags & 64) != 0) info.ArrayRank = br.ReadByte();
             if (indirection > 2 || (indirection != 0 && info.IsArray))
 #if DEBUG
                 throw new InvalidDataException("Invalid ILRN type indirection");
 #else
                 throw new InvalidDataException();
 #endif
-            info.IsGenericParameter = br.ReadBoolean();
-            info.IsGenericInstance = br.ReadBoolean();
-            info.IsInternal = br.ReadBoolean();
+            info.IsGenericParameter = (flags & 8) != 0;
+            info.IsGenericInstance = (flags & 16) != 0;
+            info.IsInternal = (flags & 32) != 0;
             if (info.IsByReference || info.IsPointer || info.IsArray)
             {
                 info.ElementType = FromStream(br);
@@ -974,7 +983,7 @@ namespace ILRuntime.Metadata
             else if (info.IsGenericParameter)
             {
                 info.MethodParameter = br.ReadBoolean();
-                info.GenericPosition = br.ReadInt32();
+                info.GenericPosition = br.ReadNumber();
                 if ((uint)info.GenericPosition > ushort.MaxValue)
 #if DEBUG
                     throw new InvalidDataException("Invalid generic position");
@@ -996,7 +1005,7 @@ namespace ILRuntime.Metadata
             else
             {
                 info.ValueType = br.ReadBoolean();
-                info.Arity = br.ReadInt32();
+                info.Arity = br.ReadNumber();
                 if ((uint)info.Arity > ushort.MaxValue) throw new InvalidDataException();
                 info.name = MetadataName.Read(br);
             }

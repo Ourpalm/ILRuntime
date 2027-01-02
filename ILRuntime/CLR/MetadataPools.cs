@@ -6,6 +6,46 @@ using ILRuntime.Hybrid;
 
 namespace ILRuntime
 {
+    internal static class MetadataEncoding
+    {
+        // Optional indices reserve zero for the -1 sentinel.
+        internal static void WriteOptionalIndex(this BinaryWriter writer, int value) =>
+            writer.WriteNumber(checked(value + 1));
+
+        internal static int ReadOptionalIndex(this BinaryReader reader) => reader.ReadNumber() - 1;
+
+        internal static void WriteNumber(this BinaryWriter writer, int value)
+        {
+            if (value < 0) throw new InvalidDataException();
+            while (value >= 128)
+            {
+                writer.Write((byte)((value & 127) | 128));
+                value >>= 7;
+            }
+            writer.Write((byte)value);
+        }
+
+        internal static int ReadNumber(this BinaryReader reader)
+        {
+            int value = 0;
+            for (int shift = 0; ; shift += 7)
+            {
+                int part = reader.ReadByte();
+                if ((shift == 28 && part > 7) || (shift != 0 && part == 0))
+                    throw new InvalidDataException();
+                value |= (part & 127) << shift;
+                if (part < 128) return value;
+            }
+        }
+
+        internal static byte ReadFlags(this BinaryReader reader, int mask)
+        {
+            byte flags = reader.ReadByte();
+            if ((flags & ~mask) != 0) throw new InvalidDataException();
+            return flags;
+        }
+    }
+
     internal class MetadataWriter : BinaryWriter
     {
         readonly IlcProtection protection;
@@ -58,11 +98,11 @@ namespace ILRuntime
         {
             if (strings.TryGetValue(value, out int id))
             {
-                Write7BitEncodedInt(id);
+                this.WriteNumber(id);
                 return;
             }
             strings.Add(value, strings.Count + 1);
-            Write7BitEncodedInt(0);
+            this.WriteNumber(0);
             base.Write(value);
         }
 
@@ -70,7 +110,7 @@ namespace ILRuntime
         {
             int next = signatures.Count;
             int index = signatures.Add(signature);
-            Write7BitEncodedInt(index == next ? 0 : index + 1);
+            this.WriteNumber(index == next ? 0 : index + 1);
             return index == next;
         }
 
@@ -94,7 +134,7 @@ namespace ILRuntime
 
         internal override MetadataName ReadName()
         {
-            int id = Read7BitEncodedInt();
+            int id = this.ReadNumber();
             if (id < 0 || id > pools.Strings.Count)
 #if DEBUG
                 throw new InvalidDataException("Invalid ILRN string ID");
@@ -109,7 +149,7 @@ namespace ILRuntime
 
         internal TypeReferenceMetadata ReadSignature()
         {
-            int id = Read7BitEncodedInt();
+            int id = this.ReadNumber();
             var types = pools.Signatures;
             if (id < 0 || id > types.Count)
 #if DEBUG

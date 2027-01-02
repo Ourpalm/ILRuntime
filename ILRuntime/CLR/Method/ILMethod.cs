@@ -889,9 +889,7 @@ namespace ILRuntime.CLR.Method
 #if ENABLE_NEO_MODE
                     if (template.Info.BodyLength != 0 && !template.Info.RequiresBinding)
                     {
-                        var builder = template.Pending;
-                        using var reader = new FrameReader(builder.Assembly.OpenBody(template.Info), this, builder);
-                        compiledFrame = reader.Restore(template.Info);
+                        compiledFrame = FrameReader.Restore(template, this);
                         Compiling = false;
                     }
                     else

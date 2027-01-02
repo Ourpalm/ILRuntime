@@ -31,17 +31,17 @@ namespace ILRuntime
 
         internal void Write(BinaryWriter writer)
         {
-            writer.Write(PrimitiveBytes);
-            writer.Write(ReferenceCount);
-            writer.Write(VirtualMethods.Length);
-            foreach (int index in VirtualMethods) writer.Write(index);
+            writer.WriteNumber(PrimitiveBytes);
+            writer.WriteNumber(ReferenceCount);
+            writer.WriteNumber(VirtualMethods.Length);
+            foreach (int index in VirtualMethods) writer.WriteNumber(index);
         }
 
         internal static PrecompiledTypeLayout Read(BinaryReader reader)
         {
-            int bytes = reader.ReadInt32(), refs = reader.ReadInt32();
+            int bytes = reader.ReadNumber(), refs = reader.ReadNumber();
             var methods = new int[PrecompiledAssembly.Count(reader)];
-            for (int i = 0; i < methods.Length; i++) methods[i] = reader.ReadInt32();
+            for (int i = 0; i < methods.Length; i++) methods[i] = reader.ReadNumber();
             return new PrecompiledTypeLayout(bytes, refs, methods);
         }
     }
@@ -71,7 +71,7 @@ namespace ILRuntime
                 int maxLength = 0;
                 foreach (var type in Types)
                 foreach (var method in type.Methods)
-                    maxLength = Math.Max(maxLength, method.SymbolLength);
+                    if (method.RequiresBinding) maxLength = Math.Max(maxLength, method.InstructionCount);
                 for (int i = 0; i < JumpTables.Length; i++) ValidateSwitch(i, maxLength);
             }
 #endif
@@ -133,7 +133,19 @@ namespace ILRuntime
                         throw new InvalidDataException();
 #endif
 #if ENABLE_NEO_MODE
-                    if (UsesMetadataPools && m.CodeBodyRegister == null) continue;
+                    if (UsesMetadataPools && Bodies != null) continue;
+                    if (m.Frame != null)
+                    {
+                        var frame = m.Frame.Value;
+                        foreach (var targets in frame.SwitchTargets.Values)
+                        foreach (int target in targets)
+#if DEBUG
+                            Index(target, frame.NeoExecuteBody.Length, "switch target");
+#else
+                            Index(target, frame.NeoExecuteBody.Length);
+#endif
+                        continue;
+                    }
 #endif
                     ValidateBody(m);
                 }

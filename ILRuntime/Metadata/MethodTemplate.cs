@@ -16,13 +16,13 @@ namespace ILRuntime.Metadata
         internal Relocation(BinaryReader reader)
         {
             Kind = (RelocationKind)reader.ReadByte();
-            Index = reader.ReadInt32();
+            Index = reader.ReadNumber();
         }
 
         internal void Write(BinaryWriter writer)
         {
             writer.Write((byte)Kind);
-            writer.Write(Index);
+            writer.WriteNumber(Index);
         }
     }
 
@@ -47,6 +47,10 @@ namespace ILRuntime.Metadata
             }
         }
 
+#if ENABLE_NEO_MODE && DEBUG && !DISABLE_ILRUNTIME_DEBUG
+        // Shared boundaries are independent of each closed method's symbol objects.
+        internal int[] SymbolAddresses;
+#endif
         internal MethodMetadata Info;
         internal object[] Bindings;
         internal TypeReference[] Constraints;
