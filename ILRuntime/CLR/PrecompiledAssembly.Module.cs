@@ -38,15 +38,15 @@ namespace ILRuntime
             using var r = new PooledMetadataReader(data, new MetadataPools(), null);
             if (r.ReadUInt32() != Magic) throw new InvalidDataException();
             var a = new PrecompiledAssembly { Name = r.ReadString() };
-            a.MethodReferences = ReadTable(r, MethodReferencePatchInfo.FromStream);
-            a.Types = ReadTable(r, input => TypePatchInfo.FromStream(input, null));
+            a.MethodReferences = ReadTable(r, MethodReferenceMetadata.FromStream);
+            a.Types = ReadTable(r, input => TypeMetadata.FromStream(input, null));
             foreach (var t in a.Types) t.ReadMetadata(r);
             using var declarationsReader = new PooledMetadataReader(data, new MetadataPools(), null);
             return new ModuleBuilder(a, declarationsReader, null).Build();
         }
 #endif
 
-        internal ModuleDefinition CreateModule(IAssemblyResolver resolver, Dictionary<TypeDefinition, NeoPatchBody[]> templates)
+        internal ModuleDefinition CreateModule(IAssemblyResolver resolver, Dictionary<TypeDefinition, MethodBodyData[]> templates)
         {
             if (!UsesMetadataPools) throw new NotSupportedException();
             var bytes = declarationPool == null ? new ArraySegment<byte>(declarations)
@@ -67,7 +67,7 @@ namespace ILRuntime
             for (int i = 0; i < Types.Length; i++)
             {
                 var type = builder.Types[i];
-                var bodies = new NeoPatchBody[type.Methods.Count];
+                var bodies = new MethodBodyData[type.Methods.Count];
                 for (int j = 0; j < bodies.Length; j++)
                     bodies[j] = Attach(type.Methods[j], Types[i].Methods[j], builder);
                 templates.Add(type, bodies);
@@ -95,15 +95,15 @@ namespace ILRuntime
                 for (int i = 0; i < m.Relocations.Length; i++)
                 {
                     var fix = m.Relocations[i];
-                    if (fix.Kind == NeoRelocation.Registers) continue;
+                    if (fix.Kind == RelocationKind.Registers) continue;
                     int count = fix.Kind switch {
-                        NeoRelocation.Local => m.LocalVariables.Length,
-                        NeoRelocation.Catch => m.ExceptionHandlers.Length,
-                        NeoRelocation.Switch => JumpTables.Length,
-                        NeoRelocation.String => StringCount,
-                        NeoRelocation.Method => MethodReferences.Length,
-                        NeoRelocation.Type => TypeReferences.Length,
-                        NeoRelocation.Field => FieldReferences.Length,
+                        RelocationKind.Local => m.LocalVariables.Length,
+                        RelocationKind.Catch => m.ExceptionHandlers.Length,
+                        RelocationKind.Switch => JumpTables.Length,
+                        RelocationKind.String => StringCount,
+                        RelocationKind.Method => MethodReferences.Length,
+                        RelocationKind.Type => TypeReferences.Length,
+                        RelocationKind.Field => FieldReferences.Length,
                         _ => throw new InvalidDataException()
                     };
                     if ((uint)fix.Index >= count) throw new InvalidDataException();
@@ -115,7 +115,7 @@ namespace ILRuntime
         }
 #endif
 
-        NeoPatchBody Attach(MethodDefinition method, MethodPatchInfo info, ModuleBuilder builder)
+        MethodBodyData Attach(MethodDefinition method, MethodMetadata info, ModuleBuilder builder)
         {
             if (method.Name != info.Name || method.Attributes != info.Attributes || method.IsStatic != info.IsStatic ||
                 method.Parameters.Count != info.Parameters.Length || method.GenericParameters.Count != info.GenericParameters.Length ||
@@ -133,10 +133,10 @@ namespace ILRuntime
 #else
                 throw new InvalidDataException();
 #endif
-            return new NeoPatchBody { Info = info, Pending = builder, Owner = method };
+            return new MethodBodyData { Info = info, Pending = builder, Owner = method };
         }
 
-        internal void BindReferences(NeoPatchBody template, ModuleBuilder builder)
+        internal void BindReferences(MethodBodyData template, ModuleBuilder builder)
         {
             var method = template.Owner;
             var info = template.Info;
@@ -186,17 +186,17 @@ namespace ILRuntime
                 var fix = info.Relocations[i];
                 switch (fix.Kind)
                 {
-                    case NeoRelocation.Registers: case NeoRelocation.Catch: break;
-                    case NeoRelocation.Local: tokens[i] = body.Variables[fix.Index].VariableType; break;
-                    case NeoRelocation.Switch: tokens[i] = JumpTables[fix.Index]; break;
-                    case NeoRelocation.String:
+                    case RelocationKind.Registers: case RelocationKind.Catch: break;
+                    case RelocationKind.Local: tokens[i] = body.Variables[fix.Index].VariableType; break;
+                    case RelocationKind.Switch: tokens[i] = JumpTables[fix.Index]; break;
+                    case RelocationKind.String:
 #if !ENABLE_NEO_MODE
                         tokens[i] = Literal(fix.Index);
 #endif
                         break;
-                    case NeoRelocation.Type: tokens[i] = TypeAt(fix.Index); break;
-                    case NeoRelocation.Field: tokens[i] = FieldAt(fix.Index); break;
-                    case NeoRelocation.Method:
+                    case RelocationKind.Type: tokens[i] = TypeAt(fix.Index); break;
+                    case RelocationKind.Field: tokens[i] = FieldAt(fix.Index); break;
+                    case RelocationKind.Method:
                         tokens[i] = MethodAt(fix.Index);
                         var op = info.CodeBodyRegister[i];
                         if (op.Code == OpCodeREnum.Callvirt && op.Operand4 != 0) constraints[i] = TypeAt(op.Operand4 - 1);
@@ -278,7 +278,7 @@ namespace ILRuntime.Runtime.Enviorment
             var assembly = PrecompiledAssembly.FromStream(reader, assemblyMetadataKey);
             if (loadedModules.Any(m => m.Assembly.Name.FullName == assembly.Name))
                 throw new InvalidOperationException("Already loaded " + assembly.Name);
-            var templates = new Dictionary<TypeDefinition, NeoPatchBody[]>();
+            var templates = new Dictionary<TypeDefinition, MethodBodyData[]>();
             var module = assembly.CreateModule(new IlcResolver(loadedModules), templates);
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG && !ILRUNTIME_HARDENED
             if (assembly.DebugSymbols != null)

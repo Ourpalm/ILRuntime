@@ -3,19 +3,19 @@ using ILRuntime.Mono.Cecil;
 
 namespace ILRuntime.Metadata
 {
-    internal enum NeoRelocation : byte
+    internal enum RelocationKind : byte
     {
         Registers, Method, Field, Type, String, Branch, Switch, Constructor, Local, Catch
     }
 
-    internal struct NeoPatchOperand
+    internal struct Relocation
     {
-        internal NeoRelocation Kind;
+        internal RelocationKind Kind;
         internal int Index;
 
-        internal NeoPatchOperand(BinaryReader reader)
+        internal Relocation(BinaryReader reader)
         {
-            Kind = (NeoRelocation)reader.ReadByte();
+            Kind = (RelocationKind)reader.ReadByte();
             Index = reader.ReadInt32();
         }
 
@@ -26,7 +26,7 @@ namespace ILRuntime.Metadata
         }
     }
 
-    internal sealed class NeoPatchBody
+    internal sealed class MethodBodyData
     {
         // Patch templates arrive bound. Full assemblies publish all three arrays
         // together; instantiated methods still apply their own generic arguments.
@@ -47,7 +47,7 @@ namespace ILRuntime.Metadata
             }
         }
 
-        internal MethodPatchInfo Info;
+        internal MethodMetadata Info;
         internal object[] Bindings;
         internal TypeReference[] Constraints;
         internal TypeReference[] CatchTypes;

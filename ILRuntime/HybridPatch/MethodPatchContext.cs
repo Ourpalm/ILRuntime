@@ -10,12 +10,12 @@ namespace ILRuntime.Hybrid
     internal struct MethodPatchContext
     {
         AssemblyPatch patch;
-        MethodPatchInfo methodInfo;
+        MethodMetadata methodInfo;
         bool isValid;
 
         public bool IsValid { get { return isValid; } }
 
-        public MethodPatchContext(AssemblyPatch patch, MethodPatchInfo methodInfo)
+        public MethodPatchContext(AssemblyPatch patch, MethodMetadata methodInfo)
         {
             this.patch = patch;
             this.methodInfo = methodInfo;

@@ -11,7 +11,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 {
     partial struct JITCompiler
     {
-        internal void BindTemplate(NeoPatchBody template, ref CompiledFrame destination)
+        internal void BindTemplate(MethodBodyData template, ref CompiledFrame destination)
         {
             var info = template.Info;
             var code = (OpCodeR[])info.CodeBodyRegister.Clone();
@@ -36,15 +36,15 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 var token = template.Bindings[i];
                 switch (info.Relocations[i].Kind)
                 {
-                    case NeoRelocation.Registers:
+                    case RelocationKind.Registers:
                         // Older templates retained the CIL prefix as a standalone instruction.
                         if (op.Code == OpCodeREnum.Readonly) (omitted ??= new HashSet<int>()).Add(i);
                         break;
-                    case NeoRelocation.Switch: switches.Add(op.Operand, (int[])token); break;
+                    case RelocationKind.Switch: switches.Add(op.Operand, (int[])token); break;
                     // Legacy exception dispatch writes the exception register itself.
-                    case NeoRelocation.Catch: break;
-                    case NeoRelocation.String: op.OperandLong = appdomain.BindString(token, info.Relocations[i].Index); break;
-                    case NeoRelocation.Method:
+                    case RelocationKind.Catch: break;
+                    case RelocationKind.String: op.OperandLong = appdomain.BindString(token, info.Relocations[i].Index); break;
+                    case RelocationKind.Method:
                         var target = ResolveTemplateCall(ref op, token);
                         if (template.Constraints[i] != null)
                         {
@@ -63,11 +63,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         }
                         BindRedirection(ref op, target, template.Constraints[i] != null);
                         break;
-                    case NeoRelocation.Field:
+                    case RelocationKind.Field:
                         op.OperandLong = appdomain.GetStaticFieldIndex(token, declaringType, method);
                         break;
-                    case NeoRelocation.Local:
-                    case NeoRelocation.Type:
+                    case RelocationKind.Local:
+                    case RelocationKind.Type:
                         int type = method.GetTypeTokenHashCode(token);
                         switch (op.Code)
                         {

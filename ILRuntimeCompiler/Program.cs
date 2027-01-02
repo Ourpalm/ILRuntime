@@ -48,7 +48,13 @@ if (args.Length == 1 && args[0] is "--help" or "-h" or "/help" or @"/help\" or "
           --debug[=<path.pdb>]    Embed symbols from the specified PDB, or use the
                                   embedded PDB or the PDB beside the DLL.
         """);
-#if !ENABLE_NEO_MODE
+#if ENABLE_NEO_MODE
+    Console.WriteLine("""
+          --binder <types>        Semicolon-separated CLR names of value types for
+                                  which the host will register a ValueTypeBinder.
+                                  Use once, e.g. --binder "System.TimeSpan;UnityEngine.Vector3".
+        """);
+#else
     Console.WriteLine("  --register              Use RegisterVM. Required for hardening.");
 #endif
     Console.WriteLine($"""
@@ -87,7 +93,9 @@ try
     string input = null, output = null;
     bool debug = false;
     string pdb = null;
-#if !ENABLE_NEO_MODE
+#if ENABLE_NEO_MODE
+    string[] binderNames = Array.Empty<string>();
+#else
     bool register = false;
 #endif
     byte[] metadataKey = null;
@@ -103,7 +111,14 @@ try
                 debug = true;
                 if (args[i] != "--debug") pdb = Path.GetFullPath(args[i].Substring(8));
                 break;
-#if !ENABLE_NEO_MODE
+#if ENABLE_NEO_MODE
+            case "--binder" when i + 1 < args.Length:
+                if (binderNames.Length != 0) throw new ArgumentException("Duplicate --binder");
+                binderNames = args[++i].Split(';');
+                if (binderNames.Any(string.IsNullOrWhiteSpace))
+                    throw new ArgumentException("Empty type name in --binder");
+                break;
+#else
             case "--register" when !register:
                 register = true;
                 break;
@@ -187,7 +202,15 @@ try
     }
     PrecompiledAssembly assembly;
     context.Resolving += ResolveDependency;
-    try { assembly = AssemblyCompiler.Compile(module, debug); }
+    try
+    {
+        Type ResolveBinderType(string name)
+        {
+            var type = context.Assemblies.Select(a => a.GetType(name)).Where(t => t != null).Distinct().SingleOrDefault();
+            return type ?? throw new TypeLoadException(name);
+        }
+        assembly = AssemblyCompiler.Compile(module, debug, binderNames.Select(ResolveBinderType));
+    }
     finally { context.Resolving -= ResolveDependency; }
 #else
     var assembly = AssemblyCompiler.Compile(module, register, debug);

@@ -2,7 +2,7 @@
 
 **交付范围**　本文件列出完整施工步骤与验收条件。已执行的阶段 1 和阶段 2 工作见 [布局与模块索引记录](../ILRuntimeCompiler.Tests/Baselines/NativeSlots.md)，性能基线和内联复测见 [旧版基线](../ILRuntimeCompiler.Tests/Baselines/40c23e2f.md) 与 [内联复测](../ILRuntimeCompiler.Tests/Baselines/InlineCheck.md)。
 
-**目标**　独立编译器与 HybridPatch 产出标准 NEO ILC。完全确定的方法在首次使用时解码即可取得执行指令、Frame 和 CallMap。只有泛型实参和 CLR 值类型的运行时布局可以使部分编译工作推迟。
+**目标**　独立编译器与 HybridPatch 产出标准 NEO ILC。编译时根据宿主 Binder 配置确定 CLR 值类型布局。静态方法体只保存最终 `CompiledFrame`，动态方法体保存已编译的寄存器模板，实例初始化时完成剩余 lowering。
 
 ## 如何使用
 
@@ -21,14 +21,14 @@
 
 ## 先看现有链路
 
-当前 `ILMethod.InitCodeBody` 取到模板后调用 `EnsureBound`，再调用 `JITCompiler.BindTemplate`。`NeoTemplateBinder.cs` 会复制寄存器指令、遍历 relocation 并调用 `FinishRegisters`。后者执行 `TypeSpecializeAndRenameNeoRegisters` 和 `BindFrame`。这解释了为什么禁止从 CIL 编译后仍会重跑后端。代码审查要沿两条入口一直追到执行数据发布处。
+旧格式的 `ILMethod.InitCodeBody` 取到模板后调用 `EnsureBound`，再调用 `JITCompiler.BindTemplate`。`NeoTemplateBinder.cs` 复制寄存器指令、遍历 relocation，随后执行 `SpecializeRegisters` 和 `BindFrame`。这解释了为什么禁止从 CIL 编译后仍会重跑后端。代码审查要沿两条入口一直追到执行数据发布处。
 
 | 输入 | 编译器应交付 | 首次初始化允许做的工作 |
 | --- | --- | --- |
 | 普通算术、确定布局的 IL 调用 | 最终指令、槽位、参数拷贝映射 | 解码、解析所用索引并发布 |
-| 普通方法调用已封闭泛型 | 按封闭签名形成调用点，目标仍只有定义模板 | 解析目标引用，目标实例按自身需求初始化 |
+| 普通方法调用已封闭泛型 | 按封闭签名形成调用点，目标只编译定义 | 解析目标引用，目标实例按自身需求初始化 |
 | 泛型类型上与实参无关的方法 | 一份确定的方法执行数据 | 同一域共享执行数据，分别保留方法身份和静态状态 |
-| 泛型方法或动态 CLR 值类型 | 已确定的指令和局部计算描述 | 替换实参、取得布局、修正依赖位置和地址 |
+| 依赖实参或目标平台的操作 | 寄存器模板和必要引用 | 绑定实参及平台信息，完成剩余 lowering |
 | CLRBinding 或尚未确定的虚分派 | 已有调用指令和候选位置 | 只特化符合条件的指令或分派槽，不重做 Frame |
 | 无 IL 方法体的声明 | 保留声明和签名语义 | 按现有声明语义处理，不捏造空执行体 |
 
@@ -43,7 +43,7 @@
 ### 1.2 审计宽度与偏移
 
 1. 从 `ILRuntime/CLR/TypeSystem/MemoryLayoutHelpers.cs` 的大小、对齐和原生拷贝分支开始，逐处区分 VM 存储、原生读写、整数运算三种用途。不可全局替换 `IntPtr.Size`。
-2. 检查 `CLRType.cs`、`ILType.cs` 的字段排列、嵌套值类型、数组步长和直接 CLR 布局判定。VM 内 IntPtr、UIntPtr 都占 8 字节且按 8 对齐。原生布局不同时禁止把两种布局视作同一块可直接复制的数据。
+2. 检查 `CLRType.cs`、`ILType.cs` 的字段排列、嵌套值类型、数组步长和直接 CLR 布局判定。VM 内 IntPtr、UIntPtr 都占 8 字节且按 8 对齐。CLR 结构体内的普通引用和 Boxed 字段存放 4 字节托管栈索引，按 4 字节对齐。原生布局不同时禁止把两种布局视作同一块可直接复制的数据。
 3. 同步核对 `JITCompiler.NeoHelpers.cs`、`Optimizer.NeoTypeSpecialize.cs`、`Optimizer.NeoUnsafe.cs`、`ILIntepreter.InvocationFrame.cs`、`ILIntepreter.Neo.References.cs` 的参数、返回值、取址和常量折叠。32 位有符号和无符号值写入 VM 分别扩展，原生访问保持实际平台宽度。
 4. 用同一结构体内连续的 int、IntPtr、UIntPtr 和嵌套结构体检查偏移。另测负值、高位、ref 写回、数组第二个元素、独立指针 sizeof 和 VM 结构体 sizeof。记录预期与实测。真实 32 位未执行时明确列为未验证。
 
@@ -52,6 +52,8 @@
 ## 阶段 2　先让 JIT 与执行器共用模块索引
 
 ### 2.1 建立索引所有权
+
+每个输入模块从首次收集引用到全部方法 lowering 结束，共用类型、方法、字段、字符串四张表。按首次出现顺序分配连续索引，后续命中缓存直接复用。合成引用也从原表取号，最后统一导出数组。禁止重建索引表、事后扫描最终指令重新编号或为每个方法另存三组引用集合。
 
 1. 从 `ILRuntime/Metadata/ModuleBuilder.cs`、`ILRuntime/CLR/TypeSystem/ILType.cs`、`ILRuntime/CLR/Method/ILMethod.cs` 追踪模块、定义和封闭实例的关联。明确每个调用点以调用方模块解释索引，进入目标方法后切换到目标模块。
 2. 分别整理方法、类型、字段、字符串的生产者和消费者。对每个使用位置记录 Opcode、操作数字段、旧表示、新表及解析时机。区分直接偏移、表索引和普通整数，避免将字段偏移误解为表下标。
@@ -73,18 +75,18 @@
 
 | 来源 | 待验收目标 | 验证时机 |
 | --- | --- | --- |
-| 2.2、3.1 | `OfflineTests.Run` 已验证含 TimeSpan 局部变量的目标保留布局依赖，调用方独立生成最终体和复制映射。 | 4.1 从新文件解码后复核相同映射 |
+| 2.2、3.1 | `OfflineTests.Run` 分别编译两套 TimeSpan 配置，核对目标槽位和调用方的复制映射。 | 4.1 从新文件解码后复核相同映射 |
 | 2.1 | 当前模板的固定索引和动态追加已验证。新格式的最终执行体仍须检查方法、类型、字段索引与文件一致。 | 4.1 切换文件读写后复核 |
 | 2.2 | 最终 ILC 仅有最终执行体时，先非递归再递归预热，仍能遍历封闭泛型和方法指针目标。 | 4.2 完成初始化和特化后验证，旧模板路径的结果不计入此项 |
 
-## 阶段 3　拆分离线编译与局部绑定
+## 阶段 3　按编译配置生成静态方法体和动态模板
 
 ### 3.1 先使参数布局独立于目标方法体
 
 1. 沿 `RegisterVM/Optimizer.Neo.cs` 中 `new NeoCallParamMap()` 向前追踪 paramInfos 的产生位置。将参数目标位置的计算与读取目标 CompiledFrame 分开。输入限于签名、调用约定、接收者形式和参数布局。
 2. 在 `JITCompiler.cs` 的 `StackSlotInfo`、`NeoCallParamMap` 和 `CompiledFrame` 间逐项核对。区分调用方源位置、被调用方参数位置、原始字节复制、引用复制、结构体内引用、按引用返回及临时返回槽。
 3. 逐项核对接口、委托、newobj、值类型 this、CLR 重定向所需的临时位置。与 `ILIntepreter.Neo.cs` 中 CopyNeoCallArguments、CopyNeoCallRefs 和 InvokeNeoPreparedCall 的消费顺序对应。
-4. 构造 A 调用 B 且 B 含动态局部变量的用例。只要 B 的参数布局确定，A 的映射就能离线完成。再用 A 与 B 相互调用验证生成映射不递归初始化目标执行体。
+4. 构造 A 调用 B 且 B 含 CLR 结构体局部变量的用例。只要 B 的参数布局确定，A 的映射就能离线完成。再用 A 与 B 相互调用验证生成映射不递归初始化目标执行体。
 
 **当前进度**　`Optimizer.Neo.cs` 先恢复 CLR 委托签名中被擦除的值类型，再由 `GetCallParameters` 计算目标槽位。IL 目标与自身 Frame 共用 `ILMethod.NeoParameters`。只有 `BuildCallMap` 需要将调用方源槽位与目标槽位配对。构造和重定向所需的临时槽仍由调用方分配。
 
@@ -92,42 +94,28 @@
 
 ### 3.2 按实际依赖产出方法
 
-**编译器侧入口**　`AssemblyCompiler.Compile` 在同模块内联和方法表、虚表生成后调用 `TemplateSet.LowerMethods`。按内联后保留的指令和签名检查布局依赖。目标方法的局部变量不参与调用点判定。以下内容保存在 `MethodPatchInfo.Plan`，阶段 4 再切换文件读写。
+1. 编译器接收将注册 ValueTypeBinder 的 CLR 类型列表。布局域在初始化模块前取得配置，沿用 CLRType 的现有布局算法。未列出的类型仍按原规则分类。使用者保证编译与运行配置一致，运行时不校验。切换配置须重新编译。
+2. 完成同模块内联后检查签名、局部变量和保留的操作数。只看实际依赖，不因声明泛型参数、使用 CLR 结构体或被调方法含特殊局部变量而降级。泛型定义仅编译一次，调用方使用封闭签名生成 CallMap。
+3. 已确定的方法只交付最终 `CompiledFrame`。引用直接使用调用方模块索引。候选调用、预热及调试所需信息随执行数据或对应符号保存，避免再保存寄存器模板、重定位或独立的编译计划。
+4. 需要绑定的方法标记 `RequiresBinding`，仅保留编译好的寄存器指令及必要引用、控制流和异常信息。在运行时绑定实参，复用现有 lowering 完成特化、重命名、布局与调用映射。无需保存寄存器编辑记录、重复的操作数或半成品 Frame。
+5. 保留现有 Nullable 诊断时机。解释类型的 Nullable 数组、宿主方法的 Nullable 引用参数和返回值按运行时签名规则处理，核对 `NeoStep181UnsupportedStorageAndSignatures`。
+6. 用两次独立编译覆盖 TimeSpan 的默认配置及 Binder 配置。分别检查 Duration 的槽位、Measured 的四参数调用、Record 的字段偏移和按值复制。另检查未使用实参的泛型方法、Identity<T>、静态字段和虚分派。
 
-| 输入 | 可复用的 JIT 结果 | 实例绑定工作 |
-| --- | --- | --- |
-| 签名和指令均已确定 | `SpecializeRegisters` 和 `BindFrame` 生成的执行指令、槽位、调用映射、跳转表和异常区间 | 解析模块引用、按位置检查 CLR 重定向和待定虚分派 |
-| 寄存器类型已知，CLR 存储布局待定 | `RegisterPlan` 保存寄存器重命名、特化修改、槽位顺序、固定大小和可直接替换的字节偏移操作数 | 通过 IType 求动态槽大小，分别修正后续字节偏移与引用偏移，处理受布局影响的访问和调用 |
-| 泛型实参或元素类型尚未确定 | `TemplateRegisters` 保存单次写入的已知结果、特化指令、分支入口和待处理位置 | 代入实参，只在记录的位置处理类型、重命名及合流，展开时同步重定位 |
-
-模板按展开前的位置记录 CLR 候选和待定虚调用，已知分派只保存指令种类与槽位。签名固定时可复用目标参数槽。源槽形态固定且不包含运行域对象的映射可以共享复制目标和长度，在实例中分别填入变化的字节与引用来源。接口、委托、含运行域布局的值参数等仍由共享的 JIT 逻辑生成实例映射。删除 Push 时同步移动后续索引位置。
-
-`BindFrame` 在 `AsyncTemporaries.Mark` 后筛选候选位置，宿主注册由 `BindClrRedirections` 单独应用。封闭方法引用按模块文件索引复用，避免多维数组和异步构建器在各调用点重复创建目标。依赖实参的引用按实例解析。开放泛型不跨调用点内联，静态可决定的同模块内联沿用 JIT 的预算和限制。
-
-`OfflineTests.Run` 直接读取编译结果，核对 `Caller → Duration`、`Record` 的首字段与后续字段、按值复制、`Counter<T>.Add`、`Next`、`Identity<T>`、`Math.Abs` 与带 switch 的异常区间。测试在两个独立运行域中使用内存模板。现有文件仍按原有符号寄存器格式执行。`--check-inlining` 另将五个方法的离线最终指令种类、帧大小和槽位与 DLL JIT 对照。
-
-1. 在 `ILRuntime/CLR/AssemblyCompiler.Methods.cs` 的 BuildMethods 和 `JITCompiler.Templates.cs` 中追踪签名、局部、异常、调用点及指令依赖。将仅需解析身份的引用与会改变指令形态或布局的依赖分开。
-2. 拆分 FinishRegisters 中的类型特化、寄存器重命名、Frame 布局及指令生成。离线完成所有与泛型实参和动态 CLR 布局无关的步骤。JIT 保持从 DLL 生成相同最终格式的能力。
-3. 完全确定的方法直接产出 NeoExecuteBody、Frame、CallMap、控制流和异常数据。泛型方法仅保存定义模板。泛型声明类型上的普通方法须依据实际依赖判断是否能共享。
-4. 对未确定项，按原槽位顺序记录布局计算描述和受影响的操作数位置。字节与引用两条偏移分别追踪。一个动态槽位之后的固定槽可能仍需更新偏移，其大小、类型和已确定的指令选择无需重算。
-5. 按附录“编译与绑定的精确判定规则”分别分析字段偏移、按值传参、托管引用和泛型静态字段。生成调用指令时记录 CLRBinding 候选位置及尚待确定的虚分派信息，供阶段 4 使用。
-6. 在产出最终执行体前完成同模块内联。对相同配置下可静态确定的调用逐项比较 JIT 和 ILC 的内联决策。检查展开后的字段访问、调用点、符号及 Frame。开放泛型或离线缺少必要布局信息时记录限制，禁止在加载最终体时重跑内联。
-
-### 3.3 局部展开与地址修正
-
-**验证记录**　`OfflineTests.Run` 在两个运行域中绑定同一份 `Duration` 布局。默认域的 TimeSpan 占 4 字节和 1 个引用，注册 Binder 的域占 8 字节和 0 个引用，两次调用均返回 42。`Identity<T>` 分别传入 int、string、double，`Counter<int>` 和 `Counter<string>` 分别累加。`Measured` 验证四参数调用移除 Push 后的字节和引用来源，两个域共享目标数组。`Mix<T>` 验证分支两侧写入和合流，`InvokeVirtual` 验证模板使用固定虚表槽。
+### 3.3 模板展开与地址修正
 
 `ExpandTemplate` 写出指令时同时记录分支位置和原始边界。文件索引跟随原指令，跳转和符号指向前缀开头，运行时异常区间的包含式结束地址按 `address[end + 1] - 1` 计算。`OfflineTests.CheckExpansion` 核对等长展开后的条件跳转、leave、switch、filter、文件索引和末端边界。`CheckSymbols` 在独立测试夹具中将空调用移到 try 开头，实际执行 switch 和异常路径，核对中间分支仍定位到 DebugFixture.cs 第 741 行。
 
-1. 调整 `RegisterVM/NeoTemplateBinder.cs`。以实例实参和 IType 缓存布局求值，只更新描述指定的位置。实例结果不可反向修改定义模板。移除对完整 FinishRegisters 的依赖。
+1. `RegisterVM/NeoTemplateBinder.cs` 只对动态方法体执行绑定和剩余 lowering。实例结果不得修改定义模板。阶段 4 切换文件格式前，旧文件仍通过寄存器模板路径执行。
 2. 展开时维护原指令边界至最终边界的对应关系，同时收集分支位置。完成后统一处理条件跳转、leave、switch、异常区间、filter 和符号。明确区间结束位置与指令地址的区别，核对现有 HandlerEnd、TryEnd 的转换。
 3. 设计一个前段插入、后段删除且总长度不变的用例，让分支指向两次变化之间，并让异常处理跨越变化区。检查目标指令、异常捕获及源码行分别正确。
 
-**完成条件**　对照方法分类表检查编译产物。每个待定项都能说明依赖来源和受影响范围。普通 CLR 调用、非泛型调用者和仅目标局部布局不确定的调用不会被整体降为模板。
+**完成条件**　检查编译器侧静态 Frame 与动态模板，确认没有为 Binder 配置差异保留运行时布局修正数据。文件大小和解码路径在阶段 4 验收。
 
 ## 阶段 4　同时切换 NEO 文件生产端和消费端
 
 ### 4.1 按数据逐项联调
+
+程序集和 HybridPatch 共用 `TypeMetadata`、`MethodMetadata` 等元信息。方法目录沿用现有方法结构，区分无方法体声明和有方法体的方法，后者用 `RequiresBinding` 区分静态与动态。编解码可用独立读写类，避免额外的方法体包装和大量 partial。
 
 先在 `ILRuntime/CLR/PrecompiledAssembly.cs` 核对文件头、模式、段目录和保护标志。沿 `PrecompiledAssembly.Validation.cs`、`PrecompiledAssembly.Module.cs` 查找假定所有方法都已展开或都有 relocation 的逻辑，逐项迁移。NEO 维持 ILRN v2，旧 NEO ILC 和补丁必须重建。Legacy 分支按原约定读写。
 
@@ -135,7 +123,7 @@
 | --- | --- | --- | --- |
 | 声明和模块索引 | AssemblyCompiler、MetadataPools | ModuleBuilder 构造声明，固定项保留索引 | 无需原 DLL、无内嵌 PE、两个域独立 |
 | 方法目录与指令 | 按方法记录种类、定位信息，沿用 CompactInstructions | 方法体段复制一次，按偏移及长度解码 | 相邻方法互不串读，声明和执行体可区分 |
-| Frame 与 CallMap | 按方法紧凑编码槽位、布局、参数映射 | 恢复执行所需字段，实例只修正受影响项 | 有符号边界、空值、零长度、值类型内引用 |
+| Frame 与 CallMap | 静态方法紧凑编码最终执行数据 | 静态直接恢复，动态在绑定时生成 | 有符号边界、空值、零长度、值类型内引用 |
 | 分支与异常 | 最终地址或模板地址 | 最终体直接使用，模板按展开结果映射 | switch、leave、filter、末尾边界 |
 | 符号 | EmbeddedSymbols.Encode 生成可定位记录 | 加载目录，按需读取单条记录 | 断点、内联栈、局部和异常行号 |
 | Harden | IlcProtection 和 Opcode 映射 | 流式校验后回到输入起点，字面量首次使用时解密 | 方法体不额外加密，错误输入不重试其他格式 |
@@ -147,10 +135,10 @@
 
 ### 4.2 方法初始化和特化
 
-1. 首次初始化读取本方法数据，解析所需的模块索引。只有模板进入阶段 3 的局部绑定。解析方法引用本身不触发目标方法体初始化。
+1. 首次初始化读取本方法数据，解析所需的模块索引。只有模板进入阶段 3 的绑定和剩余 lowering。解析方法引用本身不触发目标方法体初始化。
 2. 对照附录的调用判定规则，先确定待定的虚分派形式，再对符合条件的调用检查 CLRBinding。验证有绑定与无绑定时的指令数量、Frame 和 CallMap 相同。晚注册不重新扫描。虚调用仍以实际接收者选择重写目标。
 3. 依赖就绪后发布完整执行数据。封闭类型复用与泛型上下文无关的结果时，分别验证静态状态和调试身份。两个 AppDomain 不能共享已解析的运行时引用。
-4. 用相同样例分别直接调用、非递归预热后调用、递归预热后调用。比较返回值、异常和副作用。仅依靠代码审查确认完整后端未被重跑。
+4. 用相同样例分别直接调用、非递归预热后调用、递归预热后调用。比较返回值、异常和副作用。代码审查确认静态方法体不重跑后端。
 
 ### 4.3 调试和保护
 
@@ -158,7 +146,7 @@
 2. 符号读取仅在定位和复制单条记录时持有流锁。锁外解析并缓存，嵌套解析期间保持外层临时数据有效。用同一文件分别加载到两个域，验证一个域释放后另一个域仍能单步和解析异常。
 3. 分开验证普通版、仅混淆 Opcode、带元数据保护的构建。覆盖损坏数据、错误密钥、字符串首次与重复访问。按既有机制传播错误，禁止失败后切换为无保护方式加载。
 4. 将 `EmbeddedSymbols.BuildIndex` 在加载时扫描记录的工作移到编译期。目录按方法分别定位源码记录和寄存器符号记录，建立索引无需解码指令数组。用 A 内联 B 的符号查询验证嵌套读取不会覆盖 A 的临时记录。
-5. 普通版加载单遍读取。Harden 第一遍使用固定大小的临时缓冲区分块完成增量校验，校验成功后回到输入起点。第二遍对受保护的元数据边解密边反序列化，字面量保留按需解密。两种模式共用方法体段复制、目录定位和按方法解码流程。
+5. 普通版加载单遍读取。Harden 第一遍使用固定大小的临时缓冲区分块完成增量校验，校验成功后回到输入起点。第二遍对连续元数据区域边解密边反序列化，字面量保留按需解密。两种模式共用方法体段复制、目录定位和按方法解码流程。
 
 **完成条件**　单程序集在无原 DLL 和 PDB 的消费目录中可运行。调试信息可按需读取。NEO JIT 与 ILC 结果一致，Legacy 两种独立 ILC 仍可编译运行。核对加载后保留内存的组成。
 
@@ -242,7 +230,7 @@ pwsh -NoProfile -File ILRuntimeCompiler.Tests/NativeSlots.ps1
 ### 6.3 交付前审查清单
 
 - [ ] 从 LoadAssembly、首次调用、Prewarm 三个入口追踪最终方法，列出实际经过的函数，确认未进入完整模板绑定、寄存器重命名或 Frame 重建。
-- [ ] 追踪一个泛型方法和一个依赖 CLR 值类型的方法，列出推迟到运行时的具体计算以及依赖，确认未重跑完整后端。
+- [ ] 追踪泛型模板的运行时 lowering 和一个含 CLR 值类型的静态方法，核对后者仅解码并解析依赖。
 - [ ] 检查 CallMap 不读取目标 CompiledFrame。检查 CLRBinding 特化没有重排指令。检查模块共享表执行读路径与实例共享边界。
 - [ ] 记录回归总数、逐项差异、失败、忽略、待办、未运行项和原因，附性能原始数据、对照表和可复现命令。未确认原因的变化单列说明。
 - [ ] 在交付说明中注明版本号未变、旧 NEO 产物需重建、调用方持有流、依赖加载顺序和宿主结构体新增字段限制。未经授权不提交仓库修改。
@@ -251,11 +239,10 @@ pwsh -NoProfile -File ILRuntimeCompiler.Tests/NativeSlots.ps1
 
 ### 方法分类与布局
 
-- 保留 CLR 值类型现有 StructStorage 判定，包括 Binder 对分类的影响。Inline 布局由 ILRuntime 生成。
-- 按方法选择最终方法体或模板。模板中可确定的工作也必须在编译期完成。仅将依赖 CLR 值类型运行时布局或泛型实参的部分留到运行时，不能因为某个槽位未知就重跑整个方法的编译后端。
-- 模板保留现有 Frame 槽位顺序。ILC 预计算确定的布局，写出未定部分的计算描述。运行时仅计算受影响的字节偏移与引用槽偏移，修正依赖它们的操作数。
+- Binder 列表是编译输入。每次编译采用一种宿主配置，Inline 布局仍由 ILRuntime 生成。使用者保证运行时配置一致。
+- 静态方法体只保存最终 Frame，动态方法体只保存寄存器模板和必要绑定数据。
 - CallMap 的目标参数布局直接根据方法签名、调用约定和参数类型布局生成，不读取目标方法的 CompiledFrame。被调方法内部的动态局部变量不影响调用方的预编译。
-- 泛型方法只保存定义模板。即使编译期已见 Identity<int>，也不额外保存专用方法体。调用方按封闭签名生成 CallMap，实例化时只绑定模板中仍依赖实参或动态布局的部分。
+- 泛型方法只编译定义。即使编译期已见 Identity<int>，也不写专用方法体。与实参无关的定义复用同一域内的不可变执行数据。
 
 ### 模块索引和执行指令
 
@@ -296,15 +283,15 @@ pwsh -NoProfile -File ILRuntimeCompiler.Tests/NativeSlots.ps1
 - 虚调用的 Opcode 和槽位在编译期能确定时直接写入。受宿主适配器或泛型实参影响的分派信息在方法首次初始化时特化，仅修正相关 Opcode 和槽位。执行时仍由实际接收者决定重写目标。
 
 ### 命令行
-
+- NEO 编译器用 `--binder` 指定宿主将在运行时为其注册 ValueTypeBinder 的 CLR 值类型全名。参数只写一次，多个类型用分号分隔。PowerShell 中用引号包住列表，例如 `ilrtc-neo.exe Game.dll --binder "System.TimeSpan;UnityEngine.Vector3"`。未传表示没有额外注册的 Binder。重复参数、空项、重复类型、无法解析的类型、非值类型或开放泛型均导致编译失败。
 - NEO 命令行接受一个或多个 DLL 位置参数。-r 可重复指定 CLR 搜索目录。-o 仅适用于单目标，和统一输出目录 --out-dir 互斥。未指定输出时，各目标在原目录生成同名 .ilc。
 - --debug 按 DLL 优先读取内嵌 PDB，否则读取同目录同名 PDB。--debug=指定路径 仅限单目标。--opcode-psk 和 --metadata-key 分别对整批产物使用相同的 Opcode 映射和元数据密钥。
 - 重复程序集、输出路径冲突、循环依赖、批量指定 -o 或单独 PDB、调试符号缺失、Harden 与 --debug 同用均直接报错。
 
-### 泛型共享与动态布局
+### 泛型共享与布局
 
-- 泛型声明类型中的方法按实际依赖分类。同一方法定义在同一 AppDomain 内的各封闭类型实例若完全不依赖泛型上下文，则共享初始化后不可变的执行指令、布局和 CallMap。保留独立的 ILMethod 身份以及实例相关的调试信息和静态字段。
-- 动态类型布局沿用 IType 的计算与缓存机制，包括嵌套、继承及跨模块依赖。ILC 仅记录实际依赖的布局信息。方法绑定时根据 IType 结果计算未定的 Frame 槽位、字段偏移和 CallMap，不另存类型布局计算程序。
+- 泛型类型上的方法和泛型方法均按实际依赖分类。无需绑定的执行数据在同一域内复用，实例保留独立的 ILMethod、调试身份和静态字段。需要绑定的实例不修改定义模板。
+- 嵌套、继承、跨模块类型沿用 IType 的布局缓存。封闭泛型按实际类型计算，普通 CLR 值类型按本次编译配置确定。
 
 ### HybridPatch 与宿主字段
 
@@ -335,7 +322,7 @@ pwsh -NoProfile -File ILRuntimeCompiler.Tests/NativeSlots.ps1
    !map.ForwardResult
    ```
 
-2. 对已确定的调用点，ILC 写入普通调用及符合条件的候选位置。模板只将依赖实参或动态布局的判断留到局部绑定。已排除的调用点不参与特化。
+2. 对已确定的调用点，ILC 写入普通调用及符合条件的候选位置。模板在实例 lowering 时判定。已排除的调用点不参与特化。
 3. 首次初始化时，对已满足上述条件的候选只检查 `clr.RedirectionNeo != null`。已注册时将 `Call` 换为 `Call_CLR_Bound`，将 `Callvirt_CLR` 换为 `Callvirt_CLR_Bound`。未注册时保留原指令。此步骤只修改 Opcode，不重算映射或重排指令。
 
 #### 虚调用
@@ -350,16 +337,9 @@ pwsh -NoProfile -File ILRuntimeCompiler.Tests/NativeSlots.ps1
 
 按现有 `EncodeCallvirtDispatch` 编码，`Operand4` 低 16 位为槽位，高 16 位为 `this` 参数偏移。首次初始化修正槽位时保留参数偏移。宿主适配器或泛型实参导致的未定项只影响相关调用点，不在初始化时固定实际接收者的重写方法。
 
-#### 动态布局与泛型上下文
+#### 值类型布局与泛型上下文
 
-以跨模块结构体 `PlayerData { int Id; Vector3 Position; int HP; }` 为例。假设 `Position` 的 CLR 存储布局待定，`Id` 偏移已知。分别分析以下操作，不按整个类型统一降级。
-
-| 使用方式 | 编译期确定 | 运行时待定 |
-| --- | --- | --- |
-| 经 `ref PlayerData` 读取 `Id` | 读取指令及字段偏移 | 此次读取无布局待定项 |
-| 经 `ref PlayerData` 读取 `HP` | 整数读取指令 | 根据 IType 布局补齐受影响的字段偏移 |
-| 按值传递 `PlayerData` | 已知的调用形式及映射部分 | 受布局影响的槽位大小、引用槽和 CallMap |
-| 仅传递 `ref PlayerData` | 托管引用的传递方式 | 仅持有引用不会引入整个值的布局计算 |
+以跨模块结构体 `PlayerData { int Id; Vector3 Position; int HP; }` 为例。分别用两种 Binder 配置编译，每份产物都应确定 Id、HP 的偏移及按值和按引用调用映射。仅在泛型实参仍未知时按定义模板绑定。
 
 同样区分 `Container<T>` 上三个非泛型方法。静态 `Add(int, int)` 只做整数加法，各封闭类型共享不可变执行数据。`GetValue()` 返回类型为 T 的实例字段，按实参绑定。`GetCount()` 读取当前封闭类型的静态 int 字段，延迟绑定字段身份，不能跨封闭类型共用静态状态。
 
@@ -373,7 +353,7 @@ pwsh -NoProfile -File ILRuntimeCompiler.Tests/NativeSlots.ps1
 | --- | --- |
 | `NeoExecuteBody` | CompactInstructions 编码，恢复为执行用的 `OpCodeR[]` |
 | `LocalInfos`、`ParamInfos` | 按槽位保存字节偏移、引用偏移、大小、引用数及引用标记 |
-| Frame 大小和返回值信息 | 保存已确定数值及返回位置，模板仅补齐受布局影响的部分 |
+| Frame 大小和返回值信息 | 保存已确定数值及返回位置，模板在实例绑定时生成 |
 | `NeoCallParams` | 按调用点保存紧凑映射，保持指令到映射的对应关系，区分缺失项和零长度数组 |
 | `NeoValueLayouts` | 用所属模块的类型索引标识布局依赖，经 IType 取得运行时布局 |
 | `NeoExceptionHandlers` | 保存处理区间、filter 入口和适用的异常类型索引，类型索引按所属模块解析 |
@@ -406,7 +386,7 @@ Getter 将字段值写到目标 Frame 地址 `dst`，用 `dstRefBase` 定位托�
 | 2、3、6 | Release_Neo 的 Integration.ps1 使用 `--check-inlining` 对照 InstanceCall、InstanceField、InterfaceCall、ComplexInstanceCall、Loop | 五个入口的指令对照通过。InstanceCall 的最终执行体包含字段写回且不再调用 Counter.Increment |
 | 2 | 方法执行期间由嵌套调用触发索引扩容，返回后访问旧索引，再次进入方法 | 原数组仍可读取旧项，新入口可见已发布的新数组，重复注册复用索引 |
 | 2、4 | 先非递归预热 A，再对已初始化的 A 递归预热。分别覆盖 JIT 已释放中间指令和 ILC 只有最终体的情况 | 仍能遍历 A 调用的 B 和封闭泛型目标，互递归可终止 |
-| 3、5 | 跨模块分别执行上述四种 PlayerData 操作，比较 Inline 和 Boxed 布局 | 固定偏移不重算，后续字段和按值映射按实际布局修正，仅传引用不扩大绑定范围 |
+| 3、5 | 两套 Binder 配置分别编译并执行 PlayerData 字段、按值和引用操作 | 每份产物使用匹配配置，固定偏移和映射无需重算 |
 | 3、4 | 对 `Container<int>`、`Container<float>` 调用上述三个方法，分别写入不同 Count | Add 共享执行数据，GetValue 按实参工作，GetCount 返回各自的值 |
 | 4 | 覆盖已注册、未注册、晚注册、委托 Invoke，并分别使四项映射条件中一项不成立 | 只有首次初始化时全部符合条件的调用改用 Bound 指令，Frame 与 CallMap 保持一致 |
 | 4 | 同一虚调用点传入不同派生对象，另测接口、CLR 及泛型待定槽位 | 调用实际重写目标，槽位修正不破坏 this 偏移 |

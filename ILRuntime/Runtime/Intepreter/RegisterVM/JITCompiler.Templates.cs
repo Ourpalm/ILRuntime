@@ -16,8 +16,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         // The symbolic producer shares CompileCore with the executable JIT.
         internal sealed partial class TemplateSet
         {
-            readonly Dictionary<MethodDefinition, (TypePatchInfo Owner, int Index)> methods =
-                new Dictionary<MethodDefinition, (TypePatchInfo, int)>();
+            readonly Dictionary<MethodDefinition, (TypeMetadata Owner, int Index)> methods =
+                new Dictionary<MethodDefinition, (TypeMetadata, int)>();
             readonly HashSet<MethodDefinition> active = new HashSet<MethodDefinition>();
             readonly Dictionary<MethodDefinition, SymbolicBody> compiled = new Dictionary<MethodDefinition, SymbolicBody>();
             readonly PrecompiledAssembly assembly;
@@ -33,21 +33,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
 
 #if ENABLE_NEO_MODE
-            // Portable files must not embed the producer's pointer width or CLR binding.
-            static bool FixedLayout(TypeReference type)
-            {
-                if (type.IsPointer || type.IsByReference || type.ContainsGenericParameter ||
-                    type.MetadataType == MetadataType.IntPtr || type.MetadataType == MetadataType.UIntPtr)
-                    return false;
-                if (type.IsPrimitive) return true;
-                return type is TypeDefinition definition && definition.IsValueType &&
-                    definition.Fields.All(f => f.IsStatic || FixedLayout(f.FieldType));
-            }
-
+            // Standalone native sizes follow the target, embedded fields use VM layout.
             internal bool TryMeasure(TypeReference type, out int size)
             {
                 size = 0;
-                if (layoutDomain == null || !FixedLayout(type)) return false;
+                if (layoutDomain == null || type.IsPointer || type.IsByReference || type.ContainsGenericParameter ||
+                    type.MetadataType == MetadataType.IntPtr || type.MetadataType == MetadataType.UIntPtr) return false;
                 var measured = layoutDomain.GetType(type, null, null);
                 size = Measure(measured);
                 return true;
@@ -64,7 +55,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
 #endif
 
-            internal void Add(TypePatchInfo owner, int index) =>
+            internal void Add(TypeMetadata owner, int index) =>
                 methods.Add(owner.Methods[index].Definition, (owner, index));
 
             internal void CompileAll()
@@ -96,7 +87,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             internal int DebugSlots(MethodDefinition method) => assembly.DebugSymbols.SlotCount(method);
 
             internal bool TryInline(MethodDefinition caller, Instruction call, MethodReference reference, CodeBasicBlock block,
-                short start, bool returns, ref Dictionary<int, int[]> tables, Dictionary<Instruction, NeoPatchOperand> references)
+                short start, bool returns, ref Dictionary<int, int[]> tables, Dictionary<Instruction, Relocation> references)
             {
                 if (!(reference is MethodDefinition callee) || !methods.ContainsKey(callee) || active.Contains(callee))
                     return false;
@@ -145,27 +136,27 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             internal TemplateSet Set;
             internal List<RegisterVMSymbol> Debug;
             internal readonly List<Instruction> Sources = new List<Instruction>();
-            internal readonly Dictionary<Instruction, NeoPatchOperand> References = new Dictionary<Instruction, NeoPatchOperand>();
-            internal readonly List<NeoPatchOperand> Output = new List<NeoPatchOperand>();
+            internal readonly Dictionary<Instruction, Relocation> References = new Dictionary<Instruction, Relocation>();
+            internal readonly List<Relocation> Output = new List<Relocation>();
 
             internal void Record(OpCodeR op, RegisterVMSymbol source)
             {
                 Sources.Add(source.Instruction);
                 Debug?.Add(source);
                 if (op.Code == OpCodeREnum.EnterCatch)
-                    Output.Add(new NeoPatchOperand { Kind = NeoRelocation.Catch, Index = op.Operand });
+                    Output.Add(new Relocation { Kind = RelocationKind.Catch, Index = op.Operand });
                 else if (op.Code == OpCodeREnum.Initobj && op.Operand2 == 1)
-                    Output.Add(new NeoPatchOperand { Kind = NeoRelocation.Local, Index = op.Operand });
+                    Output.Add(new Relocation { Kind = RelocationKind.Local, Index = op.Operand });
                 else if (source.Instruction != null && op.Code != OpCodeREnum.Ldnull && op.Code != OpCodeREnum.Nop)
                 {
                     var fix = References[source.Instruction];
-                    Output.Add(fix.Kind == NeoRelocation.Branch ? default : fix);
+                    Output.Add(fix.Kind == RelocationKind.Branch ? default : fix);
                 }
                 else Output.Add(default);
             }
         }
 
-        static void CompileTemplate(ref MethodPatchInfo info, List<int[]> switches, SymbolicBody symbolic)
+        static void CompileTemplate(ref MethodMetadata info, List<int[]> switches, SymbolicBody symbolic)
         {
             var definition = info.Definition;
             var compiler = new JITCompiler { def = definition, symbolic = symbolic,

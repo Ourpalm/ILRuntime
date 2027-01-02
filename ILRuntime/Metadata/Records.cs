@@ -17,7 +17,7 @@ using System.Text;
 
 namespace ILRuntime.Metadata
 {
-    internal class TypePatchInfo
+    internal class TypeMetadata
     {
         internal TypeDefinition Definition { get; set; }
 
@@ -29,16 +29,16 @@ namespace ILRuntime.Metadata
         public bool IsNew { get; internal set; }
         public bool IsGenericDefinition { get; internal set; }
 
-        public FieldPatchInfo[] Fields { get; internal set; }
+        public FieldMetadata[] Fields { get; internal set; }
 
-        public MethodPatchInfo[] Methods { get; internal set; }
+        public MethodMetadata[] Methods { get; internal set; }
 
         public string[] GenericParameters { get; internal set; }
 
-        public TypeReferencePatchInfo BaseType { get; internal set; }
+        public TypeReferenceMetadata BaseType { get; internal set; }
         public PrecompiledTypeLayout Layout { get; internal set; }
         public TypeAttributes Attributes { get; internal set; }
-        public TypeReferencePatchInfo[] Interfaces { get; internal set; }
+        public TypeReferenceMetadata[] Interfaces { get; internal set; }
         public bool RequiresVirtualBinding { get; internal set; }
         public (string Name, int Slot)[] InterfaceOffsets { get; internal set; }
         public int StaticPrimitiveBytes { get; internal set; }
@@ -78,8 +78,8 @@ namespace ILRuntime.Metadata
         {
             Attributes = (TypeAttributes)reader.ReadUInt32();
             RequiresVirtualBinding = reader.ReadBoolean();
-            Interfaces = new TypeReferencePatchInfo[PrecompiledAssembly.Count(reader)];
-            for (int i = 0; i < Interfaces.Length; i++) Interfaces[i] = TypeReferencePatchInfo.FromStream(reader);
+            Interfaces = new TypeReferenceMetadata[PrecompiledAssembly.Count(reader)];
+            for (int i = 0; i < Interfaces.Length; i++) Interfaces[i] = TypeReferenceMetadata.FromStream(reader);
             for (int i = 0; i < Methods.Length; i++)
             {
                 Methods[i].Attributes = (MethodAttributes)reader.ReadUInt16();
@@ -101,9 +101,9 @@ namespace ILRuntime.Metadata
                 InterfaceOffsets[i] = (reader.ReadString(), reader.ReadInt32());
         }
 
-        public TypePatchInfo() { }
+        public TypeMetadata() { }
 
-        public TypePatchInfo(string ns, string name, FieldPatchInfo[] fields, MethodPatchInfo[] methods,
+        public TypeMetadata(string ns, string name, FieldMetadata[] fields, MethodMetadata[] methods,
             PrecompiledTypeLayout layout)
         {
             Namespace = ns;
@@ -145,24 +145,24 @@ namespace ILRuntime.Metadata
             }
         }
 
-        public static TypePatchInfo FromStream(BinaryReader br, BinaryReader bodies)
+        public static TypeMetadata FromStream(BinaryReader br, BinaryReader bodies)
         {
-            TypePatchInfo info = new TypePatchInfo();
+            TypeMetadata info = new TypeMetadata();
             info.Name = br.ReadString();
             info.Namespace = br.ReadString();
             if (br.ReadBoolean()) info.Layout = PrecompiledTypeLayout.Read(br);
             info.IsGenericDefinition = br.ReadBoolean();
             int cnt = PrecompiledAssembly.Count(br);
-            info.Fields = new FieldPatchInfo[cnt];
+            info.Fields = new FieldMetadata[cnt];
             for (int i = 0; i < cnt; i++)
             {
-                info.Fields[i] = FieldPatchInfo.FromStream(br);
+                info.Fields[i] = FieldMetadata.FromStream(br);
             }
             cnt = PrecompiledAssembly.Count(br);
-            info.Methods = new MethodPatchInfo[cnt];
+            info.Methods = new MethodMetadata[cnt];
             for (int i = 0; i < cnt; i++)
             {
-                info.Methods[i] = MethodPatchInfo.FromStream(br, bodies);
+                info.Methods[i] = MethodMetadata.FromStream(br, bodies);
             }
             if (info.IsGenericDefinition)
             {
@@ -175,12 +175,12 @@ namespace ILRuntime.Metadata
             }
             if(br.ReadBoolean())
             {
-                info.BaseType = TypeReferencePatchInfo.FromStream(br);
+                info.BaseType = TypeReferenceMetadata.FromStream(br);
             }
             return info;
         }
     }
-    internal struct FieldPatchInfo
+    internal struct FieldMetadata
     {
         internal FieldDefinition Definition { get; set; }
         public FieldAttributes Attributes { get; internal set; }
@@ -188,7 +188,7 @@ namespace ILRuntime.Metadata
         public int ReferenceOffset { get; internal set; }
         public string Name { get; internal set; }
         public bool IsStatic {  get; internal set; }
-        public TypeReferencePatchInfo FieldType { get; internal set; }
+        public TypeReferenceMetadata FieldType { get; internal set; }
 
         public byte[] InitialValues { get; internal set; }
 
@@ -204,12 +204,12 @@ namespace ILRuntime.Metadata
             }
         }
 
-        public static FieldPatchInfo FromStream(BinaryReader br)
+        public static FieldMetadata FromStream(BinaryReader br)
         {
-            FieldPatchInfo info = new FieldPatchInfo();
+            FieldMetadata info = new FieldMetadata();
             info.Name = br.ReadString();
             info.IsStatic= br.ReadBoolean();
-            info.FieldType = TypeReferencePatchInfo.FromStream(br);
+            info.FieldType = TypeReferenceMetadata.FromStream(br);
             int cnt = PrecompiledAssembly.Count(br);
             if(cnt >0)
             {
@@ -219,25 +219,25 @@ namespace ILRuntime.Metadata
         }
     }
 
-    internal struct FieldReferencePatchInfo
+    internal struct FieldReferenceMetadata
     {
         internal int DefinitionId;
-        public TypeReferencePatchInfo DeclaringType { get; internal set; }
-        public TypeReferencePatchInfo FieldType { get; internal set; }
+        public TypeReferenceMetadata DeclaringType { get; internal set; }
+        public TypeReferenceMetadata FieldType { get; internal set; }
         MetadataName name;
         public string Name { get => name.Value; internal set => name = new MetadataName(value); }
         public bool IsStatic { get; internal set; }
         public bool IsInternal { get; internal set; }
         public int FieldIndex { get; internal set; }
 
-        public static FieldReferencePatchInfo Create(FieldReference fr, HashSet<MemberReference> internalRefs, Dictionary<FieldDefinition, int> fieldIdxMapping)
+        public static FieldReferenceMetadata Create(FieldReference fr, HashSet<MemberReference> internalRefs, Dictionary<FieldDefinition, int> fieldIdxMapping)
         {
-            FieldReferencePatchInfo result = new FieldReferencePatchInfo();
+            FieldReferenceMetadata result = new FieldReferenceMetadata();
             if (fr is FieldDefinition && internalRefs is DefinitionSet defs) result.DefinitionId = defs.Id(fr);
             result.Name = fr.Name;
             result.IsStatic = fr.Resolve().IsStatic;
-            result.DeclaringType = TypeReferencePatchInfo.Create(fr.DeclaringType, internalRefs);
-            result.FieldType = TypeReferencePatchInfo.Create(fr.FieldType, internalRefs);
+            result.DeclaringType = TypeReferenceMetadata.Create(fr.DeclaringType, internalRefs);
+            result.FieldType = TypeReferenceMetadata.Create(fr.FieldType, internalRefs);
             result.IsInternal = internalRefs.Contains(fr) || internalRefs.Contains(fr.Resolve());
             if (fieldIdxMapping.TryGetValue(fr.Resolve(), out var index))
                 result.FieldIndex = index;
@@ -253,37 +253,37 @@ namespace ILRuntime.Metadata
             DeclaringType.WriteToStream(bw);
         }
 
-        public static FieldReferencePatchInfo FromStream(BinaryReader br)
+        public static FieldReferenceMetadata FromStream(BinaryReader br)
         {
-            FieldReferencePatchInfo info = new FieldReferencePatchInfo();
+            FieldReferenceMetadata info = new FieldReferenceMetadata();
             info.name = MetadataName.Read(br);
             info.IsStatic = br.ReadBoolean();
             info.IsInternal = br.ReadBoolean();
             info.FieldIndex = br.ReadInt32();
-            info.FieldType = TypeReferencePatchInfo.FromStream(br);
-            info.DeclaringType = TypeReferencePatchInfo.FromStream(br);
+            info.FieldType = TypeReferenceMetadata.FromStream(br);
+            info.DeclaringType = TypeReferenceMetadata.FromStream(br);
             return info;
         }
     }
 
-    internal class MethodReferencePatchInfo
+    internal class MethodReferenceMetadata
     {
         internal int DefinitionId;
-        public TypeReferencePatchInfo ReturnType { get; internal set; }
+        public TypeReferenceMetadata ReturnType { get; internal set; }
         public int GenericArity { get; internal set; }
         MetadataName name;
         public string Name { get => name.Value; internal set => name = new MetadataName(value); }
-        public TypeReferencePatchInfo[] Parameters { get; internal set; }
-        public MethodReferencePatchInfo GenericDefinition { get; internal set; }
-        public TypeReferencePatchInfo DeclaringType { get; internal set; }
+        public TypeReferenceMetadata[] Parameters { get; internal set; }
+        public MethodReferenceMetadata GenericDefinition { get; internal set; }
+        public TypeReferenceMetadata DeclaringType { get; internal set; }
 
-        public KeyValuePair<string, TypeReferencePatchInfo>[] GenericArguments { get; internal set; }
+        public KeyValuePair<string, TypeReferenceMetadata>[] GenericArguments { get; internal set; }
         public bool IsGenericInstance { get; internal set; }
         public bool IsInternal { get; internal set; }
 
         public bool IsStatic { get; internal set; }
 
-        public static MethodReferencePatchInfo Create(IMethod method, ModuleDefinition module, HashSet<MemberReference> internalRefs)
+        public static MethodReferenceMetadata Create(IMethod method, ModuleDefinition module, HashSet<MemberReference> internalRefs)
         {
             if(method is ILMethod ilMethod)
             {
@@ -315,35 +315,35 @@ namespace ILRuntime.Metadata
             }
         }
 
-        public static MethodReferencePatchInfo Create(MethodReference mr, HashSet<MemberReference> internalRefs)
+        public static MethodReferenceMetadata Create(MethodReference mr, HashSet<MemberReference> internalRefs)
         {
-            MethodReferencePatchInfo result = new MethodReferencePatchInfo();
+            MethodReferenceMetadata result = new MethodReferenceMetadata();
             if (mr.IsGenericInstance)
             {
                 GenericInstanceMethod gim = mr as GenericInstanceMethod;
 
                 result.IsGenericInstance = true;
                 result.GenericDefinition = Create(gim.ElementMethod, internalRefs);
-                result.GenericArguments = new KeyValuePair<string, TypeReferencePatchInfo>[gim.GenericArguments.Count];
+                result.GenericArguments = new KeyValuePair<string, TypeReferenceMetadata>[gim.GenericArguments.Count];
                 for (int i = 0; i < gim.GenericArguments.Count; i++)
                 {
-                    result.GenericArguments[i] = new KeyValuePair<string, TypeReferencePatchInfo>(gim.ElementMethod.GenericParameters[i].Name, TypeReferencePatchInfo.Create(gim.GenericArguments[i], internalRefs));
+                    result.GenericArguments[i] = new KeyValuePair<string, TypeReferenceMetadata>(gim.ElementMethod.GenericParameters[i].Name, TypeReferenceMetadata.Create(gim.GenericArguments[i], internalRefs));
                 }
             }
             else
             {
                 if (mr is MethodDefinition && internalRefs is DefinitionSet defs) result.DefinitionId = defs.Id(mr);
                 var mdef = mr.Resolve();
-                result.DeclaringType = TypeReferencePatchInfo.Create(mr.DeclaringType, internalRefs);
+                result.DeclaringType = TypeReferenceMetadata.Create(mr.DeclaringType, internalRefs);
                 result.Name = mr.Name;
-                result.ReturnType = TypeReferencePatchInfo.Create(mr.ReturnType, internalRefs);
+                result.ReturnType = TypeReferenceMetadata.Create(mr.ReturnType, internalRefs);
                 result.GenericArity = mr.GenericParameters.Count;
-                result.Parameters = new TypeReferencePatchInfo[mr.Parameters.Count];
+                result.Parameters = new TypeReferenceMetadata[mr.Parameters.Count];
                 result.IsInternal = internalRefs.Contains(mr) || (mdef != null && internalRefs.Contains(mdef));
                 result.IsStatic = !mr.HasThis;
                 for (int i = 0; i < mr.Parameters.Count; i++)
                 {
-                    result.Parameters[i] = TypeReferencePatchInfo.Create(mr.Parameters[i].ParameterType, internalRefs);
+                    result.Parameters[i] = TypeReferenceMetadata.Create(mr.Parameters[i].ParameterType, internalRefs);
                 }
             }
 
@@ -380,9 +380,9 @@ namespace ILRuntime.Metadata
             }
         }
 
-        public static MethodReferencePatchInfo FromStream(BinaryReader br)
+        public static MethodReferenceMetadata FromStream(BinaryReader br)
         {
-            MethodReferencePatchInfo info = new MethodReferencePatchInfo();
+            MethodReferenceMetadata info = new MethodReferenceMetadata();
             info.IsGenericInstance = br.ReadBoolean();
             info.IsInternal = br.ReadBoolean();
             info.IsStatic = br.ReadBoolean();
@@ -396,16 +396,16 @@ namespace ILRuntime.Metadata
 #else
                     throw new InvalidDataException();
 #endif
-                info.GenericArguments = new KeyValuePair<string, TypeReferencePatchInfo>[cnt];
+                info.GenericArguments = new KeyValuePair<string, TypeReferenceMetadata>[cnt];
                 for (int i = 0; i < cnt; i++)
                 {
-                    info.GenericArguments[i] = new KeyValuePair<string, TypeReferencePatchInfo>(br.ReadString(), TypeReferencePatchInfo.FromStream(br));
+                    info.GenericArguments[i] = new KeyValuePair<string, TypeReferenceMetadata>(br.ReadString(), TypeReferenceMetadata.FromStream(br));
                 }
             }
             else
             {
-                info.DeclaringType = TypeReferencePatchInfo.FromStream(br);
-                info.ReturnType = TypeReferencePatchInfo.FromStream(br);
+                info.DeclaringType = TypeReferenceMetadata.FromStream(br);
+                info.ReturnType = TypeReferenceMetadata.FromStream(br);
                 info.GenericArity = br.ReadInt32();
                 if ((uint)info.GenericArity > ushort.MaxValue)
 #if DEBUG
@@ -415,10 +415,10 @@ namespace ILRuntime.Metadata
 #endif
                 info.name = MetadataName.Read(br);
                 int cnt = PrecompiledAssembly.Count(br);
-                info.Parameters = new TypeReferencePatchInfo[cnt];
+                info.Parameters = new TypeReferenceMetadata[cnt];
                 for (int i = 0; i < cnt; i++)
                 {
-                    info.Parameters[i] = TypeReferencePatchInfo.FromStream(br);
+                    info.Parameters[i] = TypeReferenceMetadata.FromStream(br);
                 }
             }
 
@@ -426,7 +426,7 @@ namespace ILRuntime.Metadata
         }
     }
 
-    internal struct ExceptionHandlerPatchInfo
+    internal struct ExceptionHandlerMetadata
     {
         public byte HandlerType { get; internal set; }
         public int TryStart { get; internal set; }
@@ -450,9 +450,9 @@ namespace ILRuntime.Metadata
 #endif
         }
 
-        public static ExceptionHandlerPatchInfo FromStream(BinaryReader br)
+        public static ExceptionHandlerMetadata FromStream(BinaryReader br)
         {
-            var handler = new ExceptionHandlerPatchInfo
+            var handler = new ExceptionHandlerMetadata
             {
                 HandlerType = br.ReadByte(),
                 TryStart = br.ReadInt32(),
@@ -470,16 +470,16 @@ namespace ILRuntime.Metadata
         }
     }
 
-    internal struct MethodPatchInfo
+    internal struct MethodMetadata
     {
         internal MethodDefinition Definition { get; set; }
         public MethodAttributes Attributes { get; internal set; }
         public int[] Overrides { get; internal set; }
         public string Name { get; set; }
-        public TypeReferencePatchInfo[] Parameters { get; internal set; }
+        public TypeReferenceMetadata[] Parameters { get; internal set; }
 
-        public TypeReferencePatchInfo[] GenericParameters { get; internal set; }
-        public TypeReferencePatchInfo ReturnType { get; internal set; }
+        public TypeReferenceMetadata[] GenericParameters { get; internal set; }
+        public TypeReferenceMetadata ReturnType { get; internal set; }
 
         public bool IsNew { get; internal set; }
         public bool IsStatic { get; internal set; }
@@ -487,15 +487,16 @@ namespace ILRuntime.Metadata
 
         public bool IsRegisterVM { get; internal set; }
 
-        public TypeReferencePatchInfo[] LocalVariables { get; internal set; }
-        public ExceptionHandlerPatchInfo[] ExceptionHandlers { get; internal set; }
+        public TypeReferenceMetadata[] LocalVariables { get; internal set; }
+        public ExceptionHandlerMetadata[] ExceptionHandlers { get; internal set; }
         internal OpCode[] CodeBody { get; set; }
 
         internal OpCodeR[] CodeBodyRegister { get; set; }
         internal short RegisterCount { get; set; }
-        internal NeoPatchOperand[] Relocations { get; set; }
+        internal Relocation[] Relocations { get; set; }
 #if ENABLE_NEO_MODE
-        internal Runtime.Intepreter.RegisterVM.MethodPlan Plan;
+        internal bool RequiresBinding;
+        internal Runtime.Intepreter.RegisterVM.CompiledFrame? Frame;
 #endif
         public void WriteToStream(BinaryWriter bw, BinaryWriter bodies)
         {
@@ -542,11 +543,11 @@ namespace ILRuntime.Metadata
                 // Keep binding records separate from the instruction encoding.
                 int fixCount = 0;
                 foreach (var fix in Relocations)
-                    if (fix.Kind != NeoRelocation.Registers) fixCount++;
+                    if (fix.Kind != RelocationKind.Registers) fixCount++;
                 bw.Write(fixCount);
                 for (int i = 0; i < Relocations.Length; i++)
                 {
-                    if (Relocations[i].Kind == NeoRelocation.Registers) continue;
+                    if (Relocations[i].Kind == RelocationKind.Registers) continue;
                     bw.Write(i);
                     Relocations[i].Write(bw);
                 }
@@ -577,40 +578,40 @@ namespace ILRuntime.Metadata
             }
         }
 
-        public static MethodPatchInfo FromStream(BinaryReader br, BinaryReader bodies)
+        public static MethodMetadata FromStream(BinaryReader br, BinaryReader bodies)
         {
-            MethodPatchInfo info = new MethodPatchInfo();
+            MethodMetadata info = new MethodMetadata();
             info.Name = br.ReadString();
             info.IsStatic = br.ReadBoolean();
             info.IsRegisterVM = br.ReadBoolean();
-            info.ReturnType = TypeReferencePatchInfo.FromStream(br);
+            info.ReturnType = TypeReferenceMetadata.FromStream(br);
             int cnt = PrecompiledAssembly.Count(br);
-            info.GenericParameters = new TypeReferencePatchInfo[cnt];
+            info.GenericParameters = new TypeReferenceMetadata[cnt];
             for (int i = 0; i < cnt; i++)
             {
                 info.GenericParameters[i] = br is PooledMetadataReader
-                    ? new TypeReferencePatchInfo { IsGenericParameter = true, MethodParameter = true, GenericPosition = i, Name = br.ReadString() }
-                    : TypeReferencePatchInfo.FromStream(br);
+                    ? new TypeReferenceMetadata { IsGenericParameter = true, MethodParameter = true, GenericPosition = i, Name = br.ReadString() }
+                    : TypeReferenceMetadata.FromStream(br);
             }
             cnt = PrecompiledAssembly.Count(br);
-            info.Parameters = new TypeReferencePatchInfo[cnt];
+            info.Parameters = new TypeReferenceMetadata[cnt];
             for (int i = 0; i < cnt; i++)
             {
-                info.Parameters[i] = TypeReferencePatchInfo.FromStream(br);
+                info.Parameters[i] = TypeReferenceMetadata.FromStream(br);
             }
             if (bodies == null) return info;
             cnt = PrecompiledAssembly.Count(br);
-            info.LocalVariables = new TypeReferencePatchInfo[cnt];
+            info.LocalVariables = new TypeReferenceMetadata[cnt];
             for (int i = 0; i < cnt; i++)
             {
-                info.LocalVariables[i] = TypeReferencePatchInfo.FromStream(br);
+                info.LocalVariables[i] = TypeReferenceMetadata.FromStream(br);
             }
             if (info.IsRegisterVM) info.RegisterCount = bodies.ReadInt16();
             cnt = PrecompiledAssembly.Count(bodies);
             if (info.IsRegisterVM)
             {
                 info.CodeBodyRegister = new OpCodeR[cnt];
-                info.Relocations = new NeoPatchOperand[cnt];
+                info.Relocations = new Relocation[cnt];
                 for (int i = 0; i < cnt; i++)
                 {
                     info.CodeBodyRegister[i] = br is PooledMetadataReader ? CompactInstructions.ReadRegister(bodies) : new OpCodeR
@@ -631,8 +632,8 @@ namespace ILRuntime.Metadata
 #else
                         throw new InvalidDataException();
 #endif
-                    var fix = new NeoPatchOperand(br);
-                    if (fix.Kind == NeoRelocation.Registers)
+                    var fix = new Relocation(br);
+                    if (fix.Kind == RelocationKind.Registers)
 #if DEBUG
                         throw new InvalidDataException("Empty fixup");
 #else
@@ -657,29 +658,29 @@ namespace ILRuntime.Metadata
                 }
             }
             cnt = PrecompiledAssembly.Count(br);
-            info.ExceptionHandlers = new ExceptionHandlerPatchInfo[cnt];
+            info.ExceptionHandlers = new ExceptionHandlerMetadata[cnt];
             for (int i = 0; i < cnt; i++)
             {
-                info.ExceptionHandlers[i] = ExceptionHandlerPatchInfo.FromStream(br);
+                info.ExceptionHandlers[i] = ExceptionHandlerMetadata.FromStream(br);
             }
             return info;
         }
     }
 
-    internal class TypeReferencePatchInfo
+    internal class TypeReferenceMetadata
     {
         internal int DefinitionId;
         internal bool ValueType;
         internal int Arity;
-        internal TypeReferencePatchInfo Modifier;
+        internal TypeReferenceMetadata Modifier;
         internal byte Wrapper;
         public string AssemblyIdentity { get; internal set; }
         public bool MethodParameter { get; internal set; }
         public int GenericPosition { get; internal set; }
         MetadataName name;
         public string Name { get => name.Value; internal set => name = new MetadataName(value); }
-        public TypeReferencePatchInfo ElementType { get; internal set; }
-        public KeyValuePair<string, TypeReferencePatchInfo>[] GenericArguments { get; internal set; }
+        public TypeReferenceMetadata ElementType { get; internal set; }
+        public KeyValuePair<string, TypeReferenceMetadata>[] GenericArguments { get; internal set; }
         public bool IsArray => ArrayRank != 0;
         public byte ArrayRank { get; internal set; }
         public bool IsPointer { get; internal set; }
@@ -688,7 +689,7 @@ namespace ILRuntime.Metadata
         public bool IsGenericInstance { get; internal set; }
         public bool IsInternal { get; internal set; }
 
-        public static TypeReferencePatchInfo Create(IType type, ModuleDefinition module, HashSet<MemberReference> internalRefs)
+        public static TypeReferenceMetadata Create(IType type, ModuleDefinition module, HashSet<MemberReference> internalRefs)
         {
             if(type is ILType iltype)
             {
@@ -702,14 +703,14 @@ namespace ILRuntime.Metadata
             {
                 if (type.IsGenericInstance)
                 {
-                    TypeReferencePatchInfo res = new TypeReferencePatchInfo();
+                    TypeReferenceMetadata res = new TypeReferenceMetadata();
                     res.IsGenericInstance = true;
                     var gd = ((CLRType)type).TypeForCLR.GetGenericTypeDefinition();
                     res.ElementType = Create(module.ImportReference(gd), internalRefs);
-                    res.GenericArguments = new KeyValuePair<string, TypeReferencePatchInfo>[type.GenericArguments.Length];
+                    res.GenericArguments = new KeyValuePair<string, TypeReferenceMetadata>[type.GenericArguments.Length];
                     for (int i = 0; i < type.GenericArguments.Length; i++)
                     {
-                        res.GenericArguments[i] = new KeyValuePair<string, TypeReferencePatchInfo>(type.GenericArguments[i].Key, Create(type.GenericArguments[i].Value, module, internalRefs));
+                        res.GenericArguments[i] = new KeyValuePair<string, TypeReferenceMetadata>(type.GenericArguments[i].Key, Create(type.GenericArguments[i].Value, module, internalRefs));
                     }
                     return res;
                 }
@@ -718,19 +719,19 @@ namespace ILRuntime.Metadata
             }
         }
 
-        public static TypeReferencePatchInfo Create(TypeReference def, HashSet<MemberReference> internalRefs)
+        public static TypeReferenceMetadata Create(TypeReference def, HashSet<MemberReference> internalRefs)
         {
             return Create(def, internalRefs, resolveNames: true);
         }
 
-        internal static TypeReferencePatchInfo CreateRuntimeSignature(TypeReference def)
+        internal static TypeReferenceMetadata CreateRuntimeSignature(TypeReference def)
         {
             return Create(def, null, resolveNames: false);
         }
 
-        static TypeReferencePatchInfo Create(TypeReference def, HashSet<MemberReference> internalRefs, bool resolveNames)
+        static TypeReferenceMetadata Create(TypeReference def, HashSet<MemberReference> internalRefs, bool resolveNames)
         {
-            TypeReferencePatchInfo result = new TypeReferencePatchInfo();
+            TypeReferenceMetadata result = new TypeReferenceMetadata();
             if (def is IModifierType modifier || def is PinnedType || def is SentinelType)
             {
                 result = Create(((TypeSpecification)def).ElementType, internalRefs, resolveNames);
@@ -769,10 +770,10 @@ namespace ILRuntime.Metadata
                 GenericInstanceType git = def as GenericInstanceType;
                 result.IsGenericInstance = true;
                 result.ElementType = Create(git.ElementType, internalRefs, resolveNames);
-                result.GenericArguments = new KeyValuePair<string, TypeReferencePatchInfo>[git.GenericArguments.Count];
+                result.GenericArguments = new KeyValuePair<string, TypeReferenceMetadata>[git.GenericArguments.Count];
                 for (int i = 0; i < git.GenericArguments.Count; i++)
                 {
-                    result.GenericArguments[i] = new KeyValuePair<string, TypeReferencePatchInfo>(git.ElementType.GenericParameters[i].Name, Create(git.GenericArguments[i], internalRefs, resolveNames));
+                    result.GenericArguments[i] = new KeyValuePair<string, TypeReferenceMetadata>(git.ElementType.GenericParameters[i].Name, Create(git.GenericArguments[i], internalRefs, resolveNames));
                 }
             }
             else
@@ -836,12 +837,12 @@ namespace ILRuntime.Metadata
             }
         }
 
-        public static TypeReferencePatchInfo FromStream(BinaryReader br)
+        public static TypeReferenceMetadata FromStream(BinaryReader br)
             => br is PooledMetadataReader pool ? pool.ReadSignature() : ReadRecord(br);
 
-        internal static TypeReferencePatchInfo ReadRecord(BinaryReader br)
+        internal static TypeReferenceMetadata ReadRecord(BinaryReader br)
         {
-            TypeReferencePatchInfo info = new TypeReferencePatchInfo();
+            TypeReferenceMetadata info = new TypeReferenceMetadata();
             info.Wrapper = br.ReadByte();
             if (info.Wrapper > 4) throw new InvalidDataException();
             if (info.Wrapper == 1 || info.Wrapper == 2) info.Modifier = FromStream(br);
@@ -879,10 +880,10 @@ namespace ILRuntime.Metadata
             {
                 info.ElementType = FromStream(br);
                 int cnt = PrecompiledAssembly.Count(br);
-                info.GenericArguments = new KeyValuePair<string, TypeReferencePatchInfo>[cnt];
+                info.GenericArguments = new KeyValuePair<string, TypeReferenceMetadata>[cnt];
                 for (int i = 0; i < info.GenericArguments.Length; i++)
                 {
-                    info.GenericArguments[i] = new KeyValuePair<string, TypeReferencePatchInfo>(br.ReadString(), FromStream(br));
+                    info.GenericArguments[i] = new KeyValuePair<string, TypeReferenceMetadata>(br.ReadString(), FromStream(br));
                 }
             }
             else

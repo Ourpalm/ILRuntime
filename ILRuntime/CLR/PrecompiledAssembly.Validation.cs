@@ -212,7 +212,7 @@ namespace ILRuntime
 #endif
         }
 
-        void ValidateOp(MethodPatchInfo method, int pc)
+        void ValidateOp(MethodMetadata method, int pc)
         {
             var op = method.CodeBodyRegister[pc];
             if (!RegisterOpcodes.IsDefined(op.Code))
@@ -224,31 +224,31 @@ namespace ILRuntime
             var entry = method.Relocations[pc];
             int n = method.CodeBodyRegister.Length;
             int id = entry.Index;
-            NeoRelocation required;
+            RelocationKind required;
             switch (op.Code)
             {
                 case OpCodeREnum.Ldstr:
-                    required = NeoRelocation.String; break;
+                    required = RelocationKind.String; break;
                 case OpCodeREnum.Switch:
-                    required = NeoRelocation.Switch; break;
+                    required = RelocationKind.Switch; break;
                 case OpCodeREnum.EnterCatch:
-                    required = NeoRelocation.Catch; break;
+                    required = RelocationKind.Catch; break;
                 case OpCodeREnum.Ldfld:
                 case OpCodeREnum.Ldflda:
                 case OpCodeREnum.Stfld:
                 case OpCodeREnum.Ldsfld:
                 case OpCodeREnum.Ldsflda:
                 case OpCodeREnum.Stsfld:
-                    required = NeoRelocation.Field; break;
+                    required = RelocationKind.Field; break;
                 case OpCodeREnum.Call:
                 case OpCodeREnum.Callvirt:
                 case OpCodeREnum.Newobj:
                 case OpCodeREnum.Ldftn:
                 case OpCodeREnum.Ldvirtftn:
-                    required = NeoRelocation.Method; break;
+                    required = RelocationKind.Method; break;
                 case OpCodeREnum.Initobj when op.Operand2 == 1:
-                    required = NeoRelocation.Local; break;
-                case OpCodeREnum.Ldtoken when entry.Kind == NeoRelocation.Field || entry.Kind == NeoRelocation.Method:
+                    required = RelocationKind.Local; break;
+                case OpCodeREnum.Ldtoken when entry.Kind == RelocationKind.Field || entry.Kind == RelocationKind.Method:
                     required = entry.Kind; break;
                 case OpCodeREnum.Ldtoken:
                 case OpCodeREnum.Sizeof:
@@ -265,11 +265,11 @@ namespace ILRuntime
                 case OpCodeREnum.Stelem_Any:
                 case OpCodeREnum.Ldelem_Any:
                 case OpCodeREnum.Ldelema:
-                    required = NeoRelocation.Type; break;
-                default: required = NeoRelocation.Registers; break;
+                    required = RelocationKind.Type; break;
+                default: required = RelocationKind.Registers; break;
             }
-            if (required != entry.Kind || required == NeoRelocation.Switch && op.Operand != id ||
-                required == NeoRelocation.Catch && op.Operand != id)
+            if (required != entry.Kind || required == RelocationKind.Switch && op.Operand != id ||
+                required == RelocationKind.Catch && op.Operand != id)
 #if DEBUG
                 throw new InvalidDataException($"Invalid {entry.Kind} binding for {op.Code} in {method.Name} at instruction {pc}");
 #else
@@ -277,13 +277,13 @@ namespace ILRuntime
 #endif
             switch (entry.Kind)
             {
-                case NeoRelocation.Registers: break;
+                case RelocationKind.Registers: break;
 #if DEBUG
-                case NeoRelocation.Local: Index(id, method.LocalVariables.Length, "local"); break;
+                case RelocationKind.Local: Index(id, method.LocalVariables.Length, "local"); break;
 #else
-                case NeoRelocation.Local: Index(id, method.LocalVariables.Length); break;
+                case RelocationKind.Local: Index(id, method.LocalVariables.Length); break;
 #endif
-                case NeoRelocation.Catch:
+                case RelocationKind.Catch:
 #if DEBUG
                     Index(id, method.ExceptionHandlers.Length, "handler");
 #else
@@ -298,13 +298,13 @@ namespace ILRuntime
 #endif
                     break;
 #if DEBUG
-                case NeoRelocation.Type: Index(id, TypeReferences.Length, "type"); break;
-                case NeoRelocation.Field: Index(id, FieldReferences.Length, "field"); break;
+                case RelocationKind.Type: Index(id, TypeReferences.Length, "type"); break;
+                case RelocationKind.Field: Index(id, FieldReferences.Length, "field"); break;
 #else
-                case NeoRelocation.Type: Index(id, TypeReferences.Length); break;
-                case NeoRelocation.Field: Index(id, FieldReferences.Length); break;
+                case RelocationKind.Type: Index(id, TypeReferences.Length); break;
+                case RelocationKind.Field: Index(id, FieldReferences.Length); break;
 #endif
-                case NeoRelocation.Method:
+                case RelocationKind.Method:
 #if DEBUG
                     Index(id, MethodReferences.Length, "method");
 #else
@@ -318,11 +318,11 @@ namespace ILRuntime
 #endif
                     break;
 #if DEBUG
-                case NeoRelocation.String: Index(id, StringCount, "string"); break;
+                case RelocationKind.String: Index(id, StringCount, "string"); break;
 #else
-                case NeoRelocation.String: Index(id, StringCount); break;
+                case RelocationKind.String: Index(id, StringCount); break;
 #endif
-                case NeoRelocation.Switch: ValidateSwitch(id, n); break;
+                case RelocationKind.Switch: ValidateSwitch(id, n); break;
                 default:
 #if DEBUG
                     throw new InvalidDataException("Unknown ILRN fixup");

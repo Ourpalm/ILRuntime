@@ -23,12 +23,12 @@ namespace ILRuntime.Metadata
         // Restore the public reference views only after the definition table is available.
         internal static void Link(PrecompiledAssembly assembly)
         {
-            var types = new List<TypeReferencePatchInfo>();
-            var methods = new List<(TypeReferencePatchInfo owner, MethodPatchInfo info)>();
-            var fields = new List<(TypeReferencePatchInfo owner, FieldPatchInfo info)>();
+            var types = new List<TypeReferenceMetadata>();
+            var methods = new List<(TypeReferenceMetadata owner, MethodMetadata info)>();
+            var fields = new List<(TypeReferenceMetadata owner, FieldMetadata info)>();
             foreach (var t in assembly.Types)
             {
-                var owner = new TypeReferencePatchInfo {
+                var owner = new TypeReferenceMetadata {
                     DefinitionId = types.Count + 1, AssemblyIdentity = assembly.Name, IsInternal = true,
                     Name = t.Namespace.Length == 0 ? t.Name : t.Namespace + "." + t.Name,
                     Arity = t.IsGenericDefinition ? t.GenericParameters.Length : 0,

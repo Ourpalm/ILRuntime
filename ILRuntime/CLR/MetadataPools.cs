@@ -44,8 +44,8 @@ namespace ILRuntime
     internal sealed class PooledMetadataWriter : MetadataWriter
     {
         readonly Dictionary<string, int> strings = new Dictionary<string, int>(System.StringComparer.Ordinal);
-        readonly ReferenceTable<TypeReferencePatchInfo> signatures =
-            new ReferenceTable<TypeReferencePatchInfo>(true, (w, type) => type.WriteToStream(w));
+        readonly ReferenceTable<TypeReferenceMetadata> signatures =
+            new ReferenceTable<TypeReferenceMetadata>(true, (w, type) => type.WriteToStream(w));
 
         internal readonly int[] OpcodeIds;
         internal PooledMetadataWriter(Stream stream, IlcProtection protection, int[] opcodeIds = null) : base(stream, protection)
@@ -63,7 +63,7 @@ namespace ILRuntime
             base.Write(value);
         }
 
-        internal bool BeginSignature(TypeReferencePatchInfo signature)
+        internal bool BeginSignature(TypeReferenceMetadata signature)
         {
             int next = signatures.Count;
             int index = signatures.Add(signature);
@@ -81,7 +81,7 @@ namespace ILRuntime
     internal sealed class MetadataPools
     {
         internal readonly List<MetadataName> Strings = new List<MetadataName>();
-        internal readonly List<TypeReferencePatchInfo> Signatures = new List<TypeReferencePatchInfo>();
+        internal readonly List<TypeReferenceMetadata> Signatures = new List<TypeReferenceMetadata>();
     }
 
     internal sealed class PooledMetadataReader : MetadataReader
@@ -104,7 +104,7 @@ namespace ILRuntime
             return value;
         }
 
-        internal TypeReferencePatchInfo ReadSignature()
+        internal TypeReferenceMetadata ReadSignature()
         {
             int id = Read7BitEncodedInt();
             var types = pools.Signatures;
@@ -122,7 +122,7 @@ namespace ILRuntime
 #endif
             int index = types.Count;
             types.Add(null);
-            var signature = TypeReferencePatchInfo.ReadRecord(this);
+            var signature = TypeReferenceMetadata.ReadRecord(this);
             types[index] = signature;
             return signature;
         }

@@ -139,6 +139,7 @@ namespace ILRuntime.Runtime.Enviorment
         internal bool SuppressStaticConstructor { get; set; }
 #if ENABLE_NEO_MODE
         internal bool ComputingPrecompiledLayout { get; set; }
+        internal HashSet<Type> PrecompiledBinderTypes { get; set; }
 #endif
 
         internal List<ModuleDefinition> LoadedModules { get { return loadedModules; } }
@@ -870,7 +871,7 @@ namespace ILRuntime.Runtime.Enviorment
             mapTypeToken[type.TypeDefinition.GetHashCode()] = type;
         }
 
-        internal void InitializeFromModule(ModuleDefinition module, Dictionary<TypeDefinition, NeoPatchBody[]> templates = null,
+        internal void InitializeFromModule(ModuleDefinition module, Dictionary<TypeDefinition, MethodBodyData[]> templates = null,
             PrecompiledAssembly assembly = null)
         {
             loadedModules.Add(module);

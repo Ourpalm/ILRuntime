@@ -8,17 +8,17 @@ namespace ILRuntime.Hybrid
 {
     internal partial class PatchGenerator
     {
-        void BuildNeoMethods(List<TypePatchInfo> owners, HashSet<MemberReference> internalRefs,
+        void BuildNeoMethods(List<TypeMetadata> owners, HashSet<MemberReference> internalRefs,
             Dictionary<FieldDefinition, int> fieldIndices)
         {
-            using var methods = new ReferenceTable<MethodReferencePatchInfo>(false, (w, x) => x.WriteToStream(w));
+            using var methods = new ReferenceTable<MethodReferenceMetadata>(false, (w, x) => x.WriteToStream(w));
             AssemblyCompiler.BuildMethods(patchInfo, owners, internalRefs, fieldIndices, field =>
             {
-                var bytes = TypeReferencePatchInfo.Create(byteArrayType, internalRefs);
-                privateImplementationFields[field.Name] = new FieldPatchInfo { Name = field.Name,
+                var bytes = TypeReferenceMetadata.Create(byteArrayType, internalRefs);
+                privateImplementationFields[field.Name] = new FieldMetadata { Name = field.Name,
                     FieldType = bytes, IsStatic = true, InitialValues = field.Resolve().InitialValue };
-                return new FieldReferencePatchInfo { Name = field.Name, FieldType = bytes,
-                    IsStatic = true, IsInternal = true, DeclaringType = new TypeReferencePatchInfo {
+                return new FieldReferenceMetadata { Name = field.Name, FieldType = bytes,
+                    IsStatic = true, IsInternal = true, DeclaringType = new TypeReferenceMetadata {
                         Name = privateImplementationType.Namespace + "." + privateImplementationType.Name,
                         IsInternal = true } };
             }, methods);

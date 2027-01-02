@@ -106,10 +106,10 @@ static class CodeComparison
 #if ENABLE_NEO_MODE && !ILRUNTIME_HARDENED
                     if (checkInlining && !compiled)
                     {
-                        var plan = offline.Types.Single(t => t.Definition.FullName == args[4])
-                            .Methods.Single(m => m.Definition.FullName == id).Plan;
+                        var metadata = offline.Types.Single(t => t.Definition.FullName == args[4])
+                            .Methods.Single(m => m.Definition.FullName == id);
                         var actual = method.DiagnosticFrame;
-                        var final = plan.Frame ?? throw new InvalidOperationException("Missing offline frame for " + id);
+                        var final = metadata.Frame ?? throw new InvalidOperationException("Missing offline frame for " + id);
                         if (actual.TotalStructSize != final.TotalStructSize || actual.TotalRefSize != final.TotalRefSize ||
                             !actual.LocalInfos.SequenceEqual(final.LocalInfos) ||
                             !actual.NeoExecuteBody.Select(op => op.Code).SequenceEqual(final.NeoExecuteBody.Select(op => op.Code)))

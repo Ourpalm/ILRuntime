@@ -132,7 +132,7 @@ namespace ILRuntime.Metadata
             return method;
         }
 
-        void Populate(MethodDefinition m, MethodPatchInfo info)
+        void Populate(MethodDefinition m, MethodMetadata info)
         {
             var t = m.DeclaringType;
             m.ImplAttributes = (MethodImplAttributes)reader.ReadUInt16();
@@ -173,7 +173,7 @@ namespace ILRuntime.Metadata
             }
         }
 
-        internal TypeReference Type(TypeReferencePatchInfo s, TypeReference owner, MethodReference method = null)
+        internal TypeReference Type(TypeReferenceMetadata s, TypeReference owner, MethodReference method = null)
         {
             if (s.DefinitionId != 0 && s.Wrapper == 0) return Types[s.DefinitionId - 1];
             TypeReference result;
@@ -211,7 +211,7 @@ namespace ILRuntime.Metadata
             }
         }
 
-        TypeReference External(TypeReferencePatchInfo s)
+        TypeReference External(TypeReferenceMetadata s)
         {
             var key = (s.AssemblyIdentity,s.Name);
             if (external.TryGetValue(key,out var found)) return found;
@@ -263,7 +263,7 @@ namespace ILRuntime.Metadata
         }
 #endif
 
-        internal MethodReference Method(MethodReferencePatchInfo s, TypeReference owner, MethodReference caller)
+        internal MethodReference Method(MethodReferenceMetadata s, TypeReference owner, MethodReference caller)
         {
             if (s.DefinitionId != 0) return methods[s.DefinitionId - 1];
             if (s.IsGenericInstance)
@@ -284,7 +284,7 @@ namespace ILRuntime.Metadata
             return target;
         }
 
-        internal FieldReference Field(FieldReferencePatchInfo s, MethodDefinition caller)
+        internal FieldReference Field(FieldReferenceMetadata s, MethodDefinition caller)
         {
             if (s.DefinitionId != 0) return fields[s.DefinitionId - 1];
             var declaring = Type(s.DeclaringType,caller.DeclaringType,caller);
@@ -292,13 +292,13 @@ namespace ILRuntime.Metadata
         }
 
         int Count() => PrecompiledAssembly.Count(reader);
-        TypeReference Signature(TypeReference t = null, MethodReference m = null) => Type(TypeReferencePatchInfo.FromStream(reader),t,m);
+        TypeReference Signature(TypeReference t = null, MethodReference m = null) => Type(TypeReferenceMetadata.FromStream(reader),t,m);
 
         void Attributes(ICustomAttributeProvider owner)
         {
             for (int n = Count(); n > 0; n--)
             {
-                var a = new CustomAttribute(Method(MethodReferencePatchInfo.FromStream(reader),null,null));
+                var a = new CustomAttribute(Method(MethodReferenceMetadata.FromStream(reader),null,null));
                 owner.CustomAttributes.Add(a);
                 for (int j=Count(); j>0; j--) a.ConstructorArguments.Add(Argument());
                 for (int j=Count(); j>0; j--) a.Fields.Add(new CustomAttributeNamedArgument(reader.ReadString(),Argument()));

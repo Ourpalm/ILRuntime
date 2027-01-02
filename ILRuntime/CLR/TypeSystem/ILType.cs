@@ -121,7 +121,7 @@ namespace ILRuntime.CLR.TypeSystem
         ILRuntimeType reflectionType;
         ILType genericDefinition;
         // Method definitions and their immutable templates are shared by closed generic types.
-        internal Metadata.NeoPatchBody[] PrecompiledBodies;
+        internal Metadata.MethodBodyData[] PrecompiledBodies;
         internal EmbeddedSymbols DebugSymbols;
         IType firstCLRBaseType, firstCLRInterface;
         int hashCode = -1;

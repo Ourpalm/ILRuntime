@@ -1,5 +1,6 @@
 #if ENABLE_NEO_MODE && !ILRUNTIME_HARDENED
 using ILRuntime;
+using ILRuntime.Metadata;
 using ILRuntime.CLR.Method;
 using ILRuntime.CLR.TypeSystem;
 using ILRuntime.Mono.Cecil;
@@ -27,71 +28,50 @@ static class OfflineTests
 
     internal static void Run(string path)
     {
-        using var module = ModuleDefinition.ReadModule(path);
-        var assembly = AssemblyCompiler.Compile(module);
-        MethodPlan Plan(string owner, string name) => assembly.Types.Single(t => t.Name == owner)
-            .Methods.Single(m => m.Name == name).Plan;
-        var caller = Plan("Data", "Caller").Frame.Value;
-        Check(caller.NeoCallParams.Single().PrimitiveSize.SequenceEqual(new ushort[] { 4 }) &&
-            caller.NeoExecuteBody.Single(op => op.Code == OpCodeREnum.Call).Operand2 ==
-                Array.FindIndex(assembly.MethodReferences, m => m.Name == "Duration"), "Caller file slot or mapping");
-        Check(Plan("Data", "Duration").Dependencies.Any(d => d.Kind == MethodPlan.Use.Local),
-            "CLR value local was not recorded");
-        Check(Plan("Data", "First").Frame.HasValue && !Plan("Data", "Copy").Frame.HasValue &&
-            Plan("Data", "Last").Dependencies.Single().Kind == MethodPlan.Use.FieldOffset,
-            "Field prefix, field suffix and by-value dependencies");
-        Check(Plan("Counter`1", "Add").Frame.HasValue &&
-            Plan("Counter`1", "Next").Dependencies.Any(d => d.Kind == MethodPlan.Use.StaticOwner) &&
-            !Plan("Child", "Identity").Frame.HasValue, "Generic sharing");
-        var absolute = Plan("Data", "Absolute");
-        Check(absolute.Frame.Value.NeoExecuteBody[absolute.Redirections.Single()].Code == OpCodeREnum.Call,
-            "Offline CLR call must remain unbound");
-        var select = Plan("Child", "Select").Frame.Value;
-        Check(select.SwitchTargets.Count == 1 && select.NeoExceptionHandlers.Single().TryEnd <
-            select.NeoExceptionHandlers.Single().HandlerStart, "Offline exception or switch data");
-        using var output = new MemoryStream();
-        using (var writer = new BinaryWriter(output, System.Text.Encoding.UTF8, true)) assembly.WriteToStream(writer);
-        var duration = Plan("Data", "Duration");
-        var measured = Plan("Data", "Measured");
-        var combine = measured.Registers.Calls.Values.Single(c => c.Sources?.Length == 4);
-        Check(measured.Redirections.Length != 0 && combine.Parameters.Length == 4,
-            "Fixed call inside a variable frame");
-        Check(Plan("Data", "Virtual").Dispatch.Count == 1, "Fixed virtual dispatch");
-        var mix = Plan("Child", "Mix").Open;
-        Check(mix.Layout.Calls.Count != 0 && mix.NeedsRename, "Generic branch and fixed call signature");
-        Check(duration.Registers.Slots.Any(s => (s.Changes & RegisterPlan.Axis.Shape) != 0),
-            "TimeSpan layout must remain dynamic");
         for (int n = 0; n < 2; n++)
         {
+            using var module = ModuleDefinition.ReadModule(path);
+            var assembly = AssemblyCompiler.Compile(module, false, n == 0 ? Type.EmptyTypes : new[] { typeof(TimeSpan) });
+            MethodMetadata Method(string owner, string name) => assembly.Types.Single(t => t.Name == owner)
+                .Methods.Single(m => m.Name == name);
+            var caller = Method("Data", "Caller").Frame.Value;
+            Check(caller.NeoCallParams.Single().PrimitiveSize.SequenceEqual(new ushort[] { 4 }) &&
+                caller.NeoExecuteBody.Single(op => op.Code == OpCodeREnum.Call).Operand2 ==
+                    Array.FindIndex(assembly.MethodReferences, m => m.Name == "Duration"), "Caller file slot or mapping");
+            foreach (var name in new[] { "First", "Last", "Copy", "Duration", "Measured", "Virtual", "Independent" })
+                Check(Method("Data", name).Frame.HasValue && !Method("Data", name).RequiresBinding, name);
+            Check(Method("Counter`1", "Add").Frame.HasValue && Method("Counter`1", "Next").RequiresBinding &&
+                Method("Child", "Identity").RequiresBinding && Method("Child", "Mix").RequiresBinding, "Generic sharing");
+            var absolute = Method("Data", "Absolute").Frame.Value;
+            Check(absolute.NeoExecuteBody[absolute.Redirections.Single()].Code == OpCodeREnum.Call,
+                "Offline CLR call must remain unbound");
+            var select = Method("Child", "Select").Frame.Value;
+            Check(select.SwitchTargets.Count == 1 && select.NeoExceptionHandlers.Single().TryEnd <
+                select.NeoExceptionHandlers.Single().HandlerStart, "Offline exception or switch data");
+            var duration = Method("Data", "Duration").Frame.Value;
+            var measured = Method("Data", "Measured").Frame.Value;
+            var saved = measured.NeoCallParams.Single(m => m.PrimitiveSize?.Length == 4);
+            Check(measured.Redirections.Length != 0, "Fixed CLR call");
+            using var output = new MemoryStream();
+            using (var writer = new BinaryWriter(output, System.Text.Encoding.UTF8, true)) assembly.WriteToStream(writer);
             var domain = new ILRuntime.Runtime.Enviorment.AppDomain();
             try
             {
                 if (n == 1) domain.RegisterValueTypeBinder(typeof(TimeSpan), new DurationBinder());
                 output.Position = 0;
                 domain.LoadAssembly(output, precompiledAsm: true);
-                // Stage 3 verifies in-memory plans without changing the wire format.
-                foreach (var owner in assembly.Types)
-                {
-                    var loaded = (ILType)domain.GetType(owner.Definition.FullName);
-                    for (int i = 0; i < owner.Methods.Length; i++)
-                    {
-                        var plan = owner.Methods[i].Plan;
-                        if (plan != null && !plan.Frame.HasValue) loaded.PrecompiledBodies[i].Info.Plan = plan;
-                    }
-                }
                 var data = domain.GetType("Example.Data");
                 var target = (ILMethod)data.GetMethod("Duration", 1);
-                Check((int)domain.Invoke("Example.Data", "Caller", null, 42) == 42, "Register plan execution");
+                Check((int)domain.Invoke("Example.Data", "Caller", null, 42) == 42, "Fixed layout execution");
                 Check((int)domain.Invoke("Example.Data", "Measured", null, -12) == 5, "Shifted call arguments");
                 var bound = ((ILMethod)data.GetMethod("Measured", 1)).DiagnosticFrame;
                 var map = bound.NeoCallParams.Single(m => m.PrimitiveSize?.Length == 4);
-                var saved = combine.Bind(bound.LocalInfos);
-                Check(ReferenceEquals(map.PrimitiveDst, saved.PrimitiveDst) &&
-                    ReferenceEquals(map.RefDst, saved.RefDst) &&
-                    map.PrimitiveSrc.Select((offset, i) => offset == bound.LocalInfos[combine.Sources[i]].Offset).All(x => x) &&
-                    map.RefSrc.Single() == bound.LocalInfos[combine.Sources[1]].RefOffset, "Reused copy destinations");
+                Check(map.PrimitiveDst.SequenceEqual(saved.PrimitiveDst) && map.RefDst.SequenceEqual(saved.RefDst) &&
+                    map.PrimitiveSrc.SequenceEqual(saved.PrimitiveSrc) && map.RefSrc.SequenceEqual(saved.RefSrc) &&
+                    map.PrimitiveSize.SequenceEqual(saved.PrimitiveSize), "Offline call map differs from runtime");
                 Check((int)domain.Invoke("Example.Data", "InvokeVirtual", null) == 10, "Template dispatch slot");
                 var time = target.DiagnosticFrame.LocalInfos[1];
+                Check(duration.LocalInfos.SequenceEqual(target.DiagnosticFrame.LocalInfos), "Offline TimeSpan frame");
                 Check((time.Size, time.RefCount) == (n == 0 ? (4, 1) : (8, 0)),
                     "TimeSpan should be boxed in the first domain and inline in the second");
                 Check((int)domain.Invoke("Example.Data", "Counts", null) == 1111 &&
@@ -111,7 +91,7 @@ static class OfflineTests
             finally { domain.Dispose(); }
         }
         CheckExpansion();
-        Console.WriteLine("Offline method plans and instruction boundaries passed");
+        Console.WriteLine("Offline frames and instruction boundaries passed");
     }
 
     internal static void CheckSymbols(ILRuntime.Runtime.Enviorment.AppDomain domain)

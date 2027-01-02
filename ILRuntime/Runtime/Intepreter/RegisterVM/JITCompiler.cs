@@ -128,6 +128,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #else
         public NeoCallParamMap[] NeoCallParams;
         public int[] NeoDependencies;
+        public int[] Redirections;
+        public int[] VirtualCalls;
 #if DEBUG
         public int MaxOutgoingBytes;
 #endif
@@ -169,6 +171,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         Dictionary<Instruction, int> entryMapping;
         Dictionary<int, int[]> jumptables;
         SymbolicBody symbolic;
+#if ENABLE_NEO_MODE
+        TemplateSet offline;
+#endif
 
         public JITCompiler(Enviorment.AppDomain appDomain, ILType declaringType, ILMethod method)
         {
@@ -180,6 +185,9 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             entryMapping = null;
             jumptables = null;
             symbolic = null;
+#if ENABLE_NEO_MODE
+            offline = null;
+#endif
         }
 
         bool CheckNeedInitObj(CodeBasicBlock block, short reg, bool hasReturn, HashSet<CodeBasicBlock> visited)
@@ -789,11 +797,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         }
 
         int[] BindFrame(ref CompiledFrame frame, IType[] registerTypes, Dictionary<Instruction,int> addr,
-            int?[] fileIndices, RegisterPlan registers = null)
+            int?[] fileIndices)
         {
             ObserveRegisters?.Invoke(method, (Array)frame.CodeBody.Clone());
-            AllocateLocalStackSpaces(ref frame, registerTypes, registers);
-            PropagateByRefReferentOffsets(ref frame, registers?.Lower);
+            AllocateLocalStackSpaces(ref frame, registerTypes);
+            PropagateByRefReferentOffsets(ref frame);
             // Keep frame.CodeBody in register-index form (used by inliner,
             // debugger, optimization passes when this method is later inlined).
             // ExecuteNeo runs against a lowered copy where Register1/2/3 hold
@@ -801,9 +809,8 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             frame.NeoExecuteBody = (OpCodeR[])frame.CodeBody.Clone();
             if (addr != null) BuildNeoExceptionHandlers(ref frame, addr);
             else if (frame.NeoExceptionHandlers != null) SetHandlerOffsets(ref frame, frame.NeoExceptionHandlers);
-            var positions = registers == null ? null : new List<int>(registers.Lower.Length);
-            Optimizer.LowerNeoOffsets(ref frame, appdomain, method, method.ReturnType != appdomain.VoidType, fileIndices, registers, positions);
-            Async.AsyncTemporaries.Mark(method, ref frame, positions);
+            Optimizer.LowerNeoOffsets(ref frame, appdomain, method, method.ReturnType != appdomain.VoidType, fileIndices);
+            Async.AsyncTemporaries.Mark(method, ref frame);
             // CodeBody exists only to feed Optimizer.InlineMethod when this method is later
             // considered as an inline callee. Methods above the inline threshold will never
             // qualify, so drop the pre-lowered copy to halve the JIT-time memory footprint.
@@ -815,9 +822,14 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             var indices = declaringType.ModuleIndices;
             List<int> dependencies = null;
             List<int> candidates = null;
-            for (int n = 0; n < (positions?.Count ?? frame.NeoExecuteBody.Length); n++)
+            List<int> virtualCalls = null;
+            var output = offline;
+            int TypeIndex(IType type, int? index = null) => output == null
+                ? indices.AddType(type, index) : index ?? output.TypeIndex(type);
+            int FieldIndex(CLRType type, int id, int? index) => output == null
+                ? indices.AddField(type, id, index) : index.Value;
+            for (int pc = 0; pc < frame.NeoExecuteBody.Length; pc++)
             {
-                int pc = positions == null ? n : positions[n];
                 ref var op = ref frame.NeoExecuteBody[pc];
                 var fileIndex = fileIndices?[pc];
                 switch (op.Code)
@@ -833,28 +845,28 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     case OpCodeREnum.Ldobj:
                     case OpCodeREnum.Stobj:
                     case OpCodeREnum.Cpobj:
-                        op.Operand = indices.AddType(appdomain.GetType(op.Operand), fileIndex);
+                        op.Operand = TypeIndex(appdomain.GetType(op.Operand), fileIndex);
                         break;
                     case OpCodeREnum.Ldtoken when op.Operand == 1:
                         if (appdomain.ComputingPrecompiledLayout) break;
                         goto case OpCodeREnum.EnterCatch;
                     case OpCodeREnum.EnterCatch:
-                        op.Operand2 = indices.AddType(appdomain.GetType(op.Operand2), fileIndex);
+                        op.Operand2 = TypeIndex(appdomain.GetType(op.Operand2), fileIndex);
                         break;
                     case OpCodeREnum.Ldtoken when op.Operand == 0:
-                        op.Operand4 = indices.AddType(appdomain.GetType(op.Operand4));
+                        op.Operand4 = TypeIndex(appdomain.GetType(op.Operand4));
                         break;
                     case OpCodeREnum.Ldfld:
                     case OpCodeREnum.Stfld:
-                        op.Operand2 = indices.AddField((CLRType)appdomain.GetType(op.Operand3), op.Operand2, fileIndex);
+                        op.Operand2 = FieldIndex((CLRType)appdomain.GetType(op.Operand3), op.Operand2, fileIndex);
                         op.Operand3 = 0;
                         break;
                     case OpCodeREnum.Ldflda:
                     {
                         var owner = appdomain.GetType(op.Operand);
-                        op.Operand = indices.AddType(owner);
+                        op.Operand = TypeIndex(owner);
                         if (owner is CLRType clrOwner && clrOwner.StructStorage != StructStorage.Inline)
-                            op.Operand2 = indices.AddField(clrOwner, op.Operand2, fileIndex);
+                            op.Operand2 = FieldIndex(clrOwner, op.Operand2, fileIndex);
                         break;
                     }
                     case OpCodeREnum.Ldsfld:
@@ -864,18 +876,18 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         // Ldsfld no longer needs its field type token after specialization.
                         // Stsfld uses the same word for a source reference offset.
                         if (op.Code == OpCodeREnum.Ldsfld) op.Operand = 0;
-                        op.Operand2 = indices.AddType(owner);
+                        op.Operand2 = TypeIndex(owner);
                         if (owner is CLRType clrOwner)
-                            op.Operand3 = indices.AddField(clrOwner, op.Operand3, fileIndex);
+                            op.Operand3 = FieldIndex(clrOwner, op.Operand3, fileIndex);
                         break;
                     }
                     case OpCodeREnum.Ldsflda:
                     {
                         var owner = appdomain.GetType(op.Operand3);
-                        op.Operand3 = indices.AddType(owner);
-                        op.Operand = indices.AddType(appdomain.GetType(op.Operand));
+                        op.Operand3 = TypeIndex(owner);
+                        op.Operand = TypeIndex(appdomain.GetType(op.Operand));
                         if (owner is CLRType clrOwner)
-                            op.Operand2 = indices.AddField(clrOwner, op.Operand2, fileIndex);
+                            op.Operand2 = FieldIndex(clrOwner, op.Operand2, fileIndex);
                         break;
                     }
                     case OpCodeREnum.Call:
@@ -890,11 +902,16 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     case OpCodeREnum.Ldtoken when op.Operand == 2:
                         if (op.Operand2 == 0)
                         {
-                            op.Operand2 = indices.IgnoredCall;
+                            if (offline == null) op.Operand2 = indices.IgnoredCall;
+                            else op = new OpCodeR { Code = OpCodeREnum.Nop };
                             break;
                         }
                         var target = appdomain.ResolveNeoMethodToken(op.Operand2);
-                        op.Operand2 = indices.AddMethod(target, fileIndex);
+                        op.Operand2 = offline == null ? indices.AddMethod(target, fileIndex) :
+                            fileIndex ?? offline.MethodIndex(target);
+                        if (offline != null && (op.Code == OpCodeREnum.Callvirt || op.Code == OpCodeREnum.Callvirt_IL ||
+                            op.Code == OpCodeREnum.Callvirt_CLR) && offline.RequiresDispatch(target))
+                            (virtualCalls ??= new List<int>()).Add(pc);
                         if (target is ILMethod && op.Code != OpCodeREnum.Ldtoken)
                             (dependencies ??= new List<int>()).Add(op.Operand2);
                         // Async result ownership is final only after AsyncTemporaries.Mark.
@@ -909,6 +926,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         break;
                 }
             }
+            frame.VirtualCalls = virtualCalls?.ToArray();
             frame.NeoDependencies = dependencies == null ? Array.Empty<int>() : dependencies.ToArray();
             return candidates == null ? Array.Empty<int>() : candidates.ToArray();
         }
@@ -973,7 +991,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             frame.NeoExceptionHandlers = handlers;
         }
 
-        void AllocateLocalStackSpaces(ref CompiledFrame frame, IType[] registerTypes, RegisterPlan registers)
+        void AllocateLocalStackSpaces(ref CompiledFrame frame, IType[] registerTypes)
         {
             var body = def.Body;
             int varCnt = body.Variables.Count;
@@ -1019,8 +1037,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 IType regType = (registerTypes != null && reg < registerTypes.Length) ? registerTypes[reg] : null;
                 if (regType != null)
                 {
-                    slot = registers == null || reg >= registers.Slots.Length ? AllocateSlotForType(regType, ref offset, ref refOffset)
-                        : registers.Allocate(reg, regType, ref offset, ref refOffset, appdomain);
+                    slot = AllocateSlotForType(regType, ref offset, ref refOffset);
                     if (!slot.IsRef && !regType.IsPrimitive && !regType.IsValueType)
                     {
                         localIsRef[reg] = true;
@@ -1072,13 +1089,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         //   Ldflda:        RefOffset of the receiver + field.ReferenceOffset
         //                  (encoded on the ldflda op at translate time)
         //   Ldsflda:       0 (static storage lives on ILType.StaticInstance heap)
-        void PropagateByRefReferentOffsets(ref CompiledFrame frame, int[] work)
+        void PropagateByRefReferentOffsets(ref CompiledFrame frame)
         {
             var body = frame.CodeBody;
             var locals = frame.LocalInfos;
-            for (int n = 0; n < (work?.Length ?? body.Length); n++)
+            for (int i = 0; i < body.Length; i++)
             {
-                int i = work == null ? n : work[n];
                 var op = body[i];
                 switch (op.Code)
                 {
@@ -1486,7 +1502,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         if (symbolic != null)
                         {
                             var target = (MethodReference)token;
-                            if (symbolic.References[ins].Kind == Metadata.NeoRelocation.Constructor ||
+                            if (symbolic.References[ins].Kind == Metadata.RelocationKind.Constructor ||
                                 target.Name == ".ctor" && target.Parameters.Count == 0 &&
                                 (target.DeclaringType.FullName == "System.Object" || target.DeclaringType.FullName == "System.Attribute"))
                             {

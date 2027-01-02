@@ -14,7 +14,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 {
     partial struct JITCompiler
     {
-        internal void BindTemplate(NeoPatchBody template, ref CompiledFrame destination)
+        internal void BindTemplate(MethodBodyData template, ref CompiledFrame destination)
         {
             var candidates = LowerTemplate(template, out var frame);
             BindClrRedirections(frame.NeoExecuteBody, candidates, declaringType.ModuleIndices.Methods);
@@ -22,51 +22,12 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             method.Compiling = false;
         }
 
-        int[] LowerTemplate(NeoPatchBody template, out CompiledFrame frame)
-        {
-            PrepareTemplate(template, out frame, out var code, out var fileIndices, out var registerCount, out var schedule);
-            short locals = checked((short)(def.Parameters.Count + (def.HasThis ? 1 : 0)));
-            short bottom = checked((short)(locals + def.Body.Variables.Count));
-            var registers = template.Info.Plan?.Registers ?? schedule?.Layout;
-            IType[] types;
-            if (schedule == null && registers != null)
-                types = registers.Apply(code, bottom, appdomain, ref frame);
-            else if (schedule != null && !schedule.NeedsRename)
-            {
-                var initial = BuildInitialRegisterTypes(locals, registerCount);
-                schedule.Initialize(initial, appdomain);
-                var slots = new List<IType>(initial);
-                foreach (int i in schedule.Work)
-                {
-                    ref var op = ref code[i];
-                    if (TemplateRegisters.Bind(ref op, schedule.Steps[i], slots, appdomain, false, out var value) && op.Register1 >= 0)
-                        slots[op.Register1] = value;
-                }
-                frame.CodeBody = code;
-                frame.StackRegisterCount = registerCount - bottom;
-                types = slots.ToArray();
-            }
-            else if (schedule != null)
-            {
-                types = Optimizer.TypeSpecializeAndRenameNeoRegisters(code, locals, bottom, registerCount,
-                    BuildInitialRegisterTypes(locals, registerCount), appdomain, method, ref frame, out int total, schedule);
-                frame.StackRegisterCount = total - bottom;
-                frame.CodeBody = code;
-            }
-            else
-                types = SpecializeRegisters(new List<OpCodeR>(code), locals, bottom, registerCount, ref frame);
-            return BindFrame(ref frame, types, null, fileIndices, registers);
-        }
-
-        void PrepareTemplate(NeoPatchBody template, out CompiledFrame frame, out OpCodeR[] code,
-            out int?[] fileIndices, out short registerCount, out TemplateRegisters schedule)
+        int[] LowerTemplate(MethodBodyData template, out CompiledFrame frame)
         {
             var info = template.Info;
-            var open = info.Plan?.Open;
-            code = (OpCodeR[])(open == null ? info.CodeBodyRegister : open.Code).Clone();
-            schedule = open;
-            fileIndices = new int?[code.Length];
-            registerCount = info.RegisterCount;
+            var code = (OpCodeR[])info.CodeBodyRegister.Clone();
+            var fileIndices = new int?[code.Length];
+            short registerCount = info.RegisterCount;
             Dictionary<int, List<OpCodeR>> before = null;
             Dictionary<int, OpCodeR> after = null;
             HashSet<int> omitted = null;
@@ -95,23 +56,20 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                     TryStart = clause.TryStart, TryEnd = clause.TryEnd - 1, FilterStart = clause.FilterStart
                 };
             }
-            var bindings = info.Plan?.Bindings;
-            int count = bindings == null ? code.Length : bindings.Length;
-            for (int n = 0; n < count; n++)
+            for (int i = 0; i < code.Length; i++)
             {
-                int i = bindings == null ? n : bindings[n];
                 var op = code[i];
                 var fix = info.Relocations[i];
                 object token = template.Bindings[i];
                 switch (fix.Kind)
                 {
-                    case NeoRelocation.Registers:
+                    case RelocationKind.Registers:
                         if (op.Code == OpCodeREnum.Readonly) (omitted ??= new HashSet<int>()).Add(i);
                         continue;
-                    case NeoRelocation.Switch:
+                    case RelocationKind.Switch:
                         frame.SwitchTargets.Add(op.Operand, (int[])((int[])token).Clone());
                         break;
-                    case NeoRelocation.Catch:
+                    case RelocationKind.Catch:
                         var handler = frame.NeoExceptionHandlers[fix.Index];
                         if (handler.HandlerType == ExceptionHandlerType.Catch &&
                             !template.CatchTypes[fix.Index].ContainsGenericParameter)
@@ -120,7 +78,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         appdomain.CacheType(caught);
                         op.Operand2 = caught.GetHashCode();
                         break;
-                    case NeoRelocation.Local:
+                    case RelocationKind.Local:
                         var local = appdomain.GetType(token, declaringType, method);
                         // Older producers emitted local initializers even for managed pointers.
                         // Only a CIL initobj (Type relocation) may write through an address.
@@ -133,11 +91,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         appdomain.CacheType(local);
                         op.Operand = local.GetHashCode();
                         break;
-                    case NeoRelocation.String: op.OperandLong = fix.Index; break;
-                    case NeoRelocation.Method:
+                    case RelocationKind.String: op.OperandLong = fix.Index; break;
+                    case RelocationKind.Method:
                         if (template.Constraints[i] == null && !ModuleBuilder.DependsOnInstance((MethodReference)token))
                             fileIndices[i] = fix.Index;
-                        var receiver = BindCall(ref op, token, template.Constraints[i], info.Plan, i, out var target);
+                        var receiver = BindCall(ref op, token, template.Constraints[i], out var target);
                         if (op.Code == OpCodeREnum.Call || op.Code == OpCodeREnum.Callvirt ||
                             op.Code == OpCodeREnum.Callvirt_CLR || receiver != null)
                         {
@@ -170,7 +128,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                         }
                         BindRedirection(ref op, target, false);
                         break;
-                    case NeoRelocation.Field:
+                    case RelocationKind.Field:
                         if (token is FieldReference field && !field.DeclaringType.ContainsGenericParameter)
                             fileIndices[i] = fix.Index;
                         if (token is MethodReference)
@@ -200,7 +158,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 #endif
                         }
                         break;
-                    case NeoRelocation.Type:
+                    case RelocationKind.Type:
                         if (!((TypeReference)token).ContainsGenericParameter) fileIndices[i] = fix.Index;
                         if (op.Code == OpCodeREnum.Ldtoken && appdomain.ComputingPrecompiledLayout)
                         {
@@ -245,8 +203,11 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 code = ExpandTemplate(code, before, after, omitted, frame.SwitchTargets, frame.NeoExceptionHandlers,
                     out var boundaries, ref fileIndices);
                 method.SetSymbolAddresses(boundaries);
-                if (open != null) schedule = open.Expand(code, boundaries, before, omitted, frame.SwitchTargets);
             }
+            short locals = checked((short)(def.Parameters.Count + (def.HasThis ? 1 : 0)));
+            short bottom = checked((short)(locals + def.Body.Variables.Count));
+            var types = SpecializeRegisters(new List<OpCodeR>(code), locals, bottom, registerCount, ref frame);
+            return BindFrame(ref frame, types, null, fileIndices);
         }
 
         // Leading arguments use Push, the final three live in the call instruction.
@@ -281,7 +242,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
         }
 
-        IType BindCall(ref OpCodeR op, object token, TypeReference constraint, MethodPlan plan, int pc, out IMethod target)
+        IType BindCall(ref OpCodeR op, object token, TypeReference constraint, out IMethod target)
         {
             target = ResolveTemplateCall(ref op, token);
             if (constraint != null)
@@ -310,12 +271,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                 return receiver;
             }
             if (op.Code == OpCodeREnum.Ldtoken) op.Operand = 2;
-            if (op.Code == OpCodeREnum.Callvirt && plan?.Dispatch != null && plan.Dispatch.TryGetValue(pc, out var dispatch))
-            {
-                op.Code = dispatch.Code;
-                op.Operand4 = dispatch.Slot;
-            }
-            else SetDispatch(ref op, target);
+            SetDispatch(ref op, target);
             return null;
         }
 

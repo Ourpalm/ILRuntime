@@ -12,7 +12,7 @@ namespace ILRuntime.Runtime.Async
     // Ordinary calls, user-visible boxes and results returned to the host stay owned.
     internal static class AsyncTemporaries
     {
-        internal static void Mark(ILMethod method, ref CompiledFrame frame, System.Collections.Generic.List<int> positions = null)
+        internal static void Mark(ILMethod method, ref CompiledFrame frame)
         {
             var domain = method.DeclearingType.AppDomain;
             var code = frame.NeoExecuteBody;
@@ -21,9 +21,8 @@ namespace ILRuntime.Runtime.Async
                 HasAttribute(state.TypeDefinition, typeof(CompilerGeneratedAttribute));
             bool kickoff = HasAttribute(method.Definition, typeof(AsyncStateMachineAttribute));
 
-            for (int n = 0; n < (positions?.Count ?? code.Length); n++)
+            for (int i = 0; i < code.Length; i++)
             {
-                int i = positions == null ? n : positions[n];
                 ref var op = ref code[i];
                 if (op.Code != OpCodeREnum.Call && op.Code != OpCodeREnum.Callvirt_CLR) continue;
                 var target = domain.GetMethod(op.Operand2);

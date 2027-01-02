@@ -36,7 +36,7 @@ namespace ILRuntime.Metadata
             return stream.ToArray();
         }
 
-        void Signature(TypeReference type) => TypeReferencePatchInfo.CreateRuntimeSignature(type).WriteToStream(writer);
+        void Signature(TypeReference type) => TypeReferenceMetadata.CreateRuntimeSignature(type).WriteToStream(writer);
         void Accessor(MethodDefinition method) => writer.Write(method == null ? -1 : methods[method]);
 
         void Type(TypeDefinition t)
@@ -116,7 +116,7 @@ namespace ILRuntime.Metadata
             writer.Write(owner.CustomAttributes.Count);
             foreach (var a in owner.CustomAttributes)
             {
-                MethodReferencePatchInfo.Create(a.Constructor, members).WriteToStream(writer);
+                MethodReferenceMetadata.Create(a.Constructor, members).WriteToStream(writer);
                 writer.Write(a.ConstructorArguments.Count);
                 foreach (var arg in a.ConstructorArguments) Argument(arg);
                 writer.Write(a.Fields.Count);

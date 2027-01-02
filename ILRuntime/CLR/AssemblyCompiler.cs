@@ -14,7 +14,7 @@ namespace ILRuntime
     {
 #if ENABLE_NEO_MODE
         public static PrecompiledAssembly Compile(ModuleDefinition module) => Compile(module, false);
-        public static PrecompiledAssembly Compile(ModuleDefinition module, bool debug)
+        public static PrecompiledAssembly Compile(ModuleDefinition module, bool debug, IEnumerable<Type> binderTypes = null)
 #else
         public static PrecompiledAssembly Compile(ModuleDefinition module, bool register) => Compile(module, register, false);
         public static PrecompiledAssembly Compile(ModuleDefinition module, bool register, bool debug)
@@ -44,22 +44,22 @@ namespace ILRuntime
                     fieldIds.Add(field, fieldIds.Count + 1);
                 }
             }
-            TypeReferencePatchInfo Signature(TypeReference type) => TypeReferencePatchInfo.Create(type, members);
-            output.Types = definitions.Select(t => new TypePatchInfo {
+            TypeReferenceMetadata Signature(TypeReference type) => TypeReferenceMetadata.Create(type, members);
+            output.Types = definitions.Select(t => new TypeMetadata {
                 Definition = t, IsGenericDefinition = t.HasGenericParameters, Attributes = t.Attributes,
                 Interfaces = t.Interfaces.Select(i => Signature(i.InterfaceType)).ToArray(),
                 GenericParameters = t.GenericParameters.Select(g => g.Name).ToArray(),
                 BaseType = t.BaseType == null ? null : Signature(t.BaseType),
-                Fields = t.Fields.Select(f => new FieldPatchInfo {
+                Fields = t.Fields.Select(f => new FieldMetadata {
                     Definition = f, Name = f.Name, FieldType = Signature(f.FieldType), Attributes = f.Attributes,
                     IsStatic = f.IsStatic, InitialValues = f.InitialValue
                 }).ToArray(),
-                Methods = t.Methods.Select(m => new MethodPatchInfo {
+                Methods = t.Methods.Select(m => new MethodMetadata {
                     Definition = m, Name = m.Name, IsStatic = m.IsStatic, ReturnType = Signature(m.ReturnType), Attributes = m.Attributes,
                     GenericParameters = m.GenericParameters.Select(g => Signature(g)).ToArray(),
                     Parameters = m.Parameters.Select(p => Signature(p.ParameterType)).ToArray(),
                     LocalVariables = m.HasBody ? m.Body.Variables.Select(v => Signature(v.VariableType)).ToArray()
-                        : Array.Empty<TypeReferencePatchInfo>()
+                        : Array.Empty<TypeReferenceMetadata>()
                 }).ToArray()
             }).ToArray();
             foreach (var owner in output.Types)
@@ -68,13 +68,21 @@ namespace ILRuntime
                 owner.Namespace = ns;
                 owner.Name = name;
             }
-            using var methods = new ReferenceTable<MethodReferencePatchInfo>(true, (w, x) => x.WriteToStream(w));
+            using var methods = new ReferenceTable<MethodReferenceMetadata>(true, (w, x) => x.WriteToStream(w));
 #if ENABLE_NEO_MODE
             var domain = new Runtime.Enviorment.AppDomain { SuppressStaticConstructor = true, ComputingPrecompiledLayout = true };
             try
             {
+                if (binderTypes != null)
+                {
+                    domain.PrecompiledBinderTypes = new HashSet<Type>();
+                    foreach (var type in binderTypes)
+                    {
+                        if (!type.IsValueType || type.ContainsGenericParameters || !domain.PrecompiledBinderTypes.Add(type))
+                            throw new ArgumentException($"Invalid or duplicate ValueTypeBinder type: {type}");
+                    }
+                }
                 domain.InitializeFromModule(module);
-                var templates = BuildMethods(output, output.Types, members, fieldIds, null, methods, domain);
                 var bindings = new Dictionary<TypeDefinition, bool>();
                 bool RequiresBinding(TypeDefinition definition)
                 {
@@ -98,7 +106,7 @@ namespace ILRuntime
                     {
                         var type = (CLR.TypeSystem.ILType)domain.GetType(owner.Definition.GetHashCode());
                         var slots = owner.RequiresVirtualBinding ? Array.Empty<int>() : type.NeoVTable.Select(method =>
-                            methods.Add(MethodReferencePatchInfo.Create(method, module, members))).ToArray();
+                            methods.Add(MethodReferenceMetadata.Create(method, module, members))).ToArray();
                         owner.Layout = new PrecompiledTypeLayout(type.TotalPrimitiveSize, type.TotalReferenceCount, slots);
                         owner.InterfaceOffsets = owner.RequiresVirtualBinding ? Array.Empty<(string, int)>() :
                             type.GetNeoInterfaceOffsets().Select(x => (x.Key.FullName, x.Value)).ToArray();
@@ -114,8 +122,8 @@ namespace ILRuntime
                     }
                     catch (Exception error) { throw new TypeLoadException(owner.Definition.FullName, error); }
                 }
+                BuildMethods(output, output.Types, members, fieldIds, null, methods, domain, module);
                 output.MethodReferences = methods.ToArray();
-                templates.LowerMethods();
             }
             finally { domain.Dispose(); }
 #else
@@ -127,7 +135,7 @@ namespace ILRuntime
             return output;
         }
 
-        static void CompileStack(ref MethodPatchInfo info)
+        static void CompileStack(ref MethodMetadata info)
         {
             var method = info.Definition;
             var instructions = method.Body.Instructions;
@@ -140,9 +148,9 @@ namespace ILRuntime
                 op.Code = (OpCodeEnum)ins.OpCode.Code;
                 switch (fix.Kind)
                 {
-                    case NeoRelocation.Branch:
-                    case NeoRelocation.Switch: op.TokenInteger = fix.Index; break;
-                    case NeoRelocation.Method:
+                    case RelocationKind.Branch:
+                    case RelocationKind.Switch: op.TokenInteger = fix.Index; break;
+                    case RelocationKind.Method:
                         if (op.Code == OpCodeEnum.Ldtoken)
                         {
                             op.TokenInteger = 2;
@@ -150,9 +158,9 @@ namespace ILRuntime
                         }
                         else op.TokenInteger = fix.Index + 1;
                         break;
-                    case NeoRelocation.String:
-                    case NeoRelocation.Field: op.TokenLong = fix.Index; break;
-                    case NeoRelocation.Type:
+                    case RelocationKind.String:
+                    case RelocationKind.Field: op.TokenLong = fix.Index; break;
+                    case RelocationKind.Type:
                         if (op.Code == OpCodeEnum.Ldtoken)
                         {
                             op.TokenInteger = 1;
@@ -166,7 +174,7 @@ namespace ILRuntime
                             op.TokenLong = info.Relocations[i + 1].Index + 1;
                         }
                         break;
-                    case NeoRelocation.Registers:
+                    case RelocationKind.Registers:
                         switch (ins.Operand)
                         {
                             case null: break;

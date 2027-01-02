@@ -17,8 +17,8 @@ namespace ILRuntime.Hybrid
         AssemblyHashInfo asmInfo;
         AssemblyHashInfo patchAsmInfo;
         AssemblyPatchInfo patchInfo;
-        TypePatchInfo privateImplementationType;
-        Dictionary<string, FieldPatchInfo> privateImplementationFields;
+        TypeMetadata privateImplementationType;
+        Dictionary<string, FieldMetadata> privateImplementationFields;
         TypeReference byteArrayType;
         IAssemblyResolver resolver;
 
@@ -50,14 +50,14 @@ namespace ILRuntime.Hybrid
             var def = AssemblyDefinition.ReadAssembly(patchAsm, readerParameters);
             patchAsmInfo = AssemblyHashInfo.BuildHashInfo(def, settings);
 
-            privateImplementationType = new TypePatchInfo()
+            privateImplementationType = new TypeMetadata()
             {
                 Namespace = "ILRuntime.Hybrid",
                 Name = $"<PrivateImplementationDetails>_{patchAsmInfo.Hash}",
                 IsNew = true,
-                Methods = new MethodPatchInfo[0],
+                Methods = new MethodMetadata[0],
             };
-            privateImplementationFields = new Dictionary<string, FieldPatchInfo>();
+            privateImplementationFields = new Dictionary<string, FieldMetadata>();
             byteArrayType = patchAsmInfo.Assembly.MainModule.ImportReference(typeof(byte[]));
         }
 
@@ -88,12 +88,12 @@ namespace ILRuntime.Hybrid
             {
                 originalMapping[i.Name] = i;
             }
-            List<TypePatchInfo> types = new List<TypePatchInfo>();
+            List<TypeMetadata> types = new List<TypeMetadata>();
 
             foreach(var i in patchAsmInfo.Types)
             {
-                List<FieldPatchInfo> fieldPatch = null;
-                List<MethodPatchInfo> methodPatch = null;
+                List<FieldMetadata> fieldPatch = null;
+                List<MethodMetadata> methodPatch = null;
                 if(originalMapping.TryGetValue(i.Name, out var oriType))
                 {
                     if(i.Hash != oriType.Hash)
@@ -104,8 +104,8 @@ namespace ILRuntime.Hybrid
                             if(!f.IsForeign && oriField.Hash != f.Hash)//Foreign fields cannot be patched
                             {
                                 if (fieldPatch == null)
-                                    fieldPatch = new List<FieldPatchInfo>();
-                                fieldPatch.Add(new FieldPatchInfo()
+                                    fieldPatch = new List<FieldMetadata>();
+                                fieldPatch.Add(new FieldMetadata()
                                 {
                                     Name = f.Name,
                                     Definition = f.Definition.Resolve(),
@@ -134,8 +134,8 @@ namespace ILRuntime.Hybrid
                         if (oriMethod.FullHash != m.FullHash)
                         {
                             if (methodPatch == null)
-                                methodPatch = new List<MethodPatchInfo>();
-                            methodPatch.Add(new MethodPatchInfo()
+                                methodPatch = new List<MethodMetadata>();
+                            methodPatch.Add(new MethodMetadata()
                             {
                                 Index = oriMethod.Index,
                                 IsNew = string.IsNullOrEmpty(oriMethod.FullHash),
@@ -148,10 +148,10 @@ namespace ILRuntime.Hybrid
                 }
                 else if (i.Definition.IsClosureType())
                 {
-                    fieldPatch = new List<FieldPatchInfo>();
+                    fieldPatch = new List<FieldMetadata>();
                     foreach (var f in i.Fields)
                     {
-                        fieldPatch.Add(new FieldPatchInfo()
+                        fieldPatch.Add(new FieldMetadata()
                         {
                             Name = f.Name,
                             Definition = f.Definition.Resolve(),
@@ -159,10 +159,10 @@ namespace ILRuntime.Hybrid
                         internalRefs.Add(f.Definition);
                         internalRefs.Add(f.Definition.Resolve());
                     }
-                    methodPatch = new List<MethodPatchInfo>();
+                    methodPatch = new List<MethodMetadata>();
                     foreach (var m in i.Methods)
                     {
-                        methodPatch.Add(new MethodPatchInfo()
+                        methodPatch.Add(new MethodMetadata()
                         {
                             Index = -1,
                             IsNew = true,
@@ -175,14 +175,14 @@ namespace ILRuntime.Hybrid
 
                 if (fieldPatch != null || methodPatch != null)
                 {
-                    TypePatchInfo info = new TypePatchInfo();
+                    TypeMetadata info = new TypeMetadata();
                     info.Name = i.Name;
                     info.Namespace = i.Namespace;
                     info.Index = i.Index;
                     info.Definition = i.Definition;
                     info.IsNew = !originalMapping.ContainsKey(i.Name) || string.IsNullOrEmpty(oriType.Hash);
-                    info.Fields = fieldPatch != null ? fieldPatch.ToArray() : new FieldPatchInfo[0];
-                    info.Methods = methodPatch != null ? methodPatch.ToArray() : new MethodPatchInfo[0];
+                    info.Fields = fieldPatch != null ? fieldPatch.ToArray() : new FieldMetadata[0];
+                    info.Methods = methodPatch != null ? methodPatch.ToArray() : new MethodMetadata[0];
                     if(i.Definition.HasGenericParameters)
                     {
                         info.IsGenericDefinition = true;
@@ -204,7 +204,7 @@ namespace ILRuntime.Hybrid
                     TypeReference declaredType = t.Definition;
                     if(!CheckIsRootClass(t.Definition, out var baseType, internalRefs))
                     {
-                        t.BaseType = TypeReferencePatchInfo.Create(baseType, internalRefs);
+                        t.BaseType = TypeReferenceMetadata.Create(baseType, internalRefs);
                     }
                     if (declaredType.HasGenericParameters)
                     {
@@ -215,47 +215,47 @@ namespace ILRuntime.Hybrid
                     {
                         ref var f = ref t.Fields[i];
                         f.IsStatic = f.Definition.IsStatic;
-                        f.FieldType = TypeReferencePatchInfo.Create(f.Definition.FieldType, internalRefs);
+                        f.FieldType = TypeReferenceMetadata.Create(f.Definition.FieldType, internalRefs);
                     }
                     for (int i = 0; i < t.Methods.Length; i++)
                     {
                         ref var m = ref t.Methods[i];
-                        List<TypeReferencePatchInfo> parameters = new List<TypeReferencePatchInfo>();
-                        List<TypeReferencePatchInfo> variables = new List<TypeReferencePatchInfo>();
+                        List<TypeReferenceMetadata> parameters = new List<TypeReferenceMetadata>();
+                        List<TypeReferenceMetadata> variables = new List<TypeReferenceMetadata>();
                         if (!m.Definition.IsStatic && !t.IsNew)
                         {
 #if ENABLE_NEO_MODE
-                            var pt = TypeReferencePatchInfo.Create(t.Definition.IsValueType
+                            var pt = TypeReferenceMetadata.Create(t.Definition.IsValueType
                                 ? new ByReferenceType(declaredType) : declaredType, internalRefs);
 #else
-                            var pt = TypeReferencePatchInfo.Create(declaredType, internalRefs);
+                            var pt = TypeReferenceMetadata.Create(declaredType, internalRefs);
 #endif
                             parameters.Add(pt);
                         }
                         m.IsStatic = !t.IsNew || m.Definition.IsStatic;
                         foreach (var p in m.Definition.Parameters)
                         {
-                            TypeReferencePatchInfo param = TypeReferencePatchInfo.Create(p.ParameterType, internalRefs);
+                            TypeReferenceMetadata param = TypeReferenceMetadata.Create(p.ParameterType, internalRefs);
                             parameters.Add(param);
                         }
                         if (m.Definition.HasGenericParameters)
                         {
-                            m.GenericParameters = new TypeReferencePatchInfo[m.Definition.GenericParameters.Count];
+                            m.GenericParameters = new TypeReferenceMetadata[m.Definition.GenericParameters.Count];
                             for (int j = 0; j < m.GenericParameters.Length; j++)
                             {
-                                m.GenericParameters[j] = TypeReferencePatchInfo.Create(m.Definition.GenericParameters[j], internalRefs);
+                                m.GenericParameters[j] = TypeReferenceMetadata.Create(m.Definition.GenericParameters[j], internalRefs);
                             }
                         }
                         else
-                            m.GenericParameters = new TypeReferencePatchInfo[0];
+                            m.GenericParameters = new TypeReferenceMetadata[0];
                         m.Parameters = parameters.ToArray();
                         foreach (var v in m.Definition.Body.Variables)
                         {
-                            TypeReferencePatchInfo vars = TypeReferencePatchInfo.Create(v.VariableType, internalRefs);
+                            TypeReferenceMetadata vars = TypeReferenceMetadata.Create(v.VariableType, internalRefs);
                             variables.Add(vars);
                         }
                         m.LocalVariables = variables.ToArray();
-                        m.ReturnType = TypeReferencePatchInfo.Create(m.Definition.ReturnType, internalRefs);
+                        m.ReturnType = TypeReferenceMetadata.Create(m.Definition.ReturnType, internalRefs);
                     }
                 }
                 patchInfo = new AssemblyPatchInfo();
@@ -279,7 +279,7 @@ namespace ILRuntime.Hybrid
             }
         }
 
-        void PrepareStaticFieldOpcode(Runtime.Enviorment.AppDomain app, ref OpCode opcode, Dictionary<long, int> staticFieldIdxMapping, List<FieldReferencePatchInfo> fields, HashSet<MemberReference> internalRefs, Dictionary<FieldDefinition, int> fieldIdxMapping)
+        void PrepareStaticFieldOpcode(Runtime.Enviorment.AppDomain app, ref OpCode opcode, Dictionary<long, int> staticFieldIdxMapping, List<FieldReferenceMetadata> fields, HashSet<MemberReference> internalRefs, Dictionary<FieldDefinition, int> fieldIdxMapping)
         {
             var t = app.GetType((int)(opcode.TokenLong >> 32));
             if (t == null) throw new Exception();
@@ -299,23 +299,23 @@ namespace ILRuntime.Hybrid
                 {
                     if(!privateImplementationFields.TryGetValue(fr.Name, out var fieldInfo))
                     {
-                        fieldInfo = new FieldPatchInfo()
+                        fieldInfo = new FieldMetadata()
                         {
-                            FieldType = TypeReferencePatchInfo.Create(byteArrayType, internalRefs),                            
+                            FieldType = TypeReferenceMetadata.Create(byteArrayType, internalRefs),
                             IsStatic =true,
                             Name = fr.Name,
                             InitialValues = fr.Resolve().InitialValue
                         };
                         privateImplementationFields.Add(fr.Name, fieldInfo);
                     }
-                    FieldReferencePatchInfo frpi = new FieldReferencePatchInfo()
+                    FieldReferenceMetadata frpi = new FieldReferenceMetadata()
                     {
-                        DeclaringType = new TypeReferencePatchInfo()
+                        DeclaringType = new TypeReferenceMetadata()
                         {
                             Name = $"{privateImplementationType.Namespace}.{privateImplementationType.Name}",
                             IsInternal = true,
                         },
-                        FieldType = TypeReferencePatchInfo.Create(byteArrayType, internalRefs),
+                        FieldType = TypeReferenceMetadata.Create(byteArrayType, internalRefs),
                         IsStatic = true,
                         IsInternal = true,
                         Name = fr.Name
@@ -328,21 +328,21 @@ namespace ILRuntime.Hybrid
                 {
                     fIdx = fields.Count;
                     staticFieldIdxMapping[opcode.TokenLong] = fIdx;
-                    fields.Add(FieldReferencePatchInfo.Create(fr, internalRefs, fieldIdxMapping));
+                    fields.Add(FieldReferenceMetadata.Create(fr, internalRefs, fieldIdxMapping));
                 }
             }
             opcode.TokenLong = fIdx;
         }
 
-        void BuildMethodBody(List<TypePatchInfo> typeInfos, HashSet<MemberReference> internalRefs, Dictionary<FieldDefinition, int> patchFieldIdxMapping)
+        void BuildMethodBody(List<TypeMetadata> typeInfos, HashSet<MemberReference> internalRefs, Dictionary<FieldDefinition, int> patchFieldIdxMapping)
         {
-            List<TypeReferencePatchInfo> types = new List<TypeReferencePatchInfo>();
+            List<TypeReferenceMetadata> types = new List<TypeReferenceMetadata>();
             Dictionary<IType, int> typeIdxMapping = new Dictionary<IType, int>();
-            List<MethodReferencePatchInfo> methods = new List<MethodReferencePatchInfo>();
+            List<MethodReferenceMetadata> methods = new List<MethodReferenceMetadata>();
             Dictionary<IMethod, int> methodIdxMapping = new Dictionary<IMethod, int>();
             List<string> strings = new List<string>();
             Dictionary<long, int> stringIdxMapping = new Dictionary<long, int>();
-            List<FieldReferencePatchInfo> fields = new List<FieldReferencePatchInfo>();
+            List<FieldReferenceMetadata> fields = new List<FieldReferenceMetadata>();
             Dictionary<long, int> fieldIdxMapping = new Dictionary<long, int>();
             Dictionary<long, int> staticFieldIdxMapping = new Dictionary<long, int>();
             Dictionary<int, int> jumptableIdxMapping = new Dictionary<int, int>();
@@ -422,7 +422,7 @@ namespace ILRuntime.Hybrid
                                             if (!methodIdxMapping.TryGetValue(m, out var mIdx))
                                             {
                                                 mIdx = methods.Count;
-                                                methods.Add(MethodReferencePatchInfo.Create(m, patchAsmInfo.Assembly.MainModule, internalRefs));
+                                                methods.Add(MethodReferenceMetadata.Create(m, patchAsmInfo.Assembly.MainModule, internalRefs));
                                                 methodIdxMapping[m] = mIdx;
                                             }//irrelevant methods has TokenInteger==0, to distinguish that, we start from 1
                                             opcode.TokenInteger = mIdx + 1;
@@ -444,7 +444,7 @@ namespace ILRuntime.Hybrid
                                     if(!typeIdxMapping.TryGetValue(t, out var tIdx))
                                     {
                                         tIdx = types.Count;
-                                        types.Add(TypeReferencePatchInfo.Create(t, patchAsmInfo.Assembly.MainModule, internalRefs));
+                                        types.Add(TypeReferenceMetadata.Create(t, patchAsmInfo.Assembly.MainModule, internalRefs));
                                         typeIdxMapping[t] = tIdx;
                                     }
                                     opcode.TokenInteger = tIdx;
@@ -458,7 +458,7 @@ namespace ILRuntime.Hybrid
                                     if (!typeIdxMapping.TryGetValue(t, out var tIdx))
                                     {
                                         tIdx = types.Count;
-                                        types.Add(TypeReferencePatchInfo.Create(t, patchAsmInfo.Assembly.MainModule, internalRefs));
+                                        types.Add(TypeReferenceMetadata.Create(t, patchAsmInfo.Assembly.MainModule, internalRefs));
                                         typeIdxMapping[t] = tIdx;
                                     }
                                     var m = app.GetMethod((int)opcode.TokenLong);
@@ -467,7 +467,7 @@ namespace ILRuntime.Hybrid
                                     if (!methodIdxMapping.TryGetValue(m, out var mIdx))
                                     {
                                         mIdx = methods.Count;
-                                        methods.Add(MethodReferencePatchInfo.Create(m, patchAsmInfo.Assembly.MainModule, internalRefs));
+                                        methods.Add(MethodReferenceMetadata.Create(m, patchAsmInfo.Assembly.MainModule, internalRefs));
                                         methodIdxMapping[m] = mIdx;
                                     }
                                     opcode.TokenInteger = tIdx;
@@ -495,7 +495,7 @@ namespace ILRuntime.Hybrid
                                         }
                                         fIdx = fields.Count;
                                         fieldIdxMapping[opcode.TokenLong] = fIdx;
-                                        fields.Add(FieldReferencePatchInfo.Create(fr, internalRefs, patchFieldIdxMapping));
+                                        fields.Add(FieldReferenceMetadata.Create(fr, internalRefs, patchFieldIdxMapping));
                                     }
                                     opcode.TokenLong = fIdx;
                                 }
@@ -530,7 +530,7 @@ namespace ILRuntime.Hybrid
                                             if (!typeIdxMapping.TryGetValue(t, out var tIdx))
                                             {
                                                 tIdx = types.Count;
-                                                types.Add(TypeReferencePatchInfo.Create(t, patchAsmInfo.Assembly.MainModule, internalRefs));
+                                                types.Add(TypeReferenceMetadata.Create(t, patchAsmInfo.Assembly.MainModule, internalRefs));
                                                 typeIdxMapping[t] = tIdx;
                                             }
                                             opcode.TokenLong = tIdx;
@@ -561,11 +561,11 @@ namespace ILRuntime.Hybrid
                     var ehs = method.ExceptionHandler;
                     if (ehs != null && ehs.Length > 0)
                     {
-                        mi.ExceptionHandlers = new ExceptionHandlerPatchInfo[ehs.Length];
+                        mi.ExceptionHandlers = new ExceptionHandlerMetadata[ehs.Length];
                         for (int idx = 0; idx < ehs.Length; idx++)
                         {
                             var eh = ehs[idx];
-                            var ehInfo = new ExceptionHandlerPatchInfo();
+                            var ehInfo = new ExceptionHandlerMetadata();
                             ehInfo.HandlerType = (byte)eh.HandlerType;
                             ehInfo.TryStart = eh.TryStart;
                             ehInfo.TryEnd = eh.TryEnd;
@@ -576,7 +576,7 @@ namespace ILRuntime.Hybrid
                                 if (!typeIdxMapping.TryGetValue(eh.CatchType, out var tIdx))
                                 {
                                     tIdx = types.Count;
-                                    types.Add(TypeReferencePatchInfo.Create(eh.CatchType, patchAsmInfo.Assembly.MainModule, internalRefs));
+                                    types.Add(TypeReferenceMetadata.Create(eh.CatchType, patchAsmInfo.Assembly.MainModule, internalRefs));
                                     typeIdxMapping[eh.CatchType] = tIdx;
                                 }
                                 ehInfo.CatchTypeIndex = tIdx;
@@ -590,7 +590,7 @@ namespace ILRuntime.Hybrid
                     }
                     else
                     {
-                        mi.ExceptionHandlers = new ExceptionHandlerPatchInfo[0];
+                        mi.ExceptionHandlers = new ExceptionHandlerMetadata[0];
                     }
                 }
             }

@@ -79,7 +79,6 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
         }
 
         // These opcodes only replace the leading register operands with byte offsets.
-        // The same classification is used when preparing a partially fixed frame.
         internal static int OffsetOperands(RegisterCode code)
         {
             switch (code)
@@ -321,8 +320,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             }
         }
 
-        public static void LowerNeoOffsets(ref CompiledFrame frame, Enviorment.AppDomain domain, CLR.Method.ILMethod method, bool hasReturn, int?[] fileIndices,
-            RegisterPlan registers = null, List<int> positions = null)
+        public static void LowerNeoOffsets(ref CompiledFrame frame, Enviorment.AppDomain domain, CLR.Method.ILMethod method, bool hasReturn, int?[] fileIndices)
         {
             if (frame.TotalStructSize > ushort.MaxValue)
             {
@@ -332,19 +330,15 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             var localIsRef = frame.LocalIsReference;
             var localInfos = frame.LocalInfos;
             var body = frame.NeoExecuteBody;
-            SelectFrameNullableUnboxes(ref frame, domain, hasReturn, registers?.Lower);
+            SelectFrameNullableUnboxes(ref frame, domain, hasReturn);
             List<NeoCallParamMap> callParams = new List<NeoCallParamMap>();
             List<(StackSlotInfo Slot, IType Type)> temporaryValueSlots = null;
             List<NeoValueLayout> valueLayouts = null;
-            var work = registers?.Lower;
-            registers?.BindOffsets(body, localInfos);
             int length = body.Length;
-            for (int n = 0; n < (work == null ? length : work.Length); n++)
+            for (int pc = 0; pc < length; pc++)
             {
-                int pc = work == null ? n : work[n];
                 int i = pc - (length - body.Length);
                 OpCodeR op = body[i];
-                if (op.Code != OpCodeREnum.Push) positions?.Add(i);
                 if (LowerNativeAccess(ref op, ref frame, domain))
                 {
                     body[i] = op;
@@ -834,11 +828,7 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                             bool isNewobj = op.Code == OpCodeREnum.Newobj;
                             var constructedType = isNewobj ? targetMethod.DeclearingType : null;
                             bool isValueNewobj = constructedType != null && constructedType.IsValueType;
-                            RegisterPlan.Call call = null;
-                            registers?.Calls.TryGetValue(pc, out call);
-                            int pushCnt = 0;
-                            var srcRegs = call?.Sources is { Length: <= 3 } cached && op.Operand4 != 1
-                                ? cached : CallSources(op, targetMethod, out pushCnt);
+                            var srcRegs = CallSources(op, targetMethod, out int pushCnt);
 
                             int foundPushes = 0;
                             int scanIdx = i - 1;
@@ -855,9 +845,6 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
                                     if (fileIndices != null)
                                         Array.Copy(fileIndices, scanIdx + 1, fileIndices, scanIdx, body.Length - scanIdx - 1);
                                     Array.Resize(ref body, body.Length - 1);
-                                    if (positions != null)
-                                        for (int k = positions.Count - 1; k >= 0 && positions[k] > scanIdx; k--)
-                                            positions[k]--;
                                     FixBranchTargetsAfterRemove(body, scanIdx, frame.SwitchTargets, frame.Symbols);
                                     method.RemoveSymbolAddress(scanIdx, body.Length + 1);
 #if DEBUG && !DISABLE_ILRUNTIME_DEBUG
@@ -907,20 +894,10 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
 
                             var delegateParameters = targetMethod is CLRMethod { IsDelegateInvoke: true } invoke
                                 ? GetErasedDelegateValues(invoke, srcRegs, frame.LocalTypes) : null;
-                            StackSlotInfo[] paramInfos;
-                            NeoCallParamMap map;
-                            int newobjArgumentRefCount;
-                            if (call != null)
-                            {
-                                paramInfos = call.Parameters;
-                                newobjArgumentRefCount = call.ArgumentRefs;
-                            }
-                            else
-                                paramInfos = GetCallParameters(targetMethod, isNewobj, delegateParameters,
-                                    domain, out newobjArgumentRefCount);
-                            map = call?.Sources != null ? call.Bind(localInfos) :
-                                BuildCallMap(targetMethod, isNewobj, op.Code == OpCodeREnum.Callvirt,
-                                    srcRegs, localInfos, frame.LocalTypes, paramInfos, delegateParameters, domain);
+                            var paramInfos = GetCallParameters(targetMethod, isNewobj, delegateParameters,
+                                domain, out int newobjArgumentRefCount);
+                            var map = BuildCallMap(targetMethod, isNewobj, op.Code == OpCodeREnum.Callvirt,
+                                srcRegs, localInfos, frame.LocalTypes, paramInfos, delegateParameters, domain);
                             if (targetMethod is CLRMethod clrTarget && clrTarget.NullableBinding?.IlComparer != null)
                             {
                                 var binding = clrTarget.NullableBinding;
@@ -1218,13 +1195,13 @@ namespace ILRuntime.Runtime.Intepreter.RegisterVM
             return layouts.Count - 1;
         }
 
-        static void SelectFrameNullableUnboxes(ref CompiledFrame frame, Enviorment.AppDomain domain, bool hasReturn, int[] work)
+        static void SelectFrameNullableUnboxes(ref CompiledFrame frame, Enviorment.AppDomain domain, bool hasReturn)
         {
             var body = frame.NeoExecuteBody;
             bool hasNullableUnbox = false;
-            for (int n = 0; n < (work?.Length ?? body.Length); n++)
+            for (int n = 0; n < body.Length; n++)
             {
-                var op = body[work == null ? n : work[n]];
+                var op = body[n];
                 if (op.Code == OpCodeREnum.Unbox && domain.GetType(op.Operand) is CLRType { IsNeoNullable: true })
                 {
                     hasNullableUnbox = true;

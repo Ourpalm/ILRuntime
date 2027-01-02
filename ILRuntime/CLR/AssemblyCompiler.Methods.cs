@@ -13,19 +13,19 @@ namespace ILRuntime
     using Hybrid;
     internal static partial class AssemblyCompiler
     {
-        internal static JITCompiler.TemplateSet BuildMethods(PrecompiledAssembly output, IEnumerable<TypePatchInfo> owners,
+        internal static void BuildMethods(PrecompiledAssembly output, IEnumerable<TypeMetadata> owners,
             HashSet<MemberReference> internalRefs, Dictionary<FieldDefinition, int> fieldIndices,
-            Func<FieldReference, FieldReferencePatchInfo> patchData, ReferenceTable<MethodReferencePatchInfo> methods,
-            Runtime.Enviorment.AppDomain layoutDomain = null)
+            Func<FieldReference, FieldReferenceMetadata> patchData, ReferenceTable<MethodReferenceMetadata> methods,
+            Runtime.Enviorment.AppDomain layoutDomain = null, ModuleDefinition module = null)
         {
             bool pool = output.HasDefinitionMetadata;
-            using var types = new ReferenceTable<TypeReferencePatchInfo>(pool, (w, x) => x.WriteToStream(w));
-            using var fields = new ReferenceTable<FieldReferencePatchInfo>(pool, (w, x) => x.WriteToStream(w));
+            using var types = new ReferenceTable<TypeReferenceMetadata>(pool, (w, x) => x.WriteToStream(w));
+            using var fields = new ReferenceTable<FieldReferenceMetadata>(pool, (w, x) => x.WriteToStream(w));
             using var strings = new ReferenceTable<string>(pool, (w, x) => w.Write(x));
             var tables = new List<int[]>();
             var templates = new JITCompiler.TemplateSet(output, tables, layoutDomain);
-            int TypeIndex(TypeReference type) => types.Add(TypeReferencePatchInfo.Create(type, internalRefs));
-            int MethodIndex(MethodReference method) => methods.Add(MethodReferencePatchInfo.Create(method, internalRefs));
+            int TypeIndex(TypeReference type) => types.Add(TypeReferenceMetadata.Create(type, internalRefs));
+            int MethodIndex(MethodReference method) => methods.Add(MethodReferenceMetadata.Create(method, internalRefs));
             foreach (var owner in owners)
             for (int m = 0; m < owner.Methods.Length; m++)
             {
@@ -36,10 +36,10 @@ namespace ILRuntime
                 info.IsRegisterVM = output.Mode != 0;
                 if (!definition.HasBody)
                 {
-                    info.ExceptionHandlers = Array.Empty<ExceptionHandlerPatchInfo>();
+                    info.ExceptionHandlers = Array.Empty<ExceptionHandlerMetadata>();
                     info.RegisterCount = checked((short)(definition.Parameters.Count + (definition.HasThis ? 1 : 0)));
                     info.CodeBodyRegister = Array.Empty<OpCodeR>();
-                    info.Relocations = Array.Empty<NeoPatchOperand>();
+                    info.Relocations = Array.Empty<Relocation>();
                     info.CodeBody = Array.Empty<Runtime.Intepreter.OpCodes.OpCode>();
                     continue;
                 }
@@ -52,7 +52,7 @@ namespace ILRuntime
                 var indices = instructions.Select((ins, index) => (ins, index)).ToDictionary(x => x.ins, x => x.index);
                 int Address(Instruction ins) => ins == null ? instructions.Count : indices[ins];
                 info.CodeBodyRegister = new OpCodeR[instructions.Count];
-                info.Relocations = new NeoPatchOperand[instructions.Count];
+                info.Relocations = new Relocation[instructions.Count];
                 for (int i = 0; i < instructions.Count; i++)
                 {
                     var ins = instructions[i];
@@ -66,41 +66,41 @@ namespace ILRuntime
                                 target.Name == ".ctor" && (target.DeclaringType.GetElementType().FullName == owner.Definition.FullName ||
                                 target.DeclaringType.FullName == owner.Definition.BaseType?.FullName))
                             {
-                                fix.Kind = NeoRelocation.Constructor;
+                                fix.Kind = RelocationKind.Constructor;
                                 fix.Index = target.Parameters.Count + 1;
                                 break;
                             }
-                            fix.Kind = NeoRelocation.Method;
+                            fix.Kind = RelocationKind.Method;
                             fix.Index = MethodIndex(target);
                             break;
                         case FieldReference field:
-                            fix.Kind = NeoRelocation.Field;
+                            fix.Kind = RelocationKind.Field;
                             fix.Index = fields.Add(output is AssemblyPatchInfo && field.DeclaringType.Name.Contains("<PrivateImplementationDetails>")
-                                ? patchData(field) : FieldReferencePatchInfo.Create(field, internalRefs, fieldIndices));
+                                ? patchData(field) : FieldReferenceMetadata.Create(field, internalRefs, fieldIndices));
                             break;
                         case TypeReference type:
-                            fix.Kind = NeoRelocation.Type;
+                            fix.Kind = RelocationKind.Type;
                             fix.Index = TypeIndex(type);
                             break;
                         case string value:
-                            fix.Kind = NeoRelocation.String;
+                            fix.Kind = RelocationKind.String;
                             fix.Index = strings.Add(value);
                             break;
                         case Instruction branch:
-                            fix.Kind = NeoRelocation.Branch;
+                            fix.Kind = RelocationKind.Branch;
                             fix.Index = Address(branch);
                             break;
                         case Instruction[] targets:
-                            fix.Kind = NeoRelocation.Switch;
+                            fix.Kind = RelocationKind.Switch;
                             fix.Index = tables.Count;
                             tables.Add(targets.Select(Address).ToArray());
                             break;
                         default:
-                            fix.Kind = NeoRelocation.Registers;
+                            fix.Kind = RelocationKind.Registers;
                             break;
                     }
                 }
-                info.ExceptionHandlers = body.ExceptionHandlers.Select(e => new ExceptionHandlerPatchInfo {
+                info.ExceptionHandlers = body.ExceptionHandlers.Select(e => new ExceptionHandlerMetadata {
                     HandlerType = (byte)e.HandlerType, CatchTypeIndex = e.CatchType == null ? -1 : TypeIndex(e.CatchType),
                     TryStart = Address(e.TryStart), TryEnd = Address(e.TryEnd),
                     FilterStart = e.FilterStart == null ? -1 : Address(e.FilterStart),
@@ -127,11 +127,18 @@ namespace ILRuntime
 #endif
             }
             templates.CompileAll();
+#if ENABLE_NEO_MODE
+            if (layoutDomain != null)
+            {
+                templates.TypeIndex = type => types.Add(TypeReferenceMetadata.Create(type, module, internalRefs));
+                templates.MethodIndex = method => methods.Add(MethodReferenceMetadata.Create(method, module, internalRefs));
+                templates.LowerMethods(methods.Count);
+            }
+#endif
             output.TypeReferences = types.ToArray();
             output.FieldReferences = fields.ToArray();
             output.StringReferences = strings.ToArray();
             output.JumpTables = tables.ToArray();
-            return templates;
         }
     }
 }

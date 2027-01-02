@@ -63,8 +63,8 @@ namespace ILRuntimeTest.TestBase
             Reject<NotSupportedException>(bytes, 32);
 
 #if !ILRUNTIME_HARDENED || !ILRUNTIME_PRECOMPILED_ONLY
-            var sample = new TypePatchInfo("Sample", "Example", Array.Empty<FieldPatchInfo>(),
-                Array.Empty<MethodPatchInfo>(), new PrecompiledTypeLayout(8, 1, new[] { 0 }));
+            var sample = new TypeMetadata("Sample", "Example", Array.Empty<FieldMetadata>(),
+                Array.Empty<MethodMetadata>(), new PrecompiledTypeLayout(8, 1, new[] { 0 }));
             var complete = new PrecompiledAssembly("Sample", patch.Types.Append(sample).ToArray(),
                 patch.TypeReferences, patch.MethodReferences, patch.FieldReferences, patch.StringReferences, patch.JumpTables);
             var file = Write(complete);

@@ -233,7 +233,7 @@ if (args[0] == "--compare")
                 var methods = PrecompiledAssembly.FromStream(reader).Types.Single(t => t.Name == "NeoUnsafeTest").Methods;
                 bool HasSizeof(string name)
                 {
-                    var body = (Array)typeof(MethodPatchInfo).GetProperty("CodeBodyRegister",
+                    var body = (Array)typeof(MethodMetadata).GetProperty("CodeBodyRegister",
                         BindingFlags.Instance | BindingFlags.NonPublic).GetValue(methods.Single(m => m.Name == name));
                     return body.Cast<object>().Any(op => op.GetType().GetField("Code").GetValue(op).ToString() == "Sizeof");
                 }
@@ -460,7 +460,7 @@ Check(ReferenceEquals(child.Methods.Single(m => m.Name == "Sum").ReturnType, num
 object Constant(string name, bool wide)
 {
     var method = child.Methods.Single(m => m.Name == name);
-    var code = (Array)typeof(MethodPatchInfo).GetProperty(mode == 0 ? "CodeBody" : "CodeBodyRegister",
+    var code = (Array)typeof(MethodMetadata).GetProperty(mode == 0 ? "CodeBody" : "CodeBodyRegister",
         BindingFlags.Instance | BindingFlags.NonPublic).GetValue(method);
     var op = code.GetValue(0);
     string field = mode == 0 ? (wide ? "TokenLong" : "TokenInteger") : (wide ? "OperandLong" : "Operand");
@@ -493,7 +493,7 @@ Check(matrix.Parameters.Single().IsByReference && matrix.Parameters.Single().Ele
 var typeOf = child.Methods.Single(m => m.Name == "TypeOfChild");
 if (mode != 0)
 {
-    var instructions = (Array)typeof(MethodPatchInfo).GetProperty("CodeBodyRegister",
+    var instructions = (Array)typeof(MethodMetadata).GetProperty("CodeBodyRegister",
         BindingFlags.Instance | BindingFlags.NonPublic).GetValue(typeOf);
     Check(instructions.Cast<object>().Any(op => op.GetType().GetField("Code").GetValue(op).ToString() == "Call") == (mode == 1),
         "Only Neo may fold Type.GetTypeFromHandle");
@@ -547,7 +547,7 @@ object Evaluate(string name, params object[] arguments)
 {
     // Small independent evaluator for the two straight-line test methods.
     var method = child.Methods.Single(m => m.Name == name);
-    var body = (Array)typeof(MethodPatchInfo).GetProperty(mode == 0 ? "CodeBody" : "CodeBodyRegister",
+    var body = (Array)typeof(MethodMetadata).GetProperty(mode == 0 ? "CodeBody" : "CodeBodyRegister",
         BindingFlags.Instance | BindingFlags.NonPublic).GetValue(method);
     var stack = new Stack<object>();
     var registers = Enumerable.Range(0, arguments.Length).ToDictionary(i => i, i => arguments[i]);

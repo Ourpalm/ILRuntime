@@ -140,7 +140,7 @@ namespace ILRuntime.CLR.Method
         }
 
         internal int DefinitionIndex { get; }
-        internal NeoPatchBody Template => declaringType.PrecompiledBodies?[DefinitionIndex];
+        internal MethodBodyData Template => declaringType.PrecompiledBodies?[DefinitionIndex];
         internal EmbeddedSymbols DebugSymbols => declaringType.DebugSymbols;
         internal void EnsureSource() => DebugSymbols?.EnsureSource(this);
 
@@ -312,7 +312,7 @@ namespace ILRuntime.CLR.Method
                 }
                 else
                 {
-                    if (Template is NeoPatchBody template)
+                    if (Template is MethodBodyData template)
                     {
                         if (!template.Info.IsRegisterVM) return false;
                         InitCodeBody(true);
@@ -878,7 +878,7 @@ namespace ILRuntime.CLR.Method
             if (def.HasBody)
             {
                 localVarCnt = def.Body.Variables.Count;
-                if (Template is NeoPatchBody template)
+                if (Template is MethodBodyData template)
                 {
                     template.EnsureBound();
                     if (!template.Info.IsRegisterVM)
@@ -1005,7 +1005,7 @@ namespace ILRuntime.CLR.Method
             }
         }
 
-        void BindStackTemplate(NeoPatchBody template)
+        void BindStackTemplate(MethodBodyData template)
         {
             variables = def.Body.Variables;
             var code = (OpCode[])template.Info.CodeBody.Clone();

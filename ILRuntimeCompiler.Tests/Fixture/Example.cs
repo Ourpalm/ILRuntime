@@ -42,6 +42,7 @@ namespace Example
         public static int First(ref Record value) => value.Id;
         public static int Last(ref Record value) => value.Count;
         public static Record Copy(Record value) => value;
+        public static int Independent<T>(int x) => x + 1;
         public static int Absolute(int x) => Math.Abs(x);
         public static int Caller(int x) => Duration(x);
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]

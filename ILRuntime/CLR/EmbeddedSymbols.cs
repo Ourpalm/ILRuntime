@@ -278,7 +278,7 @@ namespace ILRuntime
             if (r.BaseStream.Position != Data.Length) throw new InvalidDataException();
         }
 
-        int ReadSource(BinaryReader r, MethodPatchInfo method, MethodDefinition definition)
+        int ReadSource(BinaryReader r, MethodMetadata method, MethodDefinition definition)
         {
             int count = Count(r);
             int anchors = method.IsRegisterVM ? checked(2 * count + 1) : method.CodeBody.Length;

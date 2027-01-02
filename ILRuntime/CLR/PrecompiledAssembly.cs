@@ -32,8 +32,8 @@ namespace ILRuntime
 #endif
         internal PrecompiledAssembly() { }
 
-        public PrecompiledAssembly(string name, TypePatchInfo[] types, TypeReferencePatchInfo[] typeReferences,
-            MethodReferencePatchInfo[] methodReferences, FieldReferencePatchInfo[] fieldReferences,
+        public PrecompiledAssembly(string name, TypeMetadata[] types, TypeReferenceMetadata[] typeReferences,
+            MethodReferenceMetadata[] methodReferences, FieldReferenceMetadata[] fieldReferences,
             string[] strings, int[][] jumpTables)
         {
             Name = name;
@@ -46,10 +46,10 @@ namespace ILRuntime
         }
 
         public string Name { get; internal set; }
-        public TypePatchInfo[] Types { get; internal set; }
-        public TypeReferencePatchInfo[] TypeReferences { get; internal set; }
-        public MethodReferencePatchInfo[] MethodReferences { get; internal set; }
-        public FieldReferencePatchInfo[] FieldReferences { get; internal set; }
+        public TypeMetadata[] Types { get; internal set; }
+        public TypeReferenceMetadata[] TypeReferences { get; internal set; }
+        public MethodReferenceMetadata[] MethodReferences { get; internal set; }
+        public FieldReferenceMetadata[] FieldReferences { get; internal set; }
         string[] strings;
         IlcProtection literals;
         public string[] StringReferences
@@ -411,15 +411,15 @@ namespace ILRuntime
             int DefinitionId(BinaryReader r) => pools == null ? 0 : r.ReadInt32();
             result.TypeReferences = Read(Section.Types, r => ReadTable(r, input => {
                 int id = DefinitionId(input);
-                return id == 0 ? TypeReferencePatchInfo.FromStream(input) : new TypeReferencePatchInfo { DefinitionId = id };
+                return id == 0 ? TypeReferenceMetadata.FromStream(input) : new TypeReferenceMetadata { DefinitionId = id };
             }));
             result.MethodReferences = Read(Section.Methods, r => ReadTable(r, input => {
                 int id = DefinitionId(input);
-                return id == 0 ? MethodReferencePatchInfo.FromStream(input) : new MethodReferencePatchInfo { DefinitionId = id };
+                return id == 0 ? MethodReferenceMetadata.FromStream(input) : new MethodReferenceMetadata { DefinitionId = id };
             }));
             result.FieldReferences = Read(Section.Fields, r => ReadTable(r, input => {
                 int id = DefinitionId(input);
-                return id == 0 ? FieldReferencePatchInfo.FromStream(input) : new FieldReferencePatchInfo { DefinitionId = id };
+                return id == 0 ? FieldReferenceMetadata.FromStream(input) : new FieldReferenceMetadata { DefinitionId = id };
             }));
             if (protection == null) result.StringReferences = Read(Section.Strings, r => ReadTable(r, x => x.ReadString()));
             else
@@ -430,7 +430,7 @@ namespace ILRuntime
             result.JumpTables = Read(Section.Branches, r => ReadTable(r, x => ReadTable(x, y => y.ReadInt32())));
             using var defs = Open(Section.Definitions);
             using var code = Open(Section.Instructions);
-            result.Types = ReadTable(defs, r => TypePatchInfo.FromStream(r, code));
+            result.Types = ReadTable(defs, r => TypeMetadata.FromStream(r, code));
             if (pools != null || (!patch && defs.BaseStream.Position != defs.BaseStream.Length))
             {
                 result.HasDefinitionMetadata = true;

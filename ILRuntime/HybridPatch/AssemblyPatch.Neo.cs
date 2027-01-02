@@ -11,7 +11,7 @@ namespace ILRuntime.Hybrid
 {
     public partial class AssemblyPatch
     {
-        NeoPatchBody BindNeoBody(TypeDefinition owner, MethodPatchInfo info, MethodDefinition method, Domain domain)
+        MethodBodyData BindNeoBody(TypeDefinition owner, MethodMetadata info, MethodDefinition method, Domain domain)
         {
             var bindings = new object[info.Relocations.Length];
             var constraints = new TypeReference[bindings.Length];
@@ -22,18 +22,18 @@ namespace ILRuntime.Hybrid
                 var code = info.CodeBodyRegister[i].Code;
                 switch (fix.Kind)
                 {
-                    case NeoRelocation.Registers: break;
-                    case NeoRelocation.Local: bindings[i] = method.Body.Variables[index].VariableType; break;
-                    case NeoRelocation.Catch: bindings[i] = info.ExceptionHandlers[index]; break;
-                    case NeoRelocation.Switch: bindings[i] = patchInfo.JumpTables[index]; break;
-                    case NeoRelocation.String: break; // Already indexed in the patch module.
-                    case NeoRelocation.Type: bindings[i] = ResolveType(patchInfo.TypeReferences[index], domain, owner); break;
-                    case NeoRelocation.Method:
+                    case RelocationKind.Registers: break;
+                    case RelocationKind.Local: bindings[i] = method.Body.Variables[index].VariableType; break;
+                    case RelocationKind.Catch: bindings[i] = info.ExceptionHandlers[index]; break;
+                    case RelocationKind.Switch: bindings[i] = patchInfo.JumpTables[index]; break;
+                    case RelocationKind.String: break; // Already indexed in the patch module.
+                    case RelocationKind.Type: bindings[i] = ResolveType(patchInfo.TypeReferences[index], domain, owner); break;
+                    case RelocationKind.Method:
                         if (code == OpCodeREnum.Callvirt && info.CodeBodyRegister[i].Operand4 != 0)
                             constraints[i] = ResolveType(patchInfo.TypeReferences[info.CodeBodyRegister[i].Operand4 - 1], domain, owner);
                         bindings[i] = ResolveMethod(patchInfo.MethodReferences[index], domain, owner);
                         break;
-                    case NeoRelocation.Field:
+                    case RelocationKind.Field:
                         var field = patchInfo.FieldReferences[index];
                         var declaring = ResolveType(field.DeclaringType, domain, owner, field.IsInternal);
                         if (field.FieldIndex != 0 && (code == OpCodeREnum.Ldfld || code == OpCodeREnum.Stfld ||
@@ -55,7 +55,7 @@ namespace ILRuntime.Hybrid
 #endif
                 }
             }
-            return new NeoPatchBody {
+            return new MethodBodyData {
                 Info = info, Bindings = bindings, Constraints = constraints,
                 CatchTypes = info.ExceptionHandlers.Select(e => e.CatchTypeIndex == -1 ? null :
                     ResolveType(patchInfo.TypeReferences[e.CatchTypeIndex], domain, owner)).ToArray()

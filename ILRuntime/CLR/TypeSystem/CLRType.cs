@@ -496,6 +496,12 @@ namespace ILRuntime.CLR.TypeSystem
             }
         }
 
+        bool HasValueTypeBinder => ValueTypeBinder != null
+#if ENABLE_NEO_MODE
+            || appdomain.PrecompiledBinderTypes?.Contains(clrType) == true
+#endif
+            ;
+
         public ValueTypeBinder ValueTypeBinder
         {
             get
@@ -1050,7 +1056,7 @@ namespace ILRuntime.CLR.TypeSystem
 
             var fields = clrType.GetFields(BindingFlags.Public | BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Static).ToList();
             int idx = 0;
-            bool hasValueTypeBinder = ValueTypeBinder != null;
+            bool hasValueTypeBinder = HasValueTypeBinder;
             bool forceIncludePrivate = hasValueTypeBinder || clrType.IsDefined(typeof(Other.ILRuntimeBlittableAttribute), false);
 #if ENABLE_NEO_MODE
             forceIncludePrivate |= fields.Any(field => field.IsStatic && field.DeclaringType == clrType &&
@@ -1144,7 +1150,7 @@ namespace ILRuntime.CLR.TypeSystem
                 return;
             }
 
-            bool inline = ValueTypeBinder != null || clrType == typeof(Index) || clrType == typeof(Range)
+            bool inline = HasValueTypeBinder || clrType == typeof(Index) || clrType == typeof(Range)
                           || IsTupleValue && clrType.GetGenericArguments().All(t => !t.IsValueType ||
                               t.IsPrimitive || t.IsEnum || t.IsConstructedGenericType &&
                               appdomain.GetType(t) is CLRType { IsTupleValue: true, StructStorage: StructStorage.Inline })
@@ -1193,27 +1199,18 @@ namespace ILRuntime.CLR.TypeSystem
                         fAlign = nt.NeoPrimitiveAlignment;
                         nestedInlineStruct = true;
                     }
-                    else if (nestedType is CLRType ct && ct.IsValueType)
+                    else if (nestedType is CLRType ct && ct.IsValueType && ct.StructStorage == StructStorage.Inline)
                     {
-                        if (ct.StructStorage == StructStorage.Inline)
-                        {
-                            nestedClrType = ct;
-                            directLayout &= ct.HasDirectClrLayout;
-                            fSize = ct.TotalPrimitiveSize;
-                            fAlign = ct.MaxAlignment;
-                            nestedInlineStruct = true;
-                        }
-                        else
-                        {
-                            fSize = IntPtr.Size;
-                            fAlign = IntPtr.Size;
-                        }
+                        nestedClrType = ct;
+                        directLayout &= ct.HasDirectClrLayout;
+                        fSize = ct.TotalPrimitiveSize;
+                        fAlign = ct.MaxAlignment;
+                        nestedInlineStruct = true;
                     }
                     else
                     {
-                        // Reference type field or Boxed nested struct
-                        fSize = IntPtr.Size;
-                        fAlign = IntPtr.Size;
+                        // Both references and boxed fields store a managed-stack index.
+                        fSize = fAlign = sizeof(int);
                     }
                 }
 

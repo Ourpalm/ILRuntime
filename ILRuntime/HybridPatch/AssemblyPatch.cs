@@ -72,7 +72,7 @@ namespace ILRuntime.Hybrid
             return null;
         }
 
-        TypeReference ResolveType(TypeReferencePatchInfo info, Runtime.Enviorment.AppDomain domain, TypeReference ctxType, bool preferInternal = false)
+        TypeReference ResolveType(TypeReferenceMetadata info, Runtime.Enviorment.AppDomain domain, TypeReference ctxType, bool preferInternal = false)
         {
             if (info.IsPointer)
                 return new PointerType(ResolveType(info.ElementType, domain, ctxType, preferInternal));
@@ -171,7 +171,7 @@ namespace ILRuntime.Hybrid
                 ILType type = new ILType(td, domain);
 #if ENABLE_NEO_MODE
                 type.ModuleIndices = indices;
-                type.PrecompiledBodies = new NeoPatchBody[i.Methods.Length];
+                type.PrecompiledBodies = new MethodBodyData[i.Methods.Length];
 #endif
                 domain.AddType(type);
                 types.Add(type);
@@ -301,9 +301,9 @@ namespace ILRuntime.Hybrid
             return signature;
         }
 
-        MethodReference ResolveMethod(MethodReferencePatchInfo method, Runtime.Enviorment.AppDomain domain,
+        MethodReference ResolveMethod(MethodReferenceMetadata method, Runtime.Enviorment.AppDomain domain,
                                       TypeReference ctxType, bool preferInternal = false,
-                                      KeyValuePair<string, TypeReferencePatchInfo>[] genericArguments = null)
+                                      KeyValuePair<string, TypeReferenceMetadata>[] genericArguments = null)
         {
             if (method.IsGenericInstance)
             {
@@ -331,7 +331,7 @@ namespace ILRuntime.Hybrid
                     continue;
                 var expectedReturn = ResolveType(method.ReturnType, domain, declaringType);
                 var actualReturn = clrType == null
-                    ? ResolveType(TypeReferencePatchInfo.CreateRuntimeSignature(candidate.ReturnType), domain, declaringType)
+                    ? ResolveType(TypeReferenceMetadata.CreateRuntimeSignature(candidate.ReturnType), domain, declaringType)
                     : BindDeclaringTypeArguments(candidate.ReturnType, genericType);
                 if (!expectedReturn.CheckTypeReferenceEqual(actualReturn))
                     continue;
@@ -361,7 +361,7 @@ namespace ILRuntime.Hybrid
                                                domain, declaringType);
                     var actual = candidate.Parameters[i].ParameterType;
                     if (clrType == null)
-                        actual = ResolveType(TypeReferencePatchInfo.CreateRuntimeSignature(actual), domain, declaringType);
+                        actual = ResolveType(TypeReferenceMetadata.CreateRuntimeSignature(actual), domain, declaringType);
                     else
                     {
                         actual = BindDeclaringTypeArguments(actual, genericType);
@@ -395,7 +395,7 @@ namespace ILRuntime.Hybrid
                         reference.GenericParameters.Add(new GenericParameter(parameter.Name, reference));
                     foreach (var parameter in candidate.Parameters)
                     {
-                        var parameterType = ResolveType(TypeReferencePatchInfo.CreateRuntimeSignature(parameter.ParameterType), domain, declaringType);
+                        var parameterType = ResolveType(TypeReferenceMetadata.CreateRuntimeSignature(parameter.ParameterType), domain, declaringType);
                         reference.Parameters.Add(new ParameterDefinition(parameterType));
                     }
                     return reference;
@@ -413,7 +413,7 @@ namespace ILRuntime.Hybrid
             throw new MissingMethodException(declaringType.FullName, method.Name);
         }
 
-        internal void InitializeMethodBody(TypeReference declaringType, MethodPatchInfo info, ILMethod method, Runtime.Enviorment.AppDomain domain)
+        internal void InitializeMethodBody(TypeReference declaringType, MethodMetadata info, ILMethod method, Runtime.Enviorment.AppDomain domain)
         {
             var body = info.CodeBody;
             OpCode[] res = new OpCode[body.Length];
